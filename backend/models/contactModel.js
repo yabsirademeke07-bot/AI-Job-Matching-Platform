@@ -112,4 +112,56 @@ async function createContactMessage({ fullName, email, subject, message }) {
   return { id: result.insertId };
 }
 
-module.exports = { createContactMessage, consumeMessageRateLimit, RATE_LIMIT_MESSAGE };
+async function getContactMessages({ status, limit, offset }) {
+  await ensureContactTable();
+  const whereClause = status ? 'WHERE status = ?' : '';
+  const params = status ? [status, limit, offset] : [limit, offset];
+  const [rows] = await db.execute(
+    `SELECT id, full_name, email, subject, message, status, created_at, updated_at
+     FROM contact_messages
+     ${whereClause}
+     ORDER BY created_at DESC, id DESC
+     LIMIT ? OFFSET ?`,
+    params
+  );
+  return rows;
+}
+
+async function getContactMessageById(id) {
+  await ensureContactTable();
+  const [rows] = await db.execute(
+    `SELECT id, full_name, email, subject, message, status, created_at, updated_at
+     FROM contact_messages WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+async function getNewContactMessageCount() {
+  await ensureContactTable();
+  const [rows] = await db.execute(
+    "SELECT COUNT(*) AS count FROM contact_messages WHERE status = 'new'"
+  );
+  return Number(rows[0]?.count || 0);
+}
+
+async function updateContactMessageStatus(id, status) {
+  await ensureContactTable();
+  await db.execute('UPDATE contact_messages SET status = ? WHERE id = ?', [status, id]);
+  const [rows] = await db.execute(
+    `SELECT id, full_name, email, subject, message, status, created_at, updated_at
+     FROM contact_messages WHERE id = ? LIMIT 1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+module.exports = {
+  createContactMessage,
+  consumeMessageRateLimit,
+  getContactMessages,
+  getContactMessageById,
+  getNewContactMessageCount,
+  updateContactMessageStatus,
+  RATE_LIMIT_MESSAGE,
+};

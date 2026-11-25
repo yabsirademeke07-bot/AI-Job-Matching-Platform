@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, FileText, Send } from 'lucide-react';
+import { AlertCircle, ArrowRight, FileText, Send, X } from 'lucide-react';
 import api from '../services/api';
 import { scrollToFeedback } from '../utils/scrollHelper.js';
 import { buildApplicationSubmissionPayload, clearPendingApplication, getPendingApplication } from '../utils/applicationFlow';
@@ -112,7 +112,7 @@ export default function ApplicationSubmit() {
           <div><p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[var(--brand-deep)]">Final step</p><h1 className="mt-1 text-2xl font-black text-slate-900">Submit your application</h1><p className="mt-2 text-sm text-slate-600">{job?.title || `Application for job ${id}`} {job?.company ? `at ${job.company}` : ''}</p></div>
         </div>
         <form onSubmit={handleSubmit} className="mt-8 space-y-5">
-          {error && <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+          {error && <div role="alert" className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss error" className="text-red-500 hover:text-red-800"><X className="h-4 w-4" /></button></div>}
           <div><label htmlFor="cover-note" className="mb-2 block text-sm font-bold text-slate-800">Short note <span className="font-normal text-slate-500">(optional)</span></label><textarea id="cover-note" rows="5" value={coverNote} onChange={(event) => setCoverNote(event.target.value)} placeholder="Tell the employer why this role is a strong fit..." className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white" /></div>
           <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
             <input

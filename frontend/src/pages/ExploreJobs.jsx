@@ -2,6 +2,7 @@ import React, { useCallback, useState, useMemo, useRef, useEffect } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Search,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -188,6 +189,49 @@ export const DATE_POSTED_OPTIONS = [
   { label: "Past month", value: "30d" },
 ];
 
+const OTHER_FILTER_VALUE = "__other__";
+const normalizeFilterValue = (value) => String(value ?? "")
+  .trim()
+  .toLowerCase()
+  .replace(/[’']/g, "")
+  .replace(/[-_]/g, " ")
+  .replace(/\s+/g, " ");
+const isOtherFilterValue = (value) => ["__other__", "other", "others"].includes(normalizeFilterValue(value));
+const addOthersOption = (options) => options.some(({ label, value }) => (
+  isOtherFilterValue(label) || isOtherFilterValue(value)
+))
+  ? options
+  : [...options, { label: "Others", value: OTHER_FILTER_VALUE }];
+const toFilterOptions = (values) => values.map((value) => ({ label: value, value }));
+const SECTOR_FILTER_OPTIONS = addOthersOption(toFilterOptions(SECTORS));
+const JOB_TYPE_FILTER_OPTIONS = addOthersOption(toFilterOptions(JOB_TYPES));
+const LOCATION_FILTER_OPTIONS = addOthersOption(toFilterOptions(LOCATIONS));
+const WORK_MODE_FILTER_OPTIONS = addOthersOption(WORK_MODES);
+const EXPERIENCE_FILTER_OPTIONS = addOthersOption(EXPERIENCE_LEVELS);
+const EDUCATION_FILTER_OPTIONS = addOthersOption(toFilterOptions(EDUCATION_LEVELS));
+const GENDER_FILTER_OPTIONS = addOthersOption(GENDER_PREFERENCES);
+const DATE_POSTED_FILTER_OPTIONS = addOthersOption(DATE_POSTED_OPTIONS);
+const getKnownFilterValues = (options, ignoredValues = []) => options
+  .filter(({ label, value }) => (
+    !ignoredValues.includes(value)
+    && !isOtherFilterValue(label)
+    && !isOtherFilterValue(value)
+  ))
+  .map(({ value }) => value);
+const serializeKnownFilterValues = (options, ignoredValues = [], additionalValues = []) => JSON.stringify([
+  ...new Set([...getKnownFilterValues(options, ignoredValues), ...additionalValues]),
+]);
+const matchesOtherFilter = (value, knownValues) => {
+  const normalizedValue = normalizeFilterValue(value);
+  return !normalizedValue
+    || isOtherFilterValue(normalizedValue)
+    || !knownValues.some((knownValue) => normalizeFilterValue(knownValue) === normalizedValue);
+};
+const getRawJobFilterValue = (job, fields) => {
+  const field = fields.find((candidate) => Object.prototype.hasOwnProperty.call(job, candidate));
+  return field ? job[field] : "";
+};
+
 export const formatDeadlineDate = (dateValue) => {
   if (!dateValue) return "No Deadline Set";
   const value = dateValue instanceof Date ? dateValue.toISOString() : String(dateValue);
@@ -208,6 +252,73 @@ export const formatDeadlineDate = (dateValue) => {
     year: "numeric",
   });
 };
+
+function SearchableFilterDropdown({ name, title, options, value, emptyValue, onChange, isOpen, onToggle }) {
+  const [query, setQuery] = useState("");
+  const selectedOption = options.find((option) => option.value === value);
+  const activeOption = value !== emptyValue ? selectedOption : null;
+  const filteredOptions = options.filter((option) => (
+    option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  ));
+
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls={`${name}-options`}
+        onClick={() => {
+          if (isOpen) setQuery("");
+          onToggle();
+        }}
+        className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30"
+      >
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-slate-800">{title}</span>
+          {activeOption && <span className="mt-0.5 block truncate text-xs font-medium text-sky-700">{activeOption.label}</span>}
+        </span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+      </button>
+      {isOpen && (
+        <div id={`${name}-options`} className="mt-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Type to search..."
+              aria-label={`Search ${title}`}
+              className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
+            />
+          </label>
+          <div role="listbox" aria-label={`${title} options`} className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+            {filteredOptions.length ? filteredOptions.map(({ label, value: optionValue }) => {
+              const isSelected = value === optionValue;
+              return (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  key={`${name}-${optionValue}`}
+                  onClick={() => onChange(isSelected ? emptyValue : optionValue)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors hover:bg-sky-50 ${
+                    isSelected ? "bg-sky-50 font-medium text-sky-700" : "text-slate-700"
+                  }`}
+                >
+                  <span>{label}</span>
+                  {isSelected && <Check className="h-4 w-4 shrink-0 text-sky-600" aria-hidden="true" />}
+                </button>
+              );
+            }) : (
+              <p className="px-3 py-3 text-sm text-slate-500">No matching options.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // =========================================================================
 // 3. AUTH MODAL (LOGIN / SIGN UP POPUP)
@@ -1479,16 +1590,37 @@ export default function ExploreJobsPage() {
 
   const jobFilters = useMemo(() => ({
     search: search.trim(),
-    sector: selectedSector === "Select sector" ? "" : selectedSector,
-    location: selectedLocation === "Select location" ? "" : selectedLocation,
-    jobTypes: selectedJobTypes.join("|"),
-    workMode: selectedWorkMode === "All" ? "" : selectedWorkMode,
-    experience: selectedExperience === "all" ? "" : selectedExperience,
-    education: selectedEducation === "Select education level" ? "" : selectedEducation,
-    gender: selectedGender === "Any" ? "" : selectedGender,
+    sector: selectedSector === "Select sector" ? "" : isOtherFilterValue(selectedSector) ? OTHER_FILTER_VALUE : selectedSector,
+    sectorOptions: isOtherFilterValue(selectedSector)
+      ? serializeKnownFilterValues(SECTOR_FILTER_OPTIONS, ["Select sector"])
+      : "",
+    location: selectedLocation === "Select location" ? "" : isOtherFilterValue(selectedLocation) ? OTHER_FILTER_VALUE : selectedLocation,
+    locationOptions: isOtherFilterValue(selectedLocation)
+      ? serializeKnownFilterValues(LOCATION_FILTER_OPTIONS, ["Select location"])
+      : "",
+    jobTypes: selectedJobTypes.map((type) => isOtherFilterValue(type) ? OTHER_FILTER_VALUE : type).join("|"),
+    jobTypeOptions: selectedJobTypes.some(isOtherFilterValue)
+      ? serializeKnownFilterValues(JOB_TYPE_FILTER_OPTIONS)
+      : "",
+    workMode: selectedWorkMode === "All" ? "" : isOtherFilterValue(selectedWorkMode) ? OTHER_FILTER_VALUE : selectedWorkMode,
+    workModeOptions: isOtherFilterValue(selectedWorkMode)
+      ? serializeKnownFilterValues(WORK_MODE_FILTER_OPTIONS, ["All"])
+      : "",
+    experience: selectedExperience === "all" ? "" : isOtherFilterValue(selectedExperience) ? OTHER_FILTER_VALUE : selectedExperience,
+    experienceOptions: isOtherFilterValue(selectedExperience)
+      ? serializeKnownFilterValues(EXPERIENCE_FILTER_OPTIONS, ["all"])
+      : "",
+    education: selectedEducation === "Select education level" ? "" : isOtherFilterValue(selectedEducation) ? OTHER_FILTER_VALUE : selectedEducation,
+    educationOptions: isOtherFilterValue(selectedEducation)
+      ? serializeKnownFilterValues(EDUCATION_FILTER_OPTIONS, ["Select education level"])
+      : "",
+    gender: selectedGender === "Any" ? "" : isOtherFilterValue(selectedGender) ? OTHER_FILTER_VALUE : selectedGender,
+    genderOptions: isOtherFilterValue(selectedGender)
+      ? serializeKnownFilterValues(GENDER_FILTER_OPTIONS, ["Any"], ["Any Gender"])
+      : "",
     minSalary,
     currency: minSalary > 0 ? currency : "",
-    datePosted: datePosted === "all" ? "" : datePosted,
+    datePosted: datePosted === "all" ? "" : isOtherFilterValue(datePosted) ? OTHER_FILTER_VALUE : datePosted,
   }), [
     search,
     selectedSector,
@@ -1629,8 +1761,13 @@ export default function ExploreJobsPage() {
 
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
   };
+
+  useEffect(() => {
+    if (!toastMessage) return undefined;
+    const timeoutId = window.setTimeout(() => setToastMessage(null), 10000);
+    return () => window.clearTimeout(timeoutId);
+  }, [toastMessage]);
 
   const handleShare = (job) => {
     if (navigator.clipboard) {
@@ -1755,44 +1892,55 @@ export default function ExploreJobsPage() {
         }
       }
 
-      if (
+      if (isOtherFilterValue(selectedSector)) {
+        if (!matchesOtherFilter(getRawJobFilterValue(job, ["sector", "category"]), getKnownFilterValues(SECTOR_FILTER_OPTIONS, ["Select sector"]))) return false;
+      } else if (
         selectedSector !== "Select sector" &&
         job.sector.toLowerCase() !== selectedSector.toLowerCase()
-      )
-        return false;
-      if (
+      ) return false;
+      if (isOtherFilterValue(selectedLocation)) {
+        if (!matchesOtherFilter(getRawJobFilterValue(job, ["location", "locationValue"]), getKnownFilterValues(LOCATION_FILTER_OPTIONS, ["Select location"]))) return false;
+      } else if (
         selectedLocation !== "Select location" &&
         job.locationValue.toLowerCase() !== selectedLocation.toLowerCase()
-      )
-        return false;
+      ) return false;
       if (
         selectedJobTypes.length > 0 &&
-        !selectedJobTypes.some((type) => type.toLowerCase() === job.type.toLowerCase())
+        !selectedJobTypes.some((type) => (
+          isOtherFilterValue(type)
+            ? matchesOtherFilter(getRawJobFilterValue(job, ["job_type", "jobType"]), getKnownFilterValues(JOB_TYPE_FILTER_OPTIONS))
+            : type.toLowerCase() === job.type.toLowerCase()
+        ))
       )
         return false;
-      if (
+      if (isOtherFilterValue(selectedWorkMode)) {
+        if (!matchesOtherFilter(getRawJobFilterValue(job, ["work_mode", "workMode"]), getKnownFilterValues(WORK_MODE_FILTER_OPTIONS, ["All"]))) return false;
+      } else if (
         selectedWorkMode !== "All" &&
         job.workplace.toLowerCase() !== selectedWorkMode.toLowerCase()
-      )
-        return false;
-      if (
+      ) return false;
+      if (isOtherFilterValue(selectedExperience)) {
+        if (!matchesOtherFilter(getRawJobFilterValue(job, ["experience_level", "experienceLevel"]), getKnownFilterValues(EXPERIENCE_FILTER_OPTIONS, ["all"]))) return false;
+      } else if (
         selectedExperience !== "all" &&
         job.experienceLevel
           .toLowerCase()
           .indexOf(selectedExperience.toLowerCase()) === -1
-      )
-        return false;
-      if (
+      ) return false;
+      if (isOtherFilterValue(selectedEducation)) {
+        if (!matchesOtherFilter(getRawJobFilterValue(job, ["education_qualification", "required_education", "education"]), getKnownFilterValues(EDUCATION_FILTER_OPTIONS, ["Select education level"]))) return false;
+      } else if (
         selectedEducation !== "Select education level" &&
         !job.education.toLowerCase().includes(selectedEducation.toLowerCase())
-      )
-        return false;
-      if (
+      ) return false;
+      if (isOtherFilterValue(selectedGender)) {
+        if (!matchesOtherFilter(getRawJobFilterValue(job, ["gender_preference", "gender"]), getKnownFilterValues(GENDER_FILTER_OPTIONS, ["Any"]).concat("Any Gender"))) return false;
+      } else if (
         selectedGender !== "Any" &&
         job.gender !== "Any" &&
+        job.gender !== "Any Gender" &&
         job.gender !== selectedGender
-      )
-        return false;
+      ) return false;
       if (
         minSalary > 0 &&
         job.currency.toLowerCase() === currency.toLowerCase() &&
@@ -1802,6 +1950,10 @@ export default function ExploreJobsPage() {
       if (datePosted === "24h" && job.postedHoursAgo > 24) return false;
       if (datePosted === "7d" && job.postedHoursAgo > 168) return false;
       if (datePosted === "30d" && job.postedHoursAgo > 720) return false;
+      if (isOtherFilterValue(datePosted)) {
+        const postedTimestamp = getTimestamp(job.created_at);
+        if (!postedTimestamp || postedTimestamp > now - 30 * 24 * 60 * 60 * 1000) return false;
+      }
 
       return true;
     });
@@ -1904,6 +2056,9 @@ export default function ExploreJobsPage() {
         <div className="fixed bottom-6 right-6 z-50 bg-[#2B73A4] text-white px-5 py-3.5 rounded-2xl shadow-xl flex items-center gap-3 border border-[#56A2D8]">
           <CheckCircle2 className="h-5 w-5 text-white" />
           <span className="text-sm font-bold">{toastMessage}</span>
+          <button type="button" onClick={() => setToastMessage(null)} aria-label="Dismiss notification" className="text-white/80 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -2010,13 +2165,13 @@ export default function ExploreJobsPage() {
         <div className="flex flex-col lg:flex-row items-start gap-4">
           {/* LEFT: FILTER SIDEBAR */}
           <aside
-            className={`brand-sidebar explore-sidebar fixed inset-y-0 right-0 w-72 shrink-0 overflow-y-auto p-6 shadow-2xl transition-transform lg:sticky lg:top-28 lg:left-0 lg:right-auto lg:block lg:h-[calc(100vh-8rem)] lg:translate-x-0 lg:rounded-2xl lg:p-6 lg:shadow-2xs ${
+            className={`brand-sidebar explore-sidebar fixed inset-y-0 right-0 w-72 shrink-0 overflow-y-auto p-4 shadow-2xl transition-transform lg:sticky lg:top-28 lg:left-0 lg:right-auto lg:block lg:h-[calc(100vh-8rem)] lg:translate-x-0 lg:rounded-2xl lg:p-4 lg:shadow-2xs ${
               mobileFiltersOpen
                 ? "translate-x-0"
                 : "translate-x-full lg:translate-x-0"
             }`}
           >
-            <div className="mb-6 flex items-center justify-between pb-3.5 border-b border-slate-100 text-left">
+            <div className="mb-4 flex items-center justify-between pb-2.5 border-b border-slate-100 text-left">
               <h2 className="text-xl font-bold text-slate-900">Filter Jobs</h2>
 
               <div className="flex items-center gap-2">
@@ -2039,230 +2194,93 @@ export default function ExploreJobsPage() {
               </div>
             </div>
 
-            <div className="space-y-6 text-left text-base">
+            <div className="space-y-2.5 text-left text-base">
               {/* 1. SECTOR */}
               <div>
-                <div
-                  onClick={() => setIsSectorOpen(!isSectorOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Sector
-                  </span>
-                  {isSectorOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isSectorOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedSector}
-                      onChange={(e) => setSelectedSector(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {SECTORS.map((sec, idx) => (
-                        <option
-                          key={idx}
-                          value={sec}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {sec}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                <SearchableFilterDropdown
+                  name="sector-filter"
+                  title="Sector"
+                  options={SECTOR_FILTER_OPTIONS}
+                  value={selectedSector}
+                  emptyValue="Select sector"
+                  onChange={setSelectedSector}
+                  isOpen={isSectorOpen}
+                  onToggle={() => setIsSectorOpen((open) => !open)}
+                />
               </div>
 
               {/* 2. JOB TYPES */}
-              <div className="border-t border-slate-100 pt-5">
-                <div
-                  onClick={() => setIsJobTypeOpen(!isJobTypeOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Job Types
-                  </span>
-                  {isJobTypeOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isJobTypeOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedJobTypes[0] || ""}
-                      onChange={(e) => selectJobType(e.target.value)}
-                      className={`w-full rounded-xl border border-slate-300 bg-slate-50/50 px-4 py-3 text-base font-semibold outline-hidden shadow-2xs transition hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer ${selectedJobTypes.length === 0 ? "text-slate-400" : "text-slate-900"}`}
-                    >
-                      <option value="" disabled hidden>
-                        Select job type
-                      </option>
-                      {JOB_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {type}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="job-type-filter"
+                  title="Job Types"
+                  options={[{ label: "All job types", value: "" }, ...JOB_TYPE_FILTER_OPTIONS]}
+                  value={selectedJobTypes[0] || ""}
+                  emptyValue=""
+                  onChange={selectJobType}
+                  isOpen={isJobTypeOpen}
+                  onToggle={() => setIsJobTypeOpen((open) => !open)}
+                />
               </div>
 
               {/* 3. LOCATION */}
-              <div className="border-t border-slate-100 pt-5">
-                <div
-                  onClick={() => setIsLocationOpen(!isLocationOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Location
-                  </span>
-                  {isLocationOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isLocationOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedLocation}
-                      onChange={(e) => setSelectedLocation(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {LOCATIONS.map((loc, idx) => (
-                        <option
-                          key={idx}
-                          value={loc}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {loc}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="location-filter"
+                  title="Location"
+                  options={LOCATION_FILTER_OPTIONS}
+                  value={selectedLocation}
+                  emptyValue="Select location"
+                  onChange={setSelectedLocation}
+                  isOpen={isLocationOpen}
+                  onToggle={() => setIsLocationOpen((open) => !open)}
+                />
               </div>
 
               {/* 4. WORKPLACE MODE */}
-              <div className="border-t border-slate-100 pt-5">
-                <div
-                  onClick={() => setIsWorkModeOpen(!isWorkModeOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Workplace Mode
-                  </span>
-                  {isWorkModeOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isWorkModeOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedWorkMode}
-                      onChange={(e) => setSelectedWorkMode(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {WORK_MODES.map((wm) => (
-                        <option
-                          key={wm.value}
-                          value={wm.value}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {wm.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="work-mode-filter"
+                  title="Workplace Mode"
+                  options={WORK_MODE_FILTER_OPTIONS}
+                  value={selectedWorkMode}
+                  emptyValue="All"
+                  onChange={setSelectedWorkMode}
+                  isOpen={isWorkModeOpen}
+                  onToggle={() => setIsWorkModeOpen((open) => !open)}
+                />
               </div>
 
               {/* 5. EXPERIENCE LEVEL */}
-              <div className="border-t border-slate-100 pt-5">
-                <div
-                  onClick={() => setIsExperienceOpen(!isExperienceOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Experience Level
-                  </span>
-                  {isExperienceOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isExperienceOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedExperience}
-                      onChange={(e) => setSelectedExperience(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {EXPERIENCE_LEVELS.map((exp) => (
-                        <option
-                          key={exp.value}
-                          value={exp.value}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {exp.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="experience-filter"
+                  title="Experience Level"
+                  options={EXPERIENCE_FILTER_OPTIONS}
+                  value={selectedExperience}
+                  emptyValue="all"
+                  onChange={setSelectedExperience}
+                  isOpen={isExperienceOpen}
+                  onToggle={() => setIsExperienceOpen((open) => !open)}
+                />
               </div>
 
               {/* 6. EDUCATION LEVEL */}
-              <div className="border-t border-slate-100 pt-5">
-                <div
-                  onClick={() => setIsEducationOpen(!isEducationOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Education Level
-                  </span>
-                  {isEducationOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isEducationOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedEducation}
-                      onChange={(e) => setSelectedEducation(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {EDUCATION_LEVELS.map((edu, idx) => (
-                        <option
-                          key={idx}
-                          value={edu}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {edu}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="education-filter"
+                  title="Education Level"
+                  options={EDUCATION_FILTER_OPTIONS}
+                  value={selectedEducation}
+                  emptyValue="Select education level"
+                  onChange={setSelectedEducation}
+                  isOpen={isEducationOpen}
+                  onToggle={() => setIsEducationOpen((open) => !open)}
+                />
               </div>
 
               {/* 7. COMPENSATION */}
-              <div className="border-t border-slate-100 pt-5">
+              <div>
                 <div
                   onClick={() => setIsCompensationOpen(!isCompensationOpen)}
                   className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
@@ -2278,7 +2296,7 @@ export default function ExploreJobsPage() {
                 </div>
 
                 {isCompensationOpen && (
-                  <div className="mt-3.5 space-y-4">
+                  <div className="mt-3 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-base font-bold text-slate-700">
                         Currency
@@ -2342,77 +2360,31 @@ export default function ExploreJobsPage() {
               </div>
 
               {/* 8. GENDER */}
-              <div className="border-t border-slate-100 pt-5">
-                <div
-                  onClick={() => setIsGenderOpen(!isGenderOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Gender Preference
-                  </span>
-                  {isGenderOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isGenderOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={selectedGender}
-                      onChange={(e) => setSelectedGender(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {GENDER_PREFERENCES.map((gp) => (
-                        <option
-                          key={gp.value}
-                          value={gp.value}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {gp.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="gender-filter"
+                  title="Gender Preference"
+                  options={GENDER_FILTER_OPTIONS}
+                  value={selectedGender}
+                  emptyValue="Any"
+                  onChange={setSelectedGender}
+                  isOpen={isGenderOpen}
+                  onToggle={() => setIsGenderOpen((open) => !open)}
+                />
               </div>
 
               {/* 9. DATE POSTED */}
-              <div className="border-t border-slate-100 pt-5 pb-2">
-                <div
-                  onClick={() => setIsDatePostedOpen(!isDatePostedOpen)}
-                  className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
-                >
-                  <span className="text-lg font-bold tracking-tight">
-                    Date Posted
-                  </span>
-                  {isDatePostedOpen ? (
-                    <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-[#56A2D8]" />
-                  )}
-                </div>
-
-                {isDatePostedOpen && (
-                  <div className="mt-3">
-                    <select
-                      value={datePosted}
-                      onChange={(e) => setDatePosted(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 text-base font-semibold text-slate-900 outline-hidden hover:border-[#56A2D8] focus:border-[#56A2D8] focus:bg-white cursor-pointer shadow-2xs"
-                    >
-                      {DATE_POSTED_OPTIONS.map((dp) => (
-                        <option
-                          key={dp.value}
-                          value={dp.value}
-                          className="text-slate-900 font-medium py-1"
-                        >
-                          {dp.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <SearchableFilterDropdown
+                  name="date-posted-filter"
+                  title="Date Posted"
+                  options={DATE_POSTED_FILTER_OPTIONS}
+                  value={datePosted}
+                  emptyValue="all"
+                  onChange={setDatePosted}
+                  isOpen={isDatePostedOpen}
+                  onToggle={() => setIsDatePostedOpen((open) => !open)}
+                />
               </div>
             </div>
 

@@ -68,12 +68,12 @@ async function upsertProfile(userId, profile) {
   const connection = await db.getConnection();
   const workMode = {
     'on-site': 'on-site', onsite: 'on-site',
-    remote: 'remote', hybrid: 'hybrid', any: 'any', 'any / flexible': 'any',
+    remote: 'remote', hybrid: 'hybrid', any: 'any', 'any / flexible': 'any', others: 'others',
   }[String(profile.workSetup || '').trim().toLowerCase()] || 'any';
   const jobType = {
     'full-time': 'full-time', 'part-time': 'part-time', freelance: 'freelance',
     contractual: 'contractual', volunteer: 'volunteer', 'intern (paid)': 'intern (paid)',
-    'intern (unpaid)': 'intern (unpaid)', contract: 'contractual', internship: 'intern (paid)',
+    'intern (unpaid)': 'intern (unpaid)', contract: 'contractual', internship: 'intern (paid)', others: 'others',
   }[String(profile.jobType || '').trim().toLowerCase()] || 'full-time';
   try {
     await connection.beginTransaction();
@@ -96,7 +96,11 @@ async function upsertProfile(userId, profile) {
       profile.graduationYear || null,
       JSON.stringify(profile.skills || []),
       JSON.stringify(profile.languages || []),
-      JSON.stringify({ jobCategory: profile.jobCategory || null, experienceLevel: profile.experienceLevel || null }),
+      JSON.stringify({
+        jobCategory: profile.jobCategory || null,
+        subSectors: profile.subSectors || [],
+        experienceLevel: profile.experienceLevel || null,
+      }),
       profile.jobType || null,
       profile.expectedSalary || null,
       profile.workSetup || null,
@@ -230,10 +234,9 @@ async function getApplications(userId, { q = '', status = 'all', sort = 'date_de
             COALESCE(
               NULLIF(NULLIF(TRIM(j.company_name), ''), CONCAT(u.full_name, CHAR(39), 's Company')),
               NULLIF(NULLIF(TRIM(cp.company_name), ''), CONCAT(u.full_name, CHAR(39), 's Company')),
-              NULLIF(NULLIF(TRIM(ep.company_name), ''), CONCAT(u.full_name, CHAR(39), 's Company')),
               'Company'
             ) AS company_name,
-            COALESCE(cp.logo_url, ep.logo_url) AS company_logo,
+            cp.logo_url AS company_logo,
             c.file_name AS resume_file_name, c.file_url AS resume_file_url,
             c.ai_extracted_data AS submitted_cv_data
      FROM applications a
@@ -242,7 +245,6 @@ async function getApplications(userId, { q = '', status = 'all', sort = 'date_de
      JOIN users seeker ON seeker.id = a.job_seeker_id
      LEFT JOIN job_seeker_profiles jsp ON jsp.user_id = a.job_seeker_id
      LEFT JOIN company_profiles cp ON cp.employer_id = j.employer_id
-     LEFT JOIN employers ep ON ep.user_id = j.employer_id
      LEFT JOIN cvs c ON c.id = a.cv_id
      LEFT JOIN candidate_application_notes private_note ON private_note.application_id = a.id
      LEFT JOIN interviews i ON i.id = (

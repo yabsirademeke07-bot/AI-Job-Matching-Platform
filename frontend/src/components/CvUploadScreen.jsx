@@ -12,7 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import cvImage from '../pages/image (4).png';
 import { useToast } from '../hooks/useToast.js';
 import { getPendingApplication } from '../utils/applicationFlow.js';
 
@@ -297,19 +296,9 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
   };
 
   return (
-    <main className="min-h-[85vh] px-4 py-8 sm:px-6 lg:py-16">
-      <div className="mx-auto grid w-full max-w-6xl items-stretch gap-0 lg:grid-cols-[1.1fr_1fr]">
-        <aside className="order-2 relative min-h-112 overflow-hidden rounded-[28px] border border-slate-200 bg-slate-100 shadow-2xl shadow-slate-900/10 sm:min-h-136 lg:min-h-full">
-          <img src={cvImage} alt="Professional CV preview" className="absolute inset-0 h-full w-full object-contain" />
-          <div className="absolute inset-0 bg-linear-to-t from-slate-950/90 via-slate-950/20 to-transparent" />
-          <div className="absolute inset-x-0 bottom-0 p-7 text-left sm:p-9">
-            <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-200">Your career, clearly presented</p>
-            <h2 className="mt-3 max-w-sm text-2xl font-black leading-tight text-white sm:text-3xl">Turn your experience into your next opportunity.</h2>
-            <p className="mt-3 max-w-sm text-sm leading-6 text-slate-200">Upload a clear CV and let our AI highlight your strengths, skills, and best-fit roles.</p>
-          </div>
-        </aside>
-
-        <section className="order-1 w-full rounded-[28px] border border-slate-200 bg-white p-8 text-center shadow-2xl shadow-slate-900/5 sm:p-12">
+    <main className="flex min-h-[85vh] items-center justify-center px-4 py-8 sm:px-6 lg:py-16">
+      <div className="mx-auto w-full max-w-2xl">
+        <section className="w-full rounded-[28px] border border-slate-200 bg-white p-6 text-center shadow-2xl shadow-slate-900/5 sm:p-8">
         <h1 className="mt-5 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
           Upload Your Resume
         </h1>

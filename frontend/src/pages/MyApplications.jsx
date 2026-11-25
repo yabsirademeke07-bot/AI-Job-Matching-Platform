@@ -347,6 +347,12 @@ export default function MyApplications() {
   const [requestingReschedule, setRequestingReschedule] = useState(false);
   const [actionError, setActionError] = useState("");
   const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timeoutId = window.setTimeout(() => setToast(""), 10000);
+    return () => window.clearTimeout(timeoutId);
+  }, [toast]);
   const requestSequence = useRef(0);
   const listRef = useRef(null);
 
@@ -441,7 +447,6 @@ export default function MyApplications() {
       setNoteDraft("");
       await loadApplications();
       setToast("Private note saved.");
-      window.setTimeout(() => setToast(""), 2500);
     } catch (requestError) {
       setActionError(requestError.response?.data?.message || "Unable to save your private note.");
     } finally {
@@ -459,7 +464,6 @@ export default function MyApplications() {
       setRescheduleReason("");
       await loadApplications();
       setToast("Reschedule request sent to the employer.");
-      window.setTimeout(() => setToast(""), 2500);
     } catch (requestError) {
       setActionError(requestError.response?.data?.message || "Unable to send your reschedule request.");
     } finally {
@@ -472,11 +476,9 @@ export default function MyApplications() {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/job-details/${encodeURIComponent(String(application.jobId))}`);
       setToast("Job link copied.");
-      window.setTimeout(() => setToast(""), 2500);
     } catch (copyError) {
       console.error("Unable to copy job link:", copyError);
       setToast("Unable to copy the job link. Check browser clipboard permissions.");
-      window.setTimeout(() => setToast(""), 4000);
     }
   };
 
@@ -499,7 +501,6 @@ export default function MyApplications() {
     } catch (downloadError) {
       console.error("Unable to download submitted CV:", downloadError);
       setToast("Unable to download the submitted CV. Please try again.");
-      window.setTimeout(() => setToast(""), 4000);
     }
   };
 
@@ -685,7 +686,7 @@ export default function MyApplications() {
           </section>
         </div>
       )}
-      {toast && <div role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-lg">{toast}</div>}
+      {toast && <div role="status" className="fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-3 rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-lg"><span>{toast}</span><button type="button" onClick={() => setToast("")} aria-label="Dismiss notification" className="text-slate-300 hover:text-white"><X className="h-4 w-4" /></button></div>}
     </main>
   );
 }

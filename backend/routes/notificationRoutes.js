@@ -9,7 +9,9 @@ router.use(authMiddleware);
 router.patch('/mark-all-read', async (req, res) => {
   try {
     const [result] = await db.execute(
-      'UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE user_id = ? AND is_read = FALSE',
+      `UPDATE notifications SET is_read = TRUE, read_at = NOW()
+       WHERE user_id = ? AND is_read = FALSE
+         AND (target_role IS NULL OR target_role <> 'employer')`,
       [req.user.id || req.user.userId],
     );
     return res.json({ success: true, data: { count: 0, updatedCount: Number(result.affectedRows || 0) } });
@@ -37,8 +39,11 @@ router.post('/disconnect', async (req, res) => {
        ON DUPLICATE KEY UPDATE telegram_alerts_enabled = FALSE`,
       [req.user.id],
     );
-    await connection.execute('DELETE FROM telegram_link_verifications WHERE user_id = ?', [req.user.id]);
-    await connection.execute('DELETE FROM telegram_bot_link_tokens WHERE user_id = ?', [req.user.id]);
+    await connection.execute(
+      `DELETE FROM telegram_auth_tokens
+       WHERE user_id = ? AND token_type IN ('link_verification', 'bot_link')`,
+      [req.user.id],
+    );
     await connection.commit();
     return res.json({ success: true, message: 'Telegram disconnected. No more Telegram alerts will be sent.' });
   } catch (error) {

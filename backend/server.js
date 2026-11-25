@@ -1,4 +1,4 @@
-require("dotenv").config({ path: require("node:path").resolve(__dirname, ".env") });
+require("dotenv").config({ path: require("node:path").resolve(__dirname, ".env"), override: true });
 
 const express = require("express");
 const crypto = require("node:crypto");
@@ -25,7 +25,7 @@ const profileRoutes = require("./routes/profileRoutes");
 const aboutRoutes = require("./routes/aboutRoutes");
 const contactRoutes = require("./routes/contactRoutes");
 const howItWorksRoutes = require("./routes/howItWorksRoutes");
-const { issueOtp } = require("./services/otpService");
+const { issueOtp, verifyOtp } = require("./services/otpService");
 const { syncGoogleUser } = require("./config/googleAuth");
 const { validateSignUp, validateLogin } = require("./middleware/validateAuth");
 const { normalizeSalaryType } = require("./utils/jobSalary");
@@ -33,6 +33,9 @@ const { normalizeSubSectors } = require("./utils/jobSubSectors");
 const { notifySeekersAboutJob } = require("./services/databaseNotificationService");
 const { dispatchPublishedJobNotifications, isPubliclyEligibleJob, syncActiveJobsToPublicChannel, sendDeadlineReminders, configureTelegramWebhook } = require("./services/telegramService");
 const { sendDailyAdminStatsOnce } = require("./services/telegramNotifier");
+const { migrateLegacyTelegramTables } = require("./database/telegramSchema");
+const { migrateLegacyNotificationTables } = require("./database/notificationSchema");
+const { migrateLegacyCompanyTables } = require("./database/companyProfileSchema");
 require("./config/passport");
 
 const app = express();
@@ -120,6 +123,7 @@ const ensureDatabaseSchema = async () => {
     interview_reminders BOOLEAN NOT NULL DEFAULT TRUE,
     matching_job_recommendations BOOLEAN NOT NULL DEFAULT FALSE,
     chat_messages BOOLEAN NOT NULL DEFAULT TRUE,
+    sms_alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -141,32 +145,6 @@ const ensureDatabaseSchema = async () => {
       await db.query(`ALTER TABLE notification_preferences ADD COLUMN \`${columnName}\` ${definition}`);
     }
   }
-  await db.query(`CREATE TABLE IF NOT EXISTS notification_logs (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    recipient_role ENUM('seeker', 'employer', 'admin') NOT NULL,
-    recipient_chat_id VARCHAR(50) NOT NULL,
-    event_type VARCHAR(60) NOT NULL,
-    title VARCHAR(150) NOT NULL,
-    delivered BOOLEAN NOT NULL DEFAULT FALSE,
-    sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_notification_logs_sent_at (sent_at),
-    INDEX idx_notification_logs_event_type (event_type)
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS dispatched_events (
-    event_key VARCHAR(120) PRIMARY KEY,
-    recipient_id VARCHAR(50) NOT NULL,
-    dispatched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS notification_failure_logs (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    recipient_id VARCHAR(50) NOT NULL,
-    event_type VARCHAR(60) NOT NULL,
-    error_code VARCHAR(60) NOT NULL,
-    payload JSON NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_notification_failure_created (created_at),
-    INDEX idx_notification_failure_event (event_type)
-  )`);
   const [telegramIndexes] = await db.query(
     `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'idx_users_telegram_chat_id'`,
@@ -174,58 +152,8 @@ const ensureDatabaseSchema = async () => {
   if (!telegramIndexes.length) {
     await db.query('CREATE INDEX idx_users_telegram_chat_id ON users (telegram_chat_id)');
   }
-  await db.query(`CREATE TABLE IF NOT EXISTS telegram_notification_events (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    job_id INT NOT NULL,
-    event_type ENUM('deadline_reminder') NOT NULL,
-    event_date DATE NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
-    UNIQUE KEY uq_telegram_job_event_date (job_id, event_type, event_date),
-    INDEX idx_telegram_event_date (event_type, event_date)
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS telegram_link_verifications (
-    user_id INT PRIMARY KEY,
-    chat_id VARCHAR(50) NOT NULL,
-    telegram_username VARCHAR(100) NULL,
-    code_hash CHAR(64) NOT NULL,
-    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at DATETIME NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_telegram_verification_expiry (expires_at)
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS telegram_bot_link_tokens (
-    user_id INT PRIMARY KEY,
-    token_hash CHAR(64) NOT NULL,
-    expires_at DATETIME NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_telegram_bot_link_expiry (expires_at)
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS telegram_admin_sso_tokens (
-    token_hash CHAR(64) PRIMARY KEY,
-    user_id INT NOT NULL,
-    expires_at DATETIME NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_telegram_admin_sso_expiry (expires_at)
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS telegram_candidate_match_events (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
-    job_id INT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uq_telegram_candidate_job_match (user_id, job_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
-  )`);
-  await db.query(`CREATE TABLE IF NOT EXISTS telegram_admin_daily_stats (
-    stat_date DATE PRIMARY KEY,
-    status ENUM('sending', 'sent', 'failed') NOT NULL DEFAULT 'sending',
-    locked_at DATETIME NOT NULL,
-    sent_at DATETIME NULL
-  )`);
+  await migrateLegacyTelegramTables(db);
+  await migrateLegacyNotificationTables(db);
   const [applicationColumns] = await db.query(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'applications'`,
@@ -288,63 +216,6 @@ const ensureDatabaseSchema = async () => {
   )`);
 
   try {
-    await db.query(`CREATE TABLE IF NOT EXISTS household_employers (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      user_id INT NOT NULL UNIQUE,
-      employer_type VARCHAR(50) NOT NULL DEFAULT 'individual',
-      full_name VARCHAR(255) NOT NULL,
-      role_relationship VARCHAR(150) NULL,
-      work_email VARCHAR(255) NULL,
-      phone_number VARCHAR(50) NOT NULL,
-      household_name VARCHAR(255) NOT NULL,
-      industry VARCHAR(150) DEFAULT 'Domestic & Home Services',
-      household_members VARCHAR(50) DEFAULT '1-2 People',
-      residence_location VARCHAR(255) NOT NULL,
-      about_household TEXT NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    )`);
-  } catch (error) {
-    console.warn('Household employer schema compatibility check skipped:', error.message);
-  }
-
-  try {
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS user_id INT NULL UNIQUE');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS employer_type VARCHAR(50) DEFAULT \'company\'');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS full_name VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS representative_name VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS job_title VARCHAR(150) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS representative_title VARCHAR(150) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS work_email VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS phone_number VARCHAR(50) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS company_name VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS company_size VARCHAR(50) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS tin_number VARCHAR(50) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS trade_license_document VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS industry VARCHAR(150) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS headquarters_location VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS social_media TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS about_company TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS logo_url VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS description TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS mission TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS vision TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS services TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS culture TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS benefits TEXT NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS founded_year INT NULL');
-    await db.query("ALTER TABLE employers ADD COLUMN IF NOT EXISTS verification_status VARCHAR(50) DEFAULT 'Pending'");
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
-    await db.query('UPDATE employers SET user_id = userId WHERE user_id IS NULL');
-    await db.query('ALTER TABLE employers MODIFY COLUMN userId INT NULL');
-    await db.query('ALTER TABLE employers MODIFY COLUMN companyName VARCHAR(150) NULL DEFAULT NULL');
-  } catch (error) {
-    console.warn('Employer profile schema compatibility update skipped:', error.message);
-  }
-
-  try {
     await db.query(`ALTER TABLE users
       MODIFY COLUMN role ENUM('super_admin', 'admin', 'employer', 'job_seeker') NOT NULL DEFAULT 'job_seeker'`);
     await db.query(`ALTER TABLE users MODIFY COLUMN password VARCHAR(255) NULL`);
@@ -383,18 +254,11 @@ const ensureDatabaseSchema = async () => {
       SET employer_onboarded = TRUE
       WHERE EXISTS (
         SELECT 1 FROM company_profiles cp
-        WHERE cp.employer_id = u.id AND cp.onboarding_completed = TRUE
-      ) OR EXISTS (
-        SELECT 1 FROM employers e
-        WHERE (e.user_id = u.id OR e.userId = u.id)
-          AND COALESCE(NULLIF(TRIM(e.company_name), ''), '') <> ''
-          AND COALESCE(NULLIF(TRIM(e.industry), ''), '') <> ''
-          AND COALESCE(NULLIF(TRIM(e.headquarters_location), ''), '') <> ''
-      ) OR EXISTS (
-        SELECT 1 FROM household_employers he
-        WHERE he.user_id = u.id
-          AND COALESCE(NULLIF(TRIM(he.household_name), ''), '') <> ''
-          AND COALESCE(NULLIF(TRIM(he.residence_location), ''), '') <> ''
+        WHERE cp.employer_id = u.id
+          AND (cp.onboarding_completed = TRUE
+            OR (COALESCE(NULLIF(TRIM(cp.company_name), ''), '') <> ''
+              AND COALESCE(NULLIF(TRIM(cp.industry), ''), '') <> ''
+              AND COALESCE(NULLIF(TRIM(cp.location), ''), '') <> ''))
       )`);
     await db.query("ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS onboarding_step ENUM('role_selection', 'cv_upload', 'personal_info', 'company_profile', 'company_legal') NULL DEFAULT 'role_selection'");
     await db.query("ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS onboarding_step ENUM('role_selection', 'cv_upload', 'personal_info', 'company_profile', 'company_legal') NULL DEFAULT 'role_selection'");
@@ -470,14 +334,11 @@ const ensureDatabaseSchema = async () => {
     await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS social_media_urls JSON NULL');
     await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS hiring_volume VARCHAR(50) NULL');
     await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS linkedin VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS work_email VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS representative_name VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS representative_title VARCHAR(150) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS employer_type VARCHAR(50) NOT NULL DEFAULT \'company\'');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS legalBusinessName VARCHAR(150) NULL');
   } catch (error) {
     console.warn('Company profile save column compatibility update skipped:', error.message);
   }
+
+  await migrateLegacyCompanyTables(db);
 
   try {
     await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255) NULL`);
@@ -545,7 +406,7 @@ const ensureDatabaseSchema = async () => {
     await db.query(`CREATE TABLE IF NOT EXISTS otps (
       id INT AUTO_INCREMENT PRIMARY KEY,
       email VARCHAR(100) NOT NULL,
-      otp_code VARCHAR(10) NOT NULL,
+      otp_code VARCHAR(255) NOT NULL,
       purpose ENUM('registration', 'login', 'password-reset', 'email-verification') DEFAULT 'registration',
       is_used BOOLEAN DEFAULT FALSE,
       attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -558,12 +419,14 @@ const ensureDatabaseSchema = async () => {
   }
 
   try {
-    await db.query('ALTER TABLE otps ADD COLUMN IF NOT EXISTS otp_code VARCHAR(10) NULL');
+    await db.query('ALTER TABLE otps ADD COLUMN IF NOT EXISTS otp_code VARCHAR(255) NULL');
     await db.query("ALTER TABLE otps MODIFY COLUMN purpose ENUM('registration', 'login', 'password-reset', 'email-verification') NOT NULL DEFAULT 'registration'");
     await db.query('ALTER TABLE otps ADD COLUMN IF NOT EXISTS is_used BOOLEAN DEFAULT FALSE');
     await db.query('ALTER TABLE otps ADD COLUMN IF NOT EXISTS attempts TINYINT UNSIGNED NOT NULL DEFAULT 0');
     await db.query('ALTER TABLE otps ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP NULL DEFAULT NULL');
     await db.query('ALTER TABLE otps ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP');
+    await db.query("UPDATE otps SET is_used = 1, otp_code = '!invalid!' WHERE otp_code IS NULL OR otp_code REGEXP '^[0-9]{6}$'");
+    await db.query('ALTER TABLE otps MODIFY COLUMN otp_code VARCHAR(255) NOT NULL');
     const [otpEmailIndexes] = await db.query(`SELECT COUNT(*) AS count
       FROM information_schema.statistics
       WHERE table_schema = DATABASE() AND table_name = 'otps'
@@ -575,6 +438,7 @@ const ensureDatabaseSchema = async () => {
 
   try {
     await db.query('ALTER TABLE otps MODIFY COLUMN otp VARCHAR(10) NULL');
+    await db.query('UPDATE otps SET otp = NULL');
   } catch (error) {
     if (!/unknown column|doesn't exist/i.test(error.message)) {
       console.warn('Legacy OTP column compatibility check skipped:', error.message);
@@ -582,28 +446,6 @@ const ensureDatabaseSchema = async () => {
   }
 
   try {
-    await db.query(`CREATE TABLE IF NOT EXISTS employers (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      userId INT NOT NULL UNIQUE,
-      companyName VARCHAR(150) NOT NULL,
-      legalBusinessName VARCHAR(150),
-      tinNumber VARCHAR(50),
-      licenseDocumentUrl VARCHAR(255),
-      logoUrl VARCHAR(255),
-      website VARCHAR(255),
-      industry VARCHAR(100),
-      companySize VARCHAR(50) DEFAULT '11-50',
-      location VARCHAR(150),
-      phoneNumber VARCHAR(20),
-      phoneOperator VARCHAR(30),
-      verificationStatus ENUM('pending', 'verified', 'rejected') DEFAULT 'pending',
-      createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
-      INDEX idx_userId (userId),
-      INDEX idx_verificationStatus (verificationStatus)
-    )`);
-
     await db.query(`CREATE TABLE IF NOT EXISTS talent_pool (
       id INT AUTO_INCREMENT PRIMARY KEY,
       employerId INT NOT NULL,
@@ -620,46 +462,86 @@ const ensureDatabaseSchema = async () => {
       INDEX idx_employerId (employerId)
     )`);
 
-    await db.query(`CREATE TABLE IF NOT EXISTS employer_settings (
+    await db.query(`CREATE TABLE IF NOT EXISTS conversations (
       id INT AUTO_INCREMENT PRIMARY KEY,
-      userId INT NOT NULL UNIQUE,
-      emailAlerts BOOLEAN DEFAULT TRUE,
-      matchingAlerts BOOLEAN DEFAULT TRUE,
-      weeklyDigest BOOLEAN DEFAULT FALSE,
-      notificationEmail VARCHAR(150),
-      teamPermissions JSON,
-      workspacePreferences JSON,
-      createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
-    )`);
-    await db.query('ALTER TABLE employer_settings ADD COLUMN IF NOT EXISTS workspacePreferences JSON NULL');
-
-    await db.query(`CREATE TABLE IF NOT EXISTS employer_notifications (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      employerId INT NOT NULL,
-      title VARCHAR(200) NOT NULL,
-      body TEXT NOT NULL,
-      isRead BOOLEAN DEFAULT FALSE,
-      related_job_id INT NULL,
-      related_application_id INT NULL,
-      createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
-      INDEX idx_employer_read (employerId, isRead)
+      job_id INT NULL,
+      employer_id INT NOT NULL,
+      job_seeker_id INT NOT NULL,
+      subject VARCHAR(255) NULL,
+      status ENUM('active', 'archived', 'closed') NOT NULL DEFAULT 'active',
+      last_message_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL,
+      FOREIGN KEY (employer_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (job_seeker_id) REFERENCES users(id) ON DELETE CASCADE,
+      INDEX idx_participants (employer_id, job_seeker_id),
+      INDEX idx_status (status)
     )`);
 
-    await db.query(`CREATE TABLE IF NOT EXISTS employer_messages (
+    await db.query(`CREATE TABLE IF NOT EXISTS messages (
       id INT AUTO_INCREMENT PRIMARY KEY,
-      employerId INT NOT NULL,
-      candidateId INT NOT NULL,
-      subject VARCHAR(200),
-      body TEXT NOT NULL,
-      isRead BOOLEAN DEFAULT FALSE,
-      createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
-      INDEX idx_employer_messages (employerId, candidateId, isRead)
+      conversation_id INT NOT NULL,
+      sender_id INT NOT NULL,
+      receiver_id INT NULL,
+      message_text TEXT NOT NULL,
+      attachment_url VARCHAR(255) NULL,
+      is_read BOOLEAN NOT NULL DEFAULT FALSE,
+      read_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+      FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE SET NULL,
+      INDEX idx_conversation_id (conversation_id),
+      INDEX idx_sender_id (sender_id),
+      INDEX idx_receiver_id (receiver_id),
+      INDEX idx_message_created_at (created_at),
+      INDEX idx_is_read (is_read)
     )`);
+
+    const [receiverForeignKeys] = await db.query(
+      `SELECT key_columns.CONSTRAINT_NAME, key_columns.REFERENCED_TABLE_NAME,
+              key_columns.REFERENCED_COLUMN_NAME, rules.DELETE_RULE
+       FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE key_columns
+       LEFT JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rules
+         ON rules.CONSTRAINT_SCHEMA = key_columns.CONSTRAINT_SCHEMA
+         AND rules.CONSTRAINT_NAME = key_columns.CONSTRAINT_NAME
+       WHERE key_columns.CONSTRAINT_SCHEMA = DATABASE()
+         AND key_columns.TABLE_NAME = 'messages'
+         AND key_columns.COLUMN_NAME = 'receiver_id'
+         AND key_columns.REFERENCED_TABLE_NAME IS NOT NULL`,
+    );
+    const hasReceiverForeignKey = receiverForeignKeys.some(
+      ({ REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, DELETE_RULE }) => (
+        REFERENCED_TABLE_NAME === 'users'
+        && REFERENCED_COLUMN_NAME === 'id'
+        && DELETE_RULE === 'SET NULL'
+      ),
+    );
+    if (!hasReceiverForeignKey) {
+      const [[orphanReceivers]] = await db.query(
+        `SELECT COUNT(*) AS row_count
+         FROM messages m
+         LEFT JOIN users u ON u.id = m.receiver_id
+         WHERE m.receiver_id IS NOT NULL AND u.id IS NULL`,
+      );
+      if (Number(orphanReceivers.row_count) > 0) {
+        throw new Error(
+          `Messaging schema migration stopped: ${orphanReceivers.row_count} messages have invalid receiver IDs.`,
+        );
+      }
+      for (const { CONSTRAINT_NAME } of receiverForeignKeys) {
+        await db.query(
+          `ALTER TABLE messages DROP FOREIGN KEY \`${CONSTRAINT_NAME.replace(/`/g, '``')}\``,
+        );
+      }
+      await db.query(
+        `ALTER TABLE messages
+         ADD CONSTRAINT fk_messages_receiver
+         FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE SET NULL`,
+      );
+    }
 
     await db.query(`CREATE TABLE IF NOT EXISTS offers (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -702,15 +584,6 @@ const ensureDatabaseSchema = async () => {
   }
 
   try {
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS phoneNumber VARCHAR(20) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS phoneOperator VARCHAR(30) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS representative_name VARCHAR(255) NULL');
-    await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP');
-  } catch (error) {
-    console.warn('Employer phone compatibility check skipped:', error.message);
-  }
-
-  try {
     await db.query("ALTER TABLE user_activity_log MODIFY COLUMN activity_type ENUM('login', 'profile-update', 'job-view', 'job-apply', 'profile-view', 'message-sent', 'cv-upload', 'role_selected') NOT NULL");
   } catch (error) {
     console.warn('Activity log migration skipped:', error.message);
@@ -730,7 +603,6 @@ const ensureDatabaseSchema = async () => {
   if (missingJobColumns.length) {
     throw new Error(`The jobs table is missing required canonical columns: ${missingJobColumns.join(', ')}.`);
   }
-  await db.query('ALTER TABLE employers ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE');
 };
 
 const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
@@ -899,6 +771,11 @@ app.post('/api/jobs/sync-to-channel', authenticateUser, requireAdmin, async (_re
 app.get('/api/admin/overview', authenticateUser, requireAdmin, adminController.getAdminDashboardData);
 app.get('/api/admin/dashboard-stats', authenticateUser, requireAdmin, adminController.getAdminDashboardStats);
 app.get('/api/admin/activity-logs', authenticateUser, requireAdmin, adminController.getAdminActivityLogs);
+app.get('/api/admin/contact-messages/unread-count', authenticateUser, requireAdmin, adminController.getNewContactMessageCount);
+app.get('/api/admin/contact-messages', authenticateUser, requireAdmin, adminController.getContactMessages);
+app.post('/api/admin/contact-messages/:id/reply', authenticateUser, requireAdmin, adminController.replyToContactMessage);
+app.patch('/api/admin/contact-messages/:id/status', authenticateUser, requireAdmin, adminController.updateContactMessageStatus);
+app.get('/api/admin/notifications/unread-count', authenticateUser, requireAdmin, adminController.getAdminUnreadNotificationCount);
 app.patch('/api/admin/companies/:companyId/verify', authenticateUser, requireAdmin, adminController.verifyCompany);
 app.patch('/api/admin/company/:id/verify', authenticateUser, requireAdmin, adminController.updateVerificationStatus);
 app.get('/api/admin/companies', authenticateUser, requireAdmin, adminController.getPendingCompanies);
@@ -1171,51 +1048,45 @@ app.post('/api/send-otp', async (req, res) => {
     bodyKeys: Object.keys(req.body || {}),
     emailDefined: Boolean(req.body?.email),
   });
-  const { email } = req.body || {};
-  if (!email) {
-    return res.status(400).json({ success: false, message: 'Email is required.' });
+  const { email, password } = req.body || {};
+  if (!email || !password) {
+    return res.status(400).json({ success: false, message: 'Email and password are required.' });
   }
 
   try {
     const normalizedEmail = String(email).trim().toLowerCase();
-    const [rows] = await db.query('SELECT id, phone FROM users WHERE email = ? LIMIT 1', [normalizedEmail]);
-    if (!rows || rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Account not found.' });
+    const [rows] = await db.query(
+      'SELECT id, password, is_verified, is_active FROM users WHERE email = ? LIMIT 1',
+      [normalizedEmail]
+    );
+    const user = rows[0];
+    if (!user || !user.is_active || !user.password || !(await bcrypt.compare(String(password), user.password))) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    }
+    if (!user.is_verified) {
+      return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
     }
 
-    const otpResult = await issueOtp({
+    await issueOtp({
       dbClient: db,
       email: normalizedEmail,
-      phone: rows[0].phone,
-      purpose: 'registration',
-      expiresInMinutes: 1,
+      purpose: 'login',
     });
-    const response = {
+    return res.json({
       success: true,
-      message: 'OTP sent.',
-      emailDelivered: otpResult.delivery.email,
-      emailError: otpResult.delivery.emailError,
-    };
-    if (process.env.NODE_ENV === 'development') response.devOtp = otpResult.otpCode;
-    if (!otpResult.delivery.email) {
-      return res.status(200).json({
-        success: true,
-        emailDelivered: false,
-        emailError: otpResult.delivery.emailError,
-        message: otpResult.delivery.emailError || 'Email delivery failed. Check the backend SMTP configuration and server logs, then try again.',
-        ...(process.env.NODE_ENV === 'development' ? { devOtp: otpResult.otpCode } : {}),
-      });
-    }
-    return res.json(response);
+      message: 'Verification code sent to your email.',
+      emailDelivered: true,
+    });
   } catch (error) {
     console.error('❌ [OTP REQUEST ERROR]:', error);
     if (error.code === 'OTP_RATE_LIMITED') {
       return res.status(429).json({ success: false, error: error.message });
     }
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      error: error.message,
-      ...(process.env.NODE_ENV !== 'production' ? { stack: error.stack } : {}),
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to send a verification code. Please try again later.',
     });
   }
 });
@@ -1228,67 +1099,30 @@ app.post('/api/login', async (req, res) => {
 
   const cleanEmail = String(email).trim().toLowerCase();
   const enteredOtp = String(req.body.otp_code || req.body.otp || '').trim();
+  if (!/^\d{6}$/.test(enteredOtp)) {
+    return res.status(400).json({ success: false, message: 'Please enter a valid 6-digit verification code.' });
+  }
 
   try {
-    const [rows] = await db.query(
-      `SELECT * FROM otps
-       WHERE email = ? AND is_used = 0
-       ORDER BY id DESC LIMIT 1`,
+    const [users] = await db.query(
+      `SELECT id, full_name, email, phone, password, role, is_verified, is_active,
+              auth_status, google_id, avatar_url, profile_picture_url
+       FROM users WHERE email = ? LIMIT 1`,
       [cleanEmail]
     );
-
-    if (!rows || rows.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'No active verification code found. Please request a new code.'
-      });
+    const user = users[0];
+    if (!user || !user.is_active) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    }
+    if (!user.password || !(await bcrypt.compare(String(password), user.password))) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    }
+    if (!user.is_verified) {
+      return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
     }
 
-    const otpRecord = rows[0];
-    if (new Date(otpRecord.expires_at).getTime() <= Date.now()) {
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-      return res.status(400).json({
-        success: false,
-        error: 'This OTP code has expired. Please request a new one.'
-      });
-    }
-
-    if (Number(otpRecord.attempts || 0) >= 4) {
-      return res.status(429).json({
-        success: false,
-        error: 'Too many failed attempts. For your security, please wait 15 minutes before requesting a new code.'
-      });
-    }
-
-    if (String(otpRecord.otp_code).trim() !== enteredOtp) {
-      const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-      await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-      const remaining = 4 - nextAttempts;
-
-      if (remaining <= 0) {
-        return res.status(429).json({
-          success: false,
-          error: 'Too many failed attempts. Please wait 15 minutes before trying again.'
-        });
-      }
-
-      return res.status(400).json({
-        success: false,
-        error: `Invalid OTP code. You have ${remaining} attempt(s) remaining.`
-      });
-    }
-
-    await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-    await db.query(
-      "UPDATE users SET is_verified = TRUE, auth_status = 'active'" + (selectedRole ? ', role = ?' : '') + ' WHERE email = ?',
-      selectedRole ? [selectedRole, cleanEmail] : [cleanEmail]
-    );
-    const [verifiedUsers] = await db.query(
-      'SELECT id, full_name, email, phone, role, is_verified, is_active, profile_picture_url FROM users WHERE email = ? LIMIT 1',
-      [cleanEmail]
-    );
-    const verifiedUser = verifiedUsers[0];
-    const sessionUser = sanitizeUser(verifiedUser);
+    await verifyOtp({ dbClient: db, email: cleanEmail, otpCode: enteredOtp, purpose: 'login' });
+    const sessionUser = sanitizeUser(user);
     const isAdmin = ['admin', 'super_admin'].includes(sessionUser.role);
     const token = jwt.sign(
       { id: sessionUser.id, email: sessionUser.email, role: isAdmin ? 'admin' : sessionUser.role, isAdmin },
@@ -1297,16 +1131,21 @@ app.post('/api/login', async (req, res) => {
     );
     return res.status(200).json({
       success: true,
-      message: 'Email verified successfully.',
+      message: 'Login successful.',
       token,
       user: sessionUser,
       requiresRoleSelection: !isAdmin,
       onboarding_step: isAdmin ? null : 'role_selection',
       redirect_to: isAdmin ? '/admin/dashboard' : '/select-role',
     });
-  } catch (dbErr) {
-    console.error('DB Verification Error:', dbErr);
-    return res.status(500).json({ success: false, message: 'Unable to verify OTP at this time.' });
+  } catch (error) {
+    console.error('Login OTP verification failed:', error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify the login code. Please try again later.',
+    });
   }
 });
 
@@ -1314,8 +1153,6 @@ app.post('/api/login', async (req, res) => {
 // 3. USER REGISTRATION API (Unified & Safe)
 // ==========================================
 app.post('/api/register', validateSignUp, async (req, res) => {
-  console.log('➡️ Registration Payload Received:', req.body);
-
   const { full_name, fullName, email, password, phone, phoneNumber, role } = req.body;
   const userFullName = (full_name || fullName || '').trim();
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -1336,8 +1173,8 @@ app.post('/api/register', validateSignUp, async (req, res) => {
 
   try {
     const [existingUsers] = await db.query('SELECT id, is_verified FROM users WHERE email = ? LIMIT 1', [normalizedEmail]);
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await bcrypt.hash(password, 10);
+    let userId;
 
     if (existingUsers.length > 0) {
       const existingUser = existingUsers[0];
@@ -1353,89 +1190,36 @@ app.post('/api/register', validateSignUp, async (req, res) => {
         "UPDATE users SET full_name = ?, phone = ?, password = ?, role = ?, is_verified = FALSE, auth_status = 'pending_verification', is_active = TRUE WHERE id = ?",
         [userFullName, userPhone || null, hashedPassword, selectedRole, existingUser.id]
       );
-      await db.query('UPDATE otps SET is_used = TRUE WHERE email = ? AND is_used = FALSE', [normalizedEmail]);
-
-      const otpResult = await issueOtp({ dbClient: db, email: normalizedEmail, phone: userPhone, purpose: 'registration' });
-
-      return res.status(201).json({
-        success: true,
-        requiresVerification: true,
-        email: normalizedEmail,
-        role: selectedRole,
-        userId: existingUser.id,
-        message: 'ያልተጠናቀቀ ምዝገባ ተገኝቷል። አዲስ የማረጋገጫ ኮድ ተልኳል።',
-        ...(process.env.NODE_ENV === 'development' ? { devOtp: otpResult.otpCode } : {}),
-      });
+      userId = existingUser.id;
+    } else {
+      const [insertResult] = await db.query(
+        `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
+         VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
+        [userFullName, normalizedEmail, userPhone || null, hashedPassword, selectedRole]
+      );
+      userId = insertResult.insertId;
     }
 
-    const passwordMatches = await bcrypt.compare(String(password), String(user.password || ''));
-    if (!passwordMatches) {
-      return res.status(401).json({ success: false, message: 'Incorrect password.' });
-    }
+    await issueOtp({ dbClient: db, email: normalizedEmail, purpose: 'registration' });
 
-    if (!user.is_active) {
-      return res.status(403).json({ success: false, message: 'Account is deactivated.' });
-    }
-
-    if (!user.is_verified) {
-      return res.status(403).json({
-        success: false,
-        requiresVerification: true,
-        email: user.email,
-        message: 'Please verify your email with the OTP before logging in.'
-      });
-    }
-
-    const resolvedRole = resolveEffectiveRole(user.role, user.email);
-    if (resolvedRole !== user.role) {
-      await db.query('UPDATE users SET role = ? WHERE id = ?', [resolvedRole, user.id]);
-      user.role = resolvedRole;
-    }
-
-    const otpResult = await issueOtp({ dbClient: db, email: normalizedEmail, phone: user.phone, purpose: 'login', expiresInMinutes: 1 });
-
-    return res.status(200).json({
+    return res.status(201).json({
       success: true,
+      requiresVerification: true,
       requires_otp: true,
       email: normalizedEmail,
-      message: 'OTP verification code sent to your email.',
-      ...(process.env.NODE_ENV === 'development' ? { devOtp: otpResult.otpCode } : {}),
-      user: sanitizeUser(user),
+      userId,
+      role: selectedRole,
+      emailDelivered: true,
+      message: 'Account created. A verification code has been sent to your email.',
     });
   } catch (error) {
-    console.error('Login endpoint error:', error);
-    return res.status(500).json({ success: false, message: error.message || 'Login failed.' });
-  }
-});
-
-app.post('/api/cvs', authenticateUser, upload.single('cv'), async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ success: false, message: 'CV file is required.' });
-  }
-
-  try {
-    const [userRows] = await db.query('SELECT id, email, phone FROM users WHERE email = ?', [normalizedEmail]);
-    if (userRows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Account not found / መለያ አልተገኘም' });
-    }
-
-    const otpResult = await issueOtp({ dbClient: db, email: normalizedEmail, phone: userRows[0].phone, purpose: 'login' });
-    const { delivery } = otpResult;
-
-    return res.status(200).json({
-      success: true,
-      delivery: { emailSent: delivery.email, smsSent: delivery.sms },
-      emailDelivered: delivery.email,
-      emailError: delivery.emailError,
-      message: delivery.email ? 'OTP sent to your email.' : delivery.emailError,
-      ...(process.env.NODE_ENV === 'development' ? { devOtp: otpResult.otpCode } : {}),
+    console.error('Registration endpoint error:', error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to create your account. Please try again later.',
     });
-  } catch (error) {
-    console.error('Send Login OTP Error:', error);
-    if (error.code === 'OTP_RATE_LIMITED') {
-      return res.status(429).json({ success: false, message: error.message });
-    }
-    return res.status(500).json({ success: false, message: error.message || 'Unable to send OTP.' });
   }
 });
 
@@ -1511,7 +1295,7 @@ app.post('/api/jobs', authenticateUser, async (req, res) => {
     if (!companyName) {
       try {
         const [empRows] = await db.query(
-          'SELECT company_name, representative_name FROM employers WHERE user_id = ? LIMIT 1',
+          'SELECT company_name, representative_name FROM company_profiles WHERE employer_id = ? LIMIT 1',
           [employerId]
         );
         companyName =
@@ -1793,11 +1577,11 @@ const handleGetEmployerMyJobs = async (req, res) => {
       });
     }
 
-    const [empProfiles] = await db.query(
-      'SELECT company_name, representative_name FROM employers WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+    const [companyProfiles] = await db.query(
+      'SELECT company_name, representative_name FROM company_profiles WHERE employer_id = ? LIMIT 1',
       [userId],
     );
-    const companyName = empProfiles?.[0]?.company_name || empProfiles?.[0]?.representative_name || '';
+    const companyName = companyProfiles?.[0]?.company_name || companyProfiles?.[0]?.representative_name || '';
 
     const [jobs] = await db.query(
       `SELECT
@@ -1810,24 +1594,9 @@ const handleGetEmployerMyJobs = async (req, res) => {
        FROM jobs j
        WHERE
          j.employer_id = ?
-         OR j.employer_id IN (
-           SELECT e.id
-           FROM employers e
-           WHERE e.user_id = ?
-         )
-         OR j.employer_id IN (
-           SELECT cp.id
-           FROM company_profiles cp
-           WHERE cp.employer_id = ?
-         )
-         OR j.employer_id IN (
-           SELECT he.id
-           FROM household_employers he
-           WHERE he.user_id = ?
-         )
          OR (j.company_name = ? AND ? != '')
        ORDER BY j.created_at DESC`,
-      [userId, userId, userId, userId, companyName, companyName],
+      [userId, companyName, companyName],
     );
 
     console.log(`--> [SUCCESS] Found ${jobs.length} jobs for user ${userId} in database!`);
@@ -1902,10 +1671,12 @@ try {
 // Helper: Send single user notification
 async function sendNotification(userId, recipientRole, title, message, type, link, priority = 'normal') {
   try {
+    const targetRole = ['seeker', 'employer', 'admin'].includes(recipientRole) ? recipientRole : null;
     await db.query(`
-      INSERT INTO notifications (user_id, type, title, message, action_url, is_read, created_at)
-      VALUES (?, ?, ?, ?, ?, 0, NOW())
-    `, [userId, type, title, message, link]);
+      INSERT INTO notifications
+        (user_id, type, title, message, action_url, is_read, created_at, target_role)
+      VALUES (?, ?, ?, ?, ?, 0, NOW(), ?)
+    `, [userId, type, title, message, link, targetRole]);
     console.log(`--> [NOTIFICATION SENT] User: ${userId} | Type: ${type} | Priority: ${priority}`);
   } catch (err) {
     console.error("--> [NOTIFICATION SEND ERROR]:", err.message);
@@ -1936,13 +1707,19 @@ app.get('/api/employer/notifications', authenticateUser, async (req, res) => {
     const limit = Number(req.query.limit) || 50;
 
     const [notifications] = await db.query(`
-      SELECT * FROM notifications 
-      WHERE user_id = ? 
+      SELECT n.*, n.user_id AS employerId, n.message AS body,
+             n.is_read AS isRead, n.created_at AS createdAt
+      FROM notifications n
+      WHERE n.user_id = ? AND n.target_role = 'employer'
       ORDER BY created_at DESC 
       LIMIT ?
     `, [userId, limit]);
 
-    const unreadCount = notifications.filter(n => !n.is_read).length;
+    const [countRows] = await db.query(
+      "SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND target_role = 'employer' AND is_read = FALSE",
+      [userId],
+    );
+    const unreadCount = Number(countRows[0]?.count || 0);
 
     return res.json({ 
       success: true, 
@@ -1965,14 +1742,14 @@ app.patch('/api/employer/notifications/mark-read', authenticateUser, async (req,
     if (notificationId) {
       // Mark single notification as read
       const [result] = await db.query(
-        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND user_id = ?", 
+        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE id = ? AND user_id = ? AND target_role = 'employer'",
         [notificationId, userId]
       );
       return res.json({ success: true, message: "Notification marked as read", rowsAffected: result.affectedRows });
     } else {
       // Mark all notifications as read
       const [result] = await db.query(
-        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE user_id = ?", 
+        "UPDATE notifications SET is_read = 1, read_at = NOW() WHERE user_id = ? AND target_role = 'employer'",
         [userId]
       );
       return res.json({ success: true, message: `${result.affectedRows} notifications marked as read` });
@@ -2019,8 +1796,20 @@ async function ensureAuthColumns() {
       `SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'job_seeker_profiles' AND COLUMN_NAME = 'preferred_job_type'`
     );
-    if (jobTypeColumns[0] && !jobTypeColumns[0].COLUMN_TYPE.includes("'contractual'")) {
-      await db.query("ALTER TABLE job_seeker_profiles MODIFY COLUMN preferred_job_type ENUM('full-time', 'part-time', 'freelance', 'contractual', 'contract', 'volunteer', 'intern (paid)', 'intern (unpaid)', 'internship') DEFAULT 'full-time'");
+    if (jobTypeColumns[0] && !jobTypeColumns[0].COLUMN_TYPE.toLowerCase().includes("'others'")) {
+      await db.query("ALTER TABLE job_seeker_profiles MODIFY COLUMN preferred_job_type ENUM('full-time', 'part-time', 'freelance', 'contractual', 'contract', 'volunteer', 'intern (paid)', 'intern (unpaid)', 'internship', 'others') DEFAULT 'full-time'");
+    }
+
+    const [workModeColumns] = await db.query(
+      `SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'job_seeker_profiles' AND COLUMN_NAME = 'preferred_work_mode'`
+    );
+    if (
+      workModeColumns[0]
+      && workModeColumns[0].COLUMN_TYPE.toLowerCase().startsWith('enum(')
+      && !workModeColumns[0].COLUMN_TYPE.toLowerCase().includes("'others'")
+    ) {
+      await db.query("ALTER TABLE job_seeker_profiles MODIFY COLUMN preferred_work_mode ENUM('on-site', 'remote', 'hybrid', 'any', 'others') DEFAULT 'hybrid'");
     }
 
     const [applicationColumns] = await db.query(
@@ -2189,6 +1978,23 @@ ensureDatabaseSchema()
     });
   })
   .catch((error) => {
-    console.error('❌ Database schema migration failed:', error.message);
+    const host = process.env.DB_HOST || '127.0.0.1';
+    const port = Number(process.env.DB_PORT) || 3306;
+    const database = process.env.DB_NAME || 'job_matching';
+    console.error(
+      `❌ Database startup failed (${error.code || 'UNKNOWN'}) at ${host}:${port}/${database}:`,
+      error.message,
+    );
+    if (error.code === 'ECONNREFUSED' || error.code === 'ETIMEDOUT') {
+      console.error(
+        'Start MySQL and confirm DB_HOST/DB_PORT in backend/.env. For the included local Docker database, run "npm run db:up" from the repository root (Docker Desktop must be installed and running).',
+      );
+    } else if (error.code === 'ER_ACCESS_DENIED_ERROR') {
+      console.error('Check DB_USER and DB_PASSWORD in backend/.env against your MySQL credentials.');
+    } else if (error.code === 'ER_BAD_DB_ERROR' || error.code === 'ER_NO_SUCH_TABLE') {
+      console.error(
+        'Initialize the job_matching database with backend/database/schema.sql before starting the backend.',
+      );
+    }
     process.exit(1);
   });

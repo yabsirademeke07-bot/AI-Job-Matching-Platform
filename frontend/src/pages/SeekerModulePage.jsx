@@ -673,8 +673,13 @@ export default function SeekerModulePage({ module: moduleProp }) {
 
   const notify = (message) => {
     setToast(message);
-    window.setTimeout(() => setToast(""), 2200);
   };
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timeoutId = window.setTimeout(() => setToast(""), 10000);
+    return () => window.clearTimeout(timeoutId);
+  }, [toast]);
 
   const removeSavedJob = async () => {
     if (!savedJobToRemove) return;

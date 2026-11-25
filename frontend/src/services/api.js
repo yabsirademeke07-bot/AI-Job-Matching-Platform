@@ -25,8 +25,9 @@ const API = axios.create({
 });
 
 API.interceptors.request.use((config) => {
-  const token =
-    localStorage.getItem('token') || sessionStorage.getItem('token');
+  const token = [localStorage.getItem('token'), sessionStorage.getItem('token')]
+    .map((value) => String(value || '').trim().replace(/^(?:Bearer\s+)+/i, '').trim())
+    .find(Boolean);
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;

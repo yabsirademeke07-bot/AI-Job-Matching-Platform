@@ -25,7 +25,7 @@ export default function GoogleCallback() {
 
     if (encodedUser) {
       try {
-        const parsedUser = JSON.parse(decodeURIComponent(encodedUser));
+        const parsedUser = JSON.parse(encodedUser);
         normalizedUser = normalizePermanentAdmin({
           ...parsedUser,
           role: parsedUser.role || 'job_seeker',

@@ -108,7 +108,8 @@ async function notifyCandidatesMatchingJob(job = {}) {
         continue;
       }
       const [existing] = await db.execute(
-        'SELECT 1 FROM telegram_candidate_match_events WHERE user_id = ? AND job_id = ? LIMIT 1',
+        `SELECT 1 FROM telegram_events
+         WHERE event_type = 'candidate_match' AND user_id = ? AND job_id = ? LIMIT 1`,
         [candidate.id, job.id],
       );
       if (existing.length) {
@@ -125,8 +126,10 @@ async function notifyCandidatesMatchingJob(job = {}) {
       });
       if (result) {
         await db.execute(
-          'INSERT IGNORE INTO telegram_candidate_match_events (user_id, job_id) VALUES (?, ?)',
-          [candidate.id, job.id],
+          `INSERT IGNORE INTO telegram_events
+            (event_type, event_key, user_id, job_id)
+           VALUES ('candidate_match', CONCAT('user:', ?, ':job:', ?), ?, ?)`,
+          [candidate.id, job.id, candidate.id, job.id],
         );
         notified += 1;
       } else {
@@ -251,11 +254,14 @@ async function getSeekerNotifications(req, res) {
        LEFT JOIN jobs j ON j.id = n.related_job_id
        LEFT JOIN users sender ON sender.id = n.related_user_id
        LEFT JOIN company_profiles cp ON cp.employer_id = COALESCE(j.employer_id, n.related_user_id)
-       WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 20`,
+       WHERE n.user_id = ? AND (n.target_role IS NULL OR n.target_role = 'seeker')
+       ORDER BY n.created_at DESC LIMIT 20`,
       [userId]
     );
     const [[unread]] = await db.execute(
-      'SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND is_read = FALSE',
+      `SELECT COUNT(*) AS count FROM notifications
+       WHERE user_id = ? AND is_read = FALSE
+         AND (target_role IS NULL OR target_role = 'seeker')`,
       [userId]
     );
     return res.json({ success: true, notifications, unreadCount: Number(unread?.count || 0) });
@@ -299,12 +305,15 @@ async function changeSeekerPassword(req, res) {
 async function markSeekerNotificationRead(req, res) {
   try {
     const [existing] = await db.execute(
-      'SELECT id FROM notifications WHERE id = ? AND user_id = ? LIMIT 1',
+      `SELECT id FROM notifications
+       WHERE id = ? AND user_id = ? AND (target_role IS NULL OR target_role = 'seeker')
+       LIMIT 1`,
       [req.params.notificationId, req.user.id]
     );
     if (!existing.length) return res.status(404).json({ success: false, message: 'Notification not found.' });
     await db.execute(
-      'UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE id = ? AND user_id = ?',
+      `UPDATE notifications SET is_read = TRUE, read_at = NOW()
+       WHERE id = ? AND user_id = ? AND (target_role IS NULL OR target_role = 'seeker')`,
       [req.params.notificationId, req.user.id]
     );
     return res.json({ success: true });

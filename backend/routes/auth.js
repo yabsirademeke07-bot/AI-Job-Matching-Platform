@@ -6,17 +6,16 @@ const bcrypt = require('bcryptjs');
 const db = require('../connection'); // Database Connection Path
 const { validateSignUp } = require('../middleware/validateAuth');
 const { getJwtSecret } = require('../config/jwt');
-const { issueOtp, generateAndSendOtp, deliverOtpEmail } = require('../services/otpService');
+const { issueOtp, verifyOtp } = require('../services/otpService');
 const { notifyAdminEvent } = require('../services/telegramNotifier');
+const { isGoogleOAuthConfigured } = require('../config/googleOAuth');
 
 const router = express.Router();
 const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
 const requireGoogleOAuth = (req, res, next) => {
-  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
-    return res.status(503).json({
-      success: false,
-      message: 'Google sign-in is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the backend environment, then restart the server.',
-    });
+  if (!isGoogleOAuthConfigured()) {
+    const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    return res.redirect(`${clientUrl}/login?error=google_not_configured`);
   }
   next();
 };
@@ -69,11 +68,12 @@ const initiateLoginOtp = async (req, res) => {
   logOtpRequest(req);
   const cleanEmail = String(req.body.email || '').trim().toLowerCase();
   if (!cleanEmail) return res.status(400).json({ success: false, message: 'Email is required.' });
+  if (!req.body.password) return res.status(400).json({ success: false, message: 'Email and password are required.' });
 
   try {
     const user = await findLoginUser(cleanEmail);
     if (!user || !user.is_active) return res.status(404).json({ success: false, message: 'No account found with this email.' });
-    if (req.body.password && (!user.password || !(await bcrypt.compare(req.body.password, user.password)))) {
+    if (!user.password || !(await bcrypt.compare(String(req.body.password), user.password))) {
       return res.status(401).json({ success: false, message: 'Invalid email or password.' });
     }
     const effectiveRole = resolveEffectiveRole(user.role, user.email);
@@ -82,30 +82,24 @@ const initiateLoginOtp = async (req, res) => {
       user.role = effectiveRole;
     }
     if (!user.is_verified) {
-      const otpResult = await issueOtp({ dbClient: db, email: cleanEmail, phone: user.phone, purpose: 'registration', expiresInMinutes: 1 });
-      const payload = {
+      await issueOtp({ dbClient: db, email: cleanEmail, purpose: 'registration' });
+      return res.status(403).json({
         success: false,
         requires_verification: true,
         email: cleanEmail,
-        emailDelivered: otpResult.delivery.email,
-        emailError: otpResult.delivery.emailError,
-        message: 'Your account is not verified. A new verification code has been sent to your email.'
-      };
-      if (process.env.NODE_ENV === 'development') payload.devOtp = otpResult.otpCode;
-      return res.status(403).json(payload);
+        emailDelivered: true,
+        message: 'Your account is not verified. A new verification code has been sent to your email.',
+      });
     }
 
-    const otpResult = await issueOtp({ dbClient: db, email: cleanEmail, phone: user.phone, purpose: 'login', expiresInMinutes: 1 });
-    const payload = {
+    await issueOtp({ dbClient: db, email: cleanEmail, purpose: 'login' });
+    return res.json({
       success: true,
       requires_otp: true,
       email: cleanEmail,
-      emailDelivered: otpResult.delivery.email,
-      emailError: otpResult.delivery.emailError,
+      emailDelivered: true,
       message: 'OTP verification code sent to your email.',
-    };
-    if (process.env.NODE_ENV === 'development') payload.devOtp = otpResult.otpCode;
-    return res.json(payload);
+    });
   } catch (error) {
     console.error('❌ [OTP LOGIN ERROR]:', error);
     if (error.code === 'OTP_RATE_LIMITED') {
@@ -137,10 +131,11 @@ const initiateLoginOtp = async (req, res) => {
       }
       return res.status(429).json({ success: false, message: error.message });
     }
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      error: error.message,
-      ...(process.env.NODE_ENV !== 'production' ? { stack: error.stack } : {}),
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to send a verification code. Please try again later.',
     });
   }
 };
@@ -159,8 +154,8 @@ router.post('/telegram-sso/exchange', async (req, res) => {
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [[tokenRow]] = await connection.execute(
-      `SELECT user_id FROM telegram_admin_sso_tokens
-       WHERE token_hash = ? AND expires_at > NOW() FOR UPDATE`,
+      `SELECT user_id FROM telegram_auth_tokens
+       WHERE token_type = 'admin_sso' AND token_hash = ? AND expires_at > NOW() FOR UPDATE`,
       [tokenHash],
     );
     if (!tokenRow) {
@@ -176,7 +171,7 @@ router.post('/telegram-sso/exchange', async (req, res) => {
     const effectiveRole = resolveEffectiveRole(user?.role, user?.email);
     if (!user || !user.is_active || !['admin', 'super_admin'].includes(effectiveRole)) {
       await connection.execute(
-        'DELETE FROM telegram_admin_sso_tokens WHERE token_hash = ?',
+        "DELETE FROM telegram_auth_tokens WHERE token_type = 'admin_sso' AND token_hash = ?",
         [tokenHash],
       );
       await connection.commit();
@@ -184,7 +179,7 @@ router.post('/telegram-sso/exchange', async (req, res) => {
     }
 
     await connection.execute(
-      'DELETE FROM telegram_admin_sso_tokens WHERE token_hash = ?',
+      "DELETE FROM telegram_auth_tokens WHERE token_type = 'admin_sso' AND token_hash = ?",
       [tokenHash],
     );
     if (user.role !== effectiveRole) {
@@ -227,61 +222,15 @@ router.post('/verify-login-otp', async (req, res) => {
   if (!cleanEmail || !/^\d{6}$/.test(enteredOtp)) return res.status(400).json({ success: false, message: 'Invalid or expired OTP code.' });
 
   try {
-    const isDevelopmentMasterCode = process.env.NODE_ENV === 'development' && enteredOtp === '123456';
-    if (!isDevelopmentMasterCode) {
-      const [rows] = await db.query(
-        `SELECT * FROM otps
-          WHERE email = ? AND is_used = 0 AND purpose = 'login'
-         ORDER BY id DESC LIMIT 1`,
-        [cleanEmail]
-      );
-
-      if (!rows || rows.length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'No active verification code found. Please request a new code.'
-        });
-      }
-
-      const otpRecord = rows[0];
-      const isNotExpired = new Date(otpRecord.expires_at).getTime() > Date.now();
-      if (!isNotExpired) {
-        await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-        return res.status(400).json({ success: false, error: 'This OTP code has expired. Please request a new one.' });
-      }
-
-      if (Number(otpRecord.attempts || 0) >= 4) {
-        return res.status(429).json({ success: false, error: 'Too many failed attempts. For your security, please wait 15 minutes before requesting a new code.' });
-      }
-
-      if (String(otpRecord.otp_code).trim() !== enteredOtp) {
-        const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-        await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-        const remaining = 4 - nextAttempts;
-
-        if (remaining <= 0) {
-          return res.status(429).json({ success: false, error: 'Too many failed attempts. Please wait 15 minutes before trying again.' });
-        }
-
-        return res.status(400).json({ success: false, error: `Invalid OTP code. You have ${remaining} attempt(s) remaining.` });
-      }
-
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-      console.log('--> [SUCCESS] OTP marked as is_used = 1 in database for ID:', otpRecord.id);
-    } else {
-      console.warn('[OTP DEV BYPASS] Development master OTP accepted for login verification.');
-    }
+    await verifyOtp({ dbClient: db, email: cleanEmail, otpCode: enteredOtp, purpose: 'login' });
 
     const user = await findLoginUser(cleanEmail);
     if (!user || !user.is_active) return res.status(404).json({ success: false, message: 'No account found with this email.' });
+    if (!user.is_verified) return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
     const effectiveRole = resolveEffectiveRole(user.role, user.email);
     if (effectiveRole !== user.role) {
       await db.query('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
       user.role = effectiveRole;
-    }
-    if (isDevelopmentMasterCode && !user.is_verified) {
-      await db.query("UPDATE users SET is_verified = TRUE, auth_status = 'active' WHERE id = ?", [user.id]);
-      user.is_verified = true;
     }
     const safeUser = await getLoginUserDetails(user);
     const isAdmin = ['admin', 'super_admin'].includes(safeUser.role);
@@ -309,10 +258,11 @@ router.post('/verify-login-otp', async (req, res) => {
     });
   } catch (error) {
     console.error('❌ [LOGIN OTP VERIFY ERROR]:', error);
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      error: error.message || 'Unable to verify login OTP.',
-      ...(process.env.NODE_ENV !== 'production' ? { stack: error.stack } : {}),
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify login OTP.',
     });
   }
 });
@@ -383,10 +333,9 @@ router.post('/signup', validateSignUp, async (req, res) => {
     }
 
     await connection.commit();
-    const otpResult = await issueOtp({
+    await issueOtp({
       dbClient: db,
       email: cleanEmail,
-      phone: phone || null,
       purpose: 'registration',
     });
 
@@ -396,9 +345,7 @@ router.post('/signup', validateSignUp, async (req, res) => {
       requires_otp: true,
       email: cleanEmail,
       userId: targetUserId,
-      emailDelivered: otpResult.delivery.email,
-      emailError: otpResult.delivery.emailError,
-      ...(process.env.NODE_ENV === 'development' ? { devOtp: otpResult.otpCode } : {}),
+      emailDelivered: true,
       message: 'Account created. A verification code has been sent to your email.',
     });
   } catch (error) {
@@ -406,8 +353,9 @@ router.post('/signup', validateSignUp, async (req, res) => {
     console.error('Signup Error:', error);
     return res.status(error.status || 500).json({
       success: false,
-      error: error.message || 'Server error',
-      ...(process.env.NODE_ENV !== 'production' ? { stack: error.stack } : {}),
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to create your account. Please try again later.',
     });
   } finally {
     if (connection) connection.release();
@@ -453,11 +401,13 @@ router.get(
 
       const [cvRows] = await db.query('SELECT id FROM cvs WHERE user_id = ? LIMIT 1', [user.id]);
       const [profileRows] = await db.query('SELECT id, profile_completion_percentage, headline, bio, location, city FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [user.id]);
-      const [companyRows] = await db.query('SELECT id, company_name, industry, headquarters_location AS location, about_company AS description FROM employers WHERE user_id = ? OR userId = ? LIMIT 1', [user.id, user.id]);
-      const [householdRows] = await db.query('SELECT id, household_name AS company_name, industry, residence_location AS location, about_household AS description FROM household_employers WHERE user_id = ? LIMIT 1', [user.id]);
+      const [companyRows] = await db.query(
+        'SELECT id, company_name, industry, location, description FROM company_profiles WHERE employer_id = ? LIMIT 1',
+        [user.id],
+      );
       const hasCv = cvRows.length > 0 || Boolean(user.cvFileName || user.resumeName);
       const seekerProfile = profileRows[0];
-      const companyProfile = companyRows[0] || householdRows[0];
+      const companyProfile = companyRows[0];
       const isPermanentAdmin = ADMIN_EMAILS.has(String(user.email).trim().toLowerCase());
       const isAdmin = ['admin', 'super_admin'].includes(normalizedRole);
       const roleWasSelected = isAdmin || Boolean(user.googleNewUser === false || seekerProfile || companyProfile);
@@ -501,6 +451,7 @@ router.get(
         isSuperAdmin: isPermanentAdmin,
         isVerified: true,
         is_verified: true,
+        avatar_url: user.avatar_url || user.profile_picture_url || null,
         onboardingRoleSelected: roleWasSelected,
         onboardingCvUploaded: hasCv,
         onboardingProfileCompleted: hasProfile,
@@ -553,41 +504,12 @@ router.post('/verify-otp', async (req, res) => {
       return res.status(403).json({ success: false, message: 'This account is inactive.' });
     }
 
-    const isDevelopmentMasterCode = process.env.NODE_ENV === 'development' && enteredOtp === '123456';
-    if (!isDevelopmentMasterCode) {
-      const [otpRows] = await db.query(
-        `SELECT id, otp_code, attempts, expires_at
-         FROM otps
-         WHERE email = ? AND purpose IN ('registration', 'email-verification')
-           AND is_used = 0
-         ORDER BY id DESC LIMIT 1`,
-        [cleanEmail]
-      );
-      if (!otpRows.length) {
-        return res.status(400).json({ success: false, error: 'No active verification code found. Please request a new one.' });
-      }
-      const otpRecord = otpRows[0];
-      const isNotExpired = new Date(otpRecord.expires_at).getTime() > Date.now();
-      if (!isNotExpired) {
-        await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-        return res.status(400).json({ success: false, error: 'This OTP code has expired. Please request a new one.' });
-      }
-      if (Number(otpRecord.attempts || 0) >= 4) {
-        return res.status(429).json({ success: false, error: 'Too many failed attempts. Please request a new code later.' });
-      }
-      if (String(otpRecord.otp_code).trim() !== enteredOtp) {
-        const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-        await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-        return res.status(nextAttempts >= 4 ? 429 : 400).json({
-          success: false,
-          error: nextAttempts >= 4 ? 'Too many failed attempts. Please request a new code later.' : 'Invalid OTP code.',
-        });
-      }
-
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-    } else {
-      console.warn('[OTP DEV BYPASS] Development master OTP accepted for registration verification.');
-    }
+    await verifyOtp({
+      dbClient: db,
+      email: cleanEmail,
+      otpCode: enteredOtp,
+      purpose: ['registration', 'email-verification'],
+    });
 
     const effectiveRole = resolveEffectiveRole(user.role || selectedRole || 'job_seeker', user.email);
     const finalRole = ['admin', 'super_admin'].includes(effectiveRole)
@@ -653,10 +575,11 @@ router.post('/verify-otp', async (req, res) => {
     });
   } catch (error) {
     console.error('❌ [OTP VERIFY ERROR]:', error);
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      error: error.message || 'Server error',
-      ...(process.env.NODE_ENV !== 'production' ? { stack: error.stack } : {}),
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify the code. Please try again later.',
     });
   }
 });
@@ -673,50 +596,28 @@ const resendOtp = async (req, res) => {
   }
 
   try {
-    const [users] = await db.query('SELECT phone FROM users WHERE email = ? LIMIT 1', [email.trim().toLowerCase()]);
+    const cleanEmail = String(email).trim().toLowerCase();
+    const [users] = await db.query('SELECT id FROM users WHERE email = ? LIMIT 1', [cleanEmail]);
     if (users.length === 0) {
       return res.status(404).json({ success: false, message: 'Account not found.' });
     }
-    const cleanEmail = email.trim().toLowerCase();
-    const otpResult = await issueOtp({ dbClient: db, email: cleanEmail, phone: users[0].phone, purpose, expiresInMinutes: 1 });
-    const { delivery } = otpResult;
-
-    if (!delivery.email) {
-      const response = {
-        success: true,
-        delivery: { emailSent: false, smsSent: delivery.sms },
-        emailDelivered: false,
-        emailError: delivery.emailError,
-        message: delivery.emailError || 'Email delivery failed. Check the backend SMTP configuration and server logs, then try again.',
-      };
-      if (process.env.NODE_ENV === 'development') response.devOtp = otpResult.otpCode;
-      return res.status(200).json(response);
-    }
-
-    const response = {
+    await issueOtp({ dbClient: db, email: cleanEmail, purpose });
+    return res.status(200).json({
       success: true,
-      delivery: { emailSent: true, smsSent: delivery.sms },
+      delivery: { emailSent: true, smsSent: false },
       emailDelivered: true,
       message: 'A new OTP has been sent to your email.',
-    };
-    if (process.env.NODE_ENV === 'development') response.devOtp = otpResult.otpCode;
-    return res.status(200).json(response);
-
+    });
   } catch (error) {
     console.error('❌ [OTP RESEND ERROR]:', error);
     if (error.code === 'OTP_RATE_LIMITED') {
       return res.status(429).json({ success: false, message: error.message });
     }
-    if (error.code === 'OTP_EMAIL_DELIVERY_FAILED') {
-      return res.status(502).json({
-        success: false,
-        message: error.message || 'Email delivery failed. Check the backend SMTP configuration and server logs, then try again.',
-      });
-    }
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      error: error.message || 'Unable to resend OTP.',
-      ...(process.env.NODE_ENV !== 'production' ? { stack: error.stack } : {}),
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to resend the verification code. Please try again later.',
     });
   }
 };
@@ -734,7 +635,7 @@ router.post('/forgot-password', async (req, res) => {
   }
 
   try {
-    const [userRows] = await db.query('SELECT id, phone, is_active FROM users WHERE email = ? LIMIT 1', [email]);
+    const [userRows] = await db.query('SELECT id, is_active FROM users WHERE email = ? LIMIT 1', [email]);
 
     if (!userRows || userRows.length === 0 || !userRows[0].is_active) {
       return res.status(200).json({
@@ -744,25 +645,23 @@ router.post('/forgot-password', async (req, res) => {
     }
 
     const user = userRows[0];
-    const otpResult = await issueOtp({
+    await issueOtp({
       dbClient: db,
       email,
-      phone: user.phone,
       purpose: 'password-reset',
-      expiresInMinutes: 1,
     });
 
-    const response = {
+    return res.status(200).json({
       success: true,
       message: 'If an account exists for this email, a verification code has been sent.'
-    };
-    if (process.env.NODE_ENV === 'development') response.devOtp = otpResult.otpCode;
-    return res.status(200).json(response);
+    });
   } catch (error) {
     console.error('Forgot password error:', error);
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: 'Unable to send a reset code right now. Please try again later.'
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to send a reset code right now. Please try again later.',
     });
   }
 });
@@ -776,43 +675,7 @@ router.post('/verify-reset-otp', async (req, res) => {
   }
 
   try {
-    const [rows] = await db.query(
-      `SELECT * FROM otps
-       WHERE email = ? AND purpose = 'password-reset' AND is_used = 0 AND expires_at > NOW()
-       ORDER BY id DESC LIMIT 1`,
-      [email]
-    );
-
-    if (!rows || rows.length === 0) {
-      return res.status(400).json({ success: false, message: 'No active reset code found. Please request a new one.' });
-    }
-
-    const otpRecord = rows[0];
-    if (new Date() > new Date(otpRecord.expires_at)) {
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-      return res.status(400).json({ success: false, message: 'This reset code has expired. Please request a new one.' });
-    }
-
-    if (Number(otpRecord.attempts || 0) >= 4) {
-      return res.status(429).json({ success: false, message: 'Too many failed attempts. Please wait before requesting a new code.' });
-    }
-
-    if (String(otpRecord.otp_code).trim() !== otpCode) {
-      const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-      await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-      const remaining = 4 - nextAttempts;
-
-      if (remaining <= 0) {
-        return res.status(429).json({ success: false, message: 'Too many failed attempts. Please wait before trying again.' });
-      }
-
-      return res.status(400).json({
-        success: false,
-        message: `Invalid code. You have ${remaining} attempt(s) remaining.`
-      });
-    }
-
-    await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
+    await verifyOtp({ dbClient: db, email, otpCode, purpose: 'password-reset' });
 
     const resetToken = jwt.sign(
       { email, purpose: 'password-reset' },
@@ -827,7 +690,12 @@ router.post('/verify-reset-otp', async (req, res) => {
     });
   } catch (error) {
     console.error('Verify reset OTP error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to verify the reset code.' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify the reset code.',
+    });
   }
 });
 
@@ -981,13 +849,15 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
         onboarding_step = cvRows.length ? 'personal_info' : 'cv_upload';
       }
     } else if (role === 'employer') {
-      const [companyRows] = await connection.execute('SELECT id, company_name, industry, headquarters_location, tin_number, trade_license_document FROM employers WHERE user_id = ? OR userId = ? LIMIT 1', [targetUser.id, targetUser.id]);
-      const [householdRows] = await connection.execute('SELECT id, household_name, residence_location FROM household_employers WHERE user_id = ? LIMIT 1', [targetUser.id]);
-      const [companyProfileRows] = await connection.execute('SELECT onboarding_completed FROM company_profiles WHERE employer_id = ? LIMIT 1', [targetUser.id]);
-      const employerProfile = companyRows[0] || householdRows[0];
+      const [companyProfileRows] = await connection.execute(
+        `SELECT id, company_name, industry, location, tin_number, trade_license_url,
+                onboarding_completed
+         FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+        [targetUser.id],
+      );
+      const employerProfile = companyProfileRows[0];
       const hasCompanyDetails = Boolean(
-        (employerProfile?.company_name && employerProfile?.industry && employerProfile?.headquarters_location)
-        || (employerProfile?.household_name && employerProfile?.residence_location)
+        (employerProfile?.company_name && employerProfile?.industry && employerProfile?.location)
         || isDatabaseTrue(companyProfileRows[0]?.onboarding_completed),
       );
       employerOnboarded = employerOnboarded || hasCompanyDetails;

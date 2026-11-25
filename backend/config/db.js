@@ -1,5 +1,5 @@
 const mysql = require("mysql2/promise");
-require("dotenv").config({ path: require("node:path").resolve(__dirname, "..", ".env") });
+require("dotenv").config({ path: require("node:path").resolve(__dirname, "..", ".env"), override: true });
 
 const db = mysql.createPool({
   host: process.env.DB_HOST || "127.0.0.1",
@@ -16,12 +16,5 @@ const db = mysql.createPool({
   maxIdle: 10,
   idleTimeout: 60000
 });
-
-db.getConnection()
-  .then((connection) => {
-    console.log(`✅ MySQL Database connected successfully to job_matching on port ${Number(process.env.DB_PORT) || 3306}`);
-    connection.release();
-  })
-  .catch((error) => console.error("❌ CRITICAL MYSQL CONNECTION ERROR:", error.code, error.message));
 
 module.exports = db;

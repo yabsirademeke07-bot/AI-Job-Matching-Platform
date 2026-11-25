@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Bookmark, BookmarkCheck, CheckCircle2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, X } from 'lucide-react';
 import api from '../../services/api';
 import { buildApplicationSubmissionPayload } from '../../utils/applicationFlow';
 
@@ -13,7 +13,13 @@ export default function MatchedJobsPanel({ jobs = [], onApplicationSubmitted }) 
   const [selectedMatch, setSelectedMatch] = useState(null);
   const [appliedIds, setAppliedIds] = useState(() => new Set(jobs.filter((job) => job.isApplied).map((job) => String(job.id))));
   const [savedIds, setSavedIds] = useState(() => new Set(jobs.filter((job) => job.isSaved).map((job) => String(job.id))));
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timeoutId = window.setTimeout(() => setToast(null), 10000);
+    return () => window.clearTimeout(timeoutId);
+  }, [toast]);
 
   const matches = useMemo(() => jobs.map((job) => ({
     job,
@@ -32,7 +38,7 @@ export default function MatchedJobsPanel({ jobs = [], onApplicationSubmitted }) 
         return next;
       });
     } catch (error) {
-      setToast(error?.response?.data?.message || 'Unable to update saved jobs.');
+      setToast({ message: error?.response?.data?.message || 'Unable to update saved jobs.', type: 'error' });
     }
   };
 
@@ -44,10 +50,10 @@ export default function MatchedJobsPanel({ jobs = [], onApplicationSubmitted }) 
       }));
       setAppliedIds((current) => new Set([...current, String(match.job.id)]));
       setSelectedMatch(null);
-      setToast('Application submitted successfully.');
+      setToast({ message: 'Application submitted successfully.', type: 'success' });
       onApplicationSubmitted?.(data.application);
     } catch (error) {
-      setToast(error?.response?.data?.message || 'Unable to submit application.');
+      setToast({ message: error?.response?.data?.message || 'Unable to submit application.', type: 'error' });
     }
   };
 
@@ -58,7 +64,7 @@ export default function MatchedJobsPanel({ jobs = [], onApplicationSubmitted }) 
         <h2 id="matched-jobs-heading" className="mt-1 text-xl font-black text-slate-900">Matched Jobs (AI)</h2>
         <p className="mt-1 text-sm text-slate-500">Current openings with match information calculated from your profile.</p>
       </div>
-      {toast && <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700"><CheckCircle2 className="h-4 w-4" />{toast}</div>}
+      {toast && <div role={toast.type === 'error' ? 'alert' : 'status'} className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-black ${toast.type === 'error' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{toast.type === 'error' ? <AlertCircle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}<span className="flex-1">{toast.message}</span><button type="button" onClick={() => setToast(null)} aria-label="Dismiss notification" className="text-slate-500 hover:text-slate-800"><X className="h-4 w-4" /></button></div>}
     </div>
     {matches.length === 0 ? <p className="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">No matching jobs are available right now.</p> : <div className="grid gap-4 md:grid-cols-2">{matches.map((match) => {
       const job = match.job;

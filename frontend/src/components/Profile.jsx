@@ -13,10 +13,20 @@ import SECTOR_SUB_SECTORS_MAP from '../data/subSectorsData.ts';
 
 const fieldClass = 'profile-field-control h-14 w-full rounded-2xl border border-slate-300 bg-white px-5 py-3.5 text-base font-normal leading-relaxed text-slate-900 placeholder:text-sm placeholder:font-normal placeholder:text-slate-400 shadow-xs outline-none transition-all hover:border-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
 const labelClass = 'mb-3.5 block font-sans text-[18px] font-semibold tracking-tight text-slate-900';
-const experienceLevels = ['Entry level', 'Junior', 'Intermediate', 'Senior', 'Expert'];
-const workSetups = ['On-site', 'Remote', 'Hybrid', 'Any / Flexible'];
-const jobTypes = ['Full-time', 'Part-time', 'Freelance', 'Contractual', 'Volunteer', 'Intern (Paid)', 'Intern (Unpaid)'];
-const educationLevels = ['Primary School', 'Middle School', 'High School', 'Certificate', 'Tvet', 'Diploma', 'Bachelor’s Degree', 'Postgraduate Diploma', 'Master’s Degree', 'Phd'];
+const withOthersOption = (options = []) => {
+  const alreadyHasOther = options.some((option) => {
+    const values = typeof option === 'string'
+      ? [option]
+      : [option?.value, option?.label, option?.triggerLabel].filter(Boolean);
+    return values.some((value) => ['other', 'others'].includes(String(value).trim().toLowerCase()));
+  });
+  return alreadyHasOther ? options : [...options, 'Others'];
+};
+const sectorOptions = withOthersOption(ETHIOPIAN_SECTORS);
+const experienceLevels = withOthersOption(['Entry level', 'Junior', 'Intermediate', 'Senior', 'Expert']);
+const workSetups = withOthersOption(['On-site', 'Remote', 'Hybrid', 'Any / Flexible']);
+const jobTypes = withOthersOption(['Full-time', 'Part-time', 'Freelance', 'Contractual', 'Volunteer', 'Intern (Paid)', 'Intern (Unpaid)']);
+const educationLevels = withOthersOption(['Primary School', 'Middle School', 'High School', 'Certificate', 'Tvet', 'Diploma', 'Bachelor’s Degree', 'Postgraduate Diploma', 'Master’s Degree', 'Phd']);
 const invalidJobTitleMessage = 'Please enter a valid, recognizable job title (e.g., Software Developer, Agronomist, Accountant)';
 
 const salaryRangePattern = /^([\d,]+)\s*-\s*([\d,]+)$/;
@@ -109,17 +119,20 @@ const validateProfile = (data) => {
     .map((skill) => String(skill || '').trim().toLowerCase())
     .filter(Boolean));
   if (uniqueSkills.size < 2) errors.skills = '⚠️ Add at least 2 skills.';
-  if (!ETHIOPIAN_SECTORS.includes(data.jobCategory)) errors.jobCategory = 'Select an industry / sector.';
+  if (!sectorOptions.includes(data.jobCategory)) errors.jobCategory = 'Select an industry / sector.';
   if (data.jobCategory && (!data.subSectors || data.subSectors.length === 0)) errors.subSectors = 'Select at least one sub-sector / specialization.';
   if (!experienceLevels.includes(data.experienceLevel)) errors.experienceLevel = 'Select your experience level.';
   if (!workSetups.includes(data.preferredWorkSetup)) errors.workSetup = 'Select a work setup preference.';
   if (!jobTypes.includes(data.jobType)) errors.jobType = 'Select your job type.';
-  const salaryRange = String(data.salaryExpectation || '').trim().match(salaryRangePattern);
-  const minimumSalary = salaryRange ? Number(salaryRange[1].replace(/,/g, '')) : 0;
-  const maximumSalary = salaryRange ? Number(salaryRange[2].replace(/,/g, '')) : 0;
-  if (!salaryRange) errors.expectedSalary = 'Enter a salary range, for example 25,000 - 45,000 ETB per month.';
-  else if (minimumSalary < 1000) errors.expectedSalary = 'Minimum salary must be at least 1,000 ETB per month.';
-  else if (maximumSalary < minimumSalary) errors.expectedSalary = 'Maximum salary must be greater than or equal to minimum salary.';
+  const salaryValue = String(data.salaryExpectation || '').trim();
+  if (salaryValue) {
+    const salaryRange = salaryValue.match(salaryRangePattern);
+    const minimumSalary = salaryRange ? Number(salaryRange[1].replace(/,/g, '')) : 0;
+    const maximumSalary = salaryRange ? Number(salaryRange[2].replace(/,/g, '')) : 0;
+    if (!salaryRange) errors.expectedSalary = 'Enter a salary range, for example 25,000 - 45,000 ETB per month.';
+    else if (minimumSalary < 1000) errors.expectedSalary = 'Minimum salary must be at least 1,000 ETB per month.';
+    else if (maximumSalary < minimumSalary) errors.expectedSalary = 'Maximum salary must be greater than or equal to minimum salary.';
+  }
   if (String(data.bio || '').length > 500) errors.bio = 'Bio must be 500 characters or fewer.';
   return errors;
 };
@@ -257,9 +270,10 @@ const Profile = ({ userData = {}, onContinue }) => {
           : savedPhoneParts.country.dialCode;
         const phoneNumber = String(saved.phone_number || saved.phoneNumber || getPhoneNationalNumber(savedPhone, countryCode)).replace(/\D/g, '').slice(0, 12);
         const parseJson = (value, fallback) => {
-          if (Array.isArray(value)) return value;
+          if (value && typeof value === 'object') return value;
           try { return value ? JSON.parse(value) : fallback; } catch { return fallback; }
         };
+        const savedProfilePayload = parseJson(saved.parsed_json_payload, {});
         setProfileData((current) => ({
           ...current,
           fullName: saved.full_name || current.fullName,
@@ -269,6 +283,7 @@ const Profile = ({ userData = {}, onContinue }) => {
           phone_number: phoneNumber,
           preferredJob: cleanDesiredJobTitle(saved.headline) || cleanDesiredJobTitle(current.preferredJob),
           jobCategory: saved.job_category || current.jobCategory,
+          subSectors: normalizeList(savedProfilePayload?.subSectors || saved.sub_sectors || current.subSectors).slice(0, 4),
           experienceLevel: saved.experience_level || current.experienceLevel,
           educationLevel: saved.education_level || current.educationLevel,
           jobType: saved.job_type || current.jobType,
@@ -363,8 +378,6 @@ const Profile = ({ userData = {}, onContinue }) => {
       profileData.preferredWorkSetup,
       profileData.jobType,
       profileData.educationLevel,
-      profileData.salaryExpectation,
-      profileData.salaryExpectationMax,
       educationList.length > 0,
       experienceList.length > 0,
       skills.length > 0,
@@ -375,7 +388,7 @@ const Profile = ({ userData = {}, onContinue }) => {
     return Math.round((completed / fields.length) * 100);
   }, [profileData, educationList, experienceList, languages, skills.length]);
   const suggestedSkills = SECTOR_SKILLS_MAP[profileData.jobCategory] || [];
-  const filteredSubSectors = (SECTOR_SUB_SECTORS_MAP[profileData.jobCategory] || [])
+  const filteredSubSectors = withOthersOption(SECTOR_SUB_SECTORS_MAP[profileData.jobCategory] || [])
     .filter((subSector) => subSector.toLowerCase().includes(subSectorSearch.trim().toLowerCase()));
 
   // Handlers for Experience
@@ -651,7 +664,7 @@ const Profile = ({ userData = {}, onContinue }) => {
         <div className="grid grid-cols-1 gap-x-5 gap-y-7 text-sm md:grid-cols-2">
           <div>
             <label className={labelClass}>Industry / Sector</label>
-            <SearchableSelect data-profile-field="jobCategory" aria-invalid={Boolean(errors.jobCategory)} value={profileData.jobCategory} onChange={handleJobCategoryChange} onBlur={() => validateField('jobCategory')} options={ETHIOPIAN_SECTORS} placeholder="Select an industry / sector" className={`${inputClass('jobCategory')} profile-job-preference-select !text-sm`} />
+            <SearchableSelect data-profile-field="jobCategory" aria-invalid={Boolean(errors.jobCategory)} value={profileData.jobCategory} onChange={handleJobCategoryChange} onBlur={() => validateField('jobCategory')} options={sectorOptions} placeholder="Select an industry / sector" className={`${inputClass('jobCategory')} profile-job-preference-select !text-sm`} />
             <FieldError message={errors.jobCategory} />
           </div>
           <div className={`relative ${subSectorDropdownOpen ? 'z-50' : ''}`} ref={subSectorDropdownRef}>
@@ -745,7 +758,7 @@ const Profile = ({ userData = {}, onContinue }) => {
           </div>
           <div>
             <label className={labelClass}>Experience Level</label>
-            <SearchableSelect data-profile-field="experienceLevel" aria-invalid={Boolean(errors.experienceLevel)} value={profileData.experienceLevel} onChange={(value) => updateProfileField('experienceLevel', value)} onBlur={() => validateField('experienceLevel')} options={experienceLevels.map((level) => ({ value: level, label: level === 'Entry level' ? 'Entry level (0-1 yrs)' : level === 'Junior' ? 'Junior (1-3 yrs)' : level === 'Intermediate' ? 'Intermediate (3-5 yrs)' : level === 'Senior' ? 'Senior (5+ yrs)' : 'Expert (8+ yrs)' }))} placeholder="Select experience level" className={`${inputClass('experienceLevel')} profile-job-preference-select !text-sm`} />
+            <SearchableSelect data-profile-field="experienceLevel" aria-invalid={Boolean(errors.experienceLevel)} value={profileData.experienceLevel} onChange={(value) => updateProfileField('experienceLevel', value)} onBlur={() => validateField('experienceLevel')} options={experienceLevels.map((level) => ({ value: level, label: level === 'Entry level' ? 'Entry level (0-1 yrs)' : level === 'Junior' ? 'Junior (1-3 yrs)' : level === 'Intermediate' ? 'Intermediate (3-5 yrs)' : level === 'Senior' ? 'Senior (5+ yrs)' : level === 'Expert' ? 'Expert (8+ yrs)' : level }))} placeholder="Select experience level" className={`${inputClass('experienceLevel')} profile-job-preference-select !text-sm`} />
             <FieldError message={errors.experienceLevel} />
           </div>
           <div>
@@ -754,7 +767,7 @@ const Profile = ({ userData = {}, onContinue }) => {
             <FieldError message={errors.workSetup} />
           </div>
           <div>
-            <label className={labelClass}>Expected Salary (ETB/month)</label>
+            <label className={labelClass}>Expected Salary (ETB/month) <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></label>
             <input data-profile-field="expectedSalary" aria-invalid={Boolean(errors.expectedSalary)} type="text" inputMode="numeric" placeholder="Enter a range, e.g. 25,000 - 45,000 ETB/month" value={profileData.salaryExpectation} onChange={(e) => updateProfileField('salaryExpectation', e.target.value)} onBlur={() => validateField('expectedSalary')} className={inputClass('expectedSalary')} />
             <FieldError message={errors.expectedSalary} />
           </div>
@@ -925,7 +938,7 @@ const Profile = ({ userData = {}, onContinue }) => {
             <SearchableSelect
               value={profileData.employmentType}
               onChange={(value) => setProfileData({ ...profileData, employmentType: value })}
-              options={['Full-Time', 'Part-Time', 'Contract', 'Internship']}
+              options={withOthersOption(['Full-Time', 'Part-Time', 'Contract', 'Internship'])}
               placeholder="Select employment type"
               className={`${fieldClass} !bg-white`}
             />
@@ -958,7 +971,7 @@ const Profile = ({ userData = {}, onContinue }) => {
             <SearchableSelect
               value={profileData.preferredWorkSetup}
               onChange={(value) => setProfileData({ ...profileData, preferredWorkSetup: value })}
-              options={['Remote', 'Hybrid', 'On-site']}
+              options={withOthersOption(['Remote', 'Hybrid', 'On-site'])}
               placeholder="Select work setup"
               className={`${fieldClass} !bg-white`}
             />

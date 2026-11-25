@@ -2,15 +2,17 @@ const db = require('../connection');
 
 async function migrate() {
   try {
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS sms_notification_preferences (
-        user_id INT NOT NULL PRIMARY KEY,
-        sms_alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        CONSTRAINT fk_sms_preferences_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-      )
-    `);
+    const [preferenceColumns] = await db.execute(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'notification_preferences'
+         AND COLUMN_NAME = 'sms_alerts_enabled'`,
+    );
+    if (!preferenceColumns.length) {
+      await db.execute(
+        'ALTER TABLE notification_preferences ADD COLUMN sms_alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE',
+      );
+    }
     await db.execute(`
       CREATE TABLE IF NOT EXISTS sms_communications (
         id BIGINT AUTO_INCREMENT PRIMARY KEY,

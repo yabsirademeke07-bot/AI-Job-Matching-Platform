@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Globe2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import API from './services/api';
 import { resolveUserRole } from './utils/authSession';
@@ -151,12 +152,103 @@ function AppLayout() {
   const isTelegramMiniApp = new URLSearchParams(location.search).get('view') === 'miniapp';
   const isStandaloneApplicationRoute = /^\/applications\/[^/]+(?:\/review)?\/?$/.test(location.pathname);
   const isHomePage = location.pathname === '/';
+  const seekerWorkspacePaths = [
+    '/seeker',
+    '/personal-info',
+    '/personalInfo',
+    '/ai-career-matches',
+    '/ai-matching',
+    '/upload-cv',
+    '/cv-upload',
+    '/onboarding/seeker',
+    '/cv-builder',
+    '/update-cv',
+    '/seeker-dashboard',
+    '/dashboard',
+    '/ai-matches',
+    '/saved-jobs',
+    '/notifications',
+    '/settings',
+    '/seekerDashboard',
+    '/resume',
+    '/profile',
+    '/applications',
+    '/my-applications',
+    '/interviews',
+    '/match-results',
+    '/match-score-details',
+    '/career-path',
+    '/CvAnalysis',
+    '/cv-analysis',
+    '/cv-extraction',
+    '/seeker-docs',
+    '/chat',
+  ];
+  const isSeekerWorkspaceRoute = seekerWorkspacePaths.some((path) =>
+    location.pathname === path || location.pathname.startsWith(`${path}/`),
+  );
+  const seekerDashboardPaths = [
+    '/dashboard',
+    '/seeker-dashboard',
+    '/seekerDashboard',
+    '/seeker/dashboard',
+    '/seeker/profile',
+    '/ai-career-matches',
+    '/ai-matching',
+    '/cv-builder',
+    '/update-cv',
+    '/ai-matches',
+    '/saved-jobs',
+    '/notifications',
+    '/settings',
+    '/resume',
+    '/profile',
+    '/applications',
+    '/my-applications',
+    '/interviews',
+    '/match-results',
+    '/match-score-details',
+    '/career-path',
+    '/CvAnalysis',
+    '/cv-analysis',
+    '/cv-extraction',
+    '/seeker-docs',
+    '/chat',
+  ];
+  const isSeekerDashboardRoute = location.pathname !== '/profile-completion'
+    && seekerDashboardPaths.some((path) =>
+      location.pathname === path || location.pathname.startsWith(`${path}/`),
+    );
+  const employerOnboardingPaths = [
+    '/employer-info',
+    '/employee-info',
+    '/employee-profile-completion',
+    '/employer-profile',
+    '/employer/onboarding',
+    '/onboarding/employer',
+  ];
+  const isEmployerDashboardRoute = location.pathname.startsWith('/employer')
+    && !employerOnboardingPaths.includes(location.pathname);
+  const isDashboardRoute = isAdminRoute || isSeekerDashboardRoute || isEmployerDashboardRoute;
+  const usesRolePortalTypography = isAdminRoute
+    || location.pathname.startsWith('/employer')
+    || location.pathname.startsWith('/employee')
+    || isSeekerWorkspaceRoute;
   const continueFromProfile = (profile) => navigate('/ai-career-matches', { replace: true, state: { profile } });
+  const showPublicChrome = !isDashboardRoute && !isStandaloneApplicationRoute && !isTelegramMiniApp;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
-      {!isAdminRoute && !isStandaloneApplicationRoute && !isTelegramMiniApp && <Navbar />}
-      <main className={`flex-1 w-full ${!isAdminRoute && !isStandaloneApplicationRoute && !isHomePage ? 'pt-20 sm:pt-24' : ''}`}>
+    <div className={`min-h-screen min-w-0 flex flex-col overflow-x-clip bg-slate-50 text-slate-900 font-sans ${usesRolePortalTypography ? 'role-portal-typography' : ''}`}>
+      {showPublicChrome && <Navbar />}
+      {isDashboardRoute && (
+        <div className="flex min-h-14 shrink-0 items-center justify-end border-b border-slate-200 bg-white px-4 py-2 sm:px-6 lg:px-8">
+          <button type="button" onClick={() => navigate('/')} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:text-blue-700">
+            <Globe2 className="h-4 w-4" />
+            <span>Go to Site</span>
+          </button>
+        </div>
+      )}
+      <main className={`min-w-0 flex-1 w-full ${showPublicChrome && !isHomePage ? 'pt-20 sm:pt-24' : ''}`}>
         <Routes>
           {/* ========================================== */}
           {/* 1. PUBLIC ROUTES                           */}
@@ -494,6 +586,7 @@ function AppLayout() {
           <Route path="/admin/analytics" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
           <Route path="/admin/activity-log" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
           <Route path="/admin/reports" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/messages" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
           <Route path="/admin/notifications" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
           <Route path="/admin/settings" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
           <Route path="/admin-dashboard" element={<AdminAccessRoute><Navigate to="/admin/dashboard" replace /></AdminAccessRoute>} />
@@ -549,7 +642,7 @@ function AppLayout() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      {!isAdminRoute && !isStandaloneApplicationRoute && !isTelegramMiniApp && <Footer />}
+      {showPublicChrome && <Footer />}
     </div>
   );
 }

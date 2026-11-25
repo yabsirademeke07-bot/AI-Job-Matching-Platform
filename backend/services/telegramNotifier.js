@@ -285,9 +285,9 @@ async function sendTelegramEvent(chatId, eventType, data = {}, buttonUrl = null,
       && Number(recipient.event_enabled) !== 0;
     if (!enabled) {
       await db.execute(
-        `INSERT INTO notification_logs
-          (recipient_role, recipient_chat_id, event_type, title, delivered)
-         VALUES (?, ?, ?, ?, FALSE)`,
+        `INSERT INTO notification_dispatch_logs
+          (log_kind, recipient_role, recipient_id, event_type, title, delivered)
+         VALUES ('delivery', ?, ?, ?, ?, FALSE)`,
         [role, destination.slice(0, 50), eventType, config.title.slice(0, 150)],
       );
       return { delivered: false, skipped: true, messageId: null };
@@ -324,9 +324,9 @@ async function sendTelegramEvent(chatId, eventType, data = {}, buttonUrl = null,
   } finally {
     try {
       await db.execute(
-        `INSERT INTO notification_logs
-          (recipient_role, recipient_chat_id, event_type, title, delivered)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO notification_dispatch_logs
+          (log_kind, recipient_role, recipient_id, event_type, title, delivered)
+         VALUES ('delivery', ?, ?, ?, ?, ?)`,
         [role, destination.slice(0, 50), eventType, config.title.slice(0, 150), delivered],
       );
     } catch (loggingError) {
@@ -523,20 +523,23 @@ async function sendDailyAdminStatsOnce() {
   try {
     await connection.beginTransaction();
     await connection.execute(
-      `INSERT IGNORE INTO telegram_admin_daily_stats (stat_date, status, locked_at)
-       VALUES (CURDATE(), 'sending', NOW())`,
+      `INSERT IGNORE INTO telegram_events
+        (event_type, event_key, event_date, status, locked_at)
+       VALUES ('admin_daily_stats', DATE_FORMAT(CURDATE(), '%Y-%m-%d'), CURDATE(), 'sending', NOW())`,
     );
     const [[claim]] = await connection.execute(
       `SELECT status, locked_at <= DATE_SUB(NOW(), INTERVAL 10 MINUTE) AS is_stale
-       FROM telegram_admin_daily_stats WHERE stat_date = CURDATE() FOR UPDATE`,
+       FROM telegram_events
+       WHERE event_type = 'admin_daily_stats' AND event_date = CURDATE()
+       FOR UPDATE`,
     );
     if (claim.status === 'sent' || (claim.status === 'sending' && !Number(claim.is_stale))) {
       await connection.commit();
       return false;
     }
     await connection.execute(
-      `UPDATE telegram_admin_daily_stats SET status = 'sending', locked_at = NOW()
-       WHERE stat_date = CURDATE()`,
+      `UPDATE telegram_events SET status = 'sending', locked_at = NOW()
+       WHERE event_type = 'admin_daily_stats' AND event_date = CURDATE()`,
     );
     await connection.commit();
   } catch (error) {
@@ -549,15 +552,15 @@ async function sendDailyAdminStatsOnce() {
   try {
     await notifyAdminDailyStats();
     await db.execute(
-      `UPDATE telegram_admin_daily_stats SET status = 'sent', sent_at = NOW()
-       WHERE stat_date = CURDATE()`,
+      `UPDATE telegram_events SET status = 'sent', sent_at = NOW()
+       WHERE event_type = 'admin_daily_stats' AND event_date = CURDATE()`,
     );
     return true;
   } catch (error) {
     await db.execute(
-      `UPDATE telegram_admin_daily_stats SET status = 'failed',
+      `UPDATE telegram_events SET status = 'failed',
        locked_at = DATE_SUB(NOW(), INTERVAL 11 MINUTE)
-       WHERE stat_date = CURDATE()`,
+       WHERE event_type = 'admin_daily_stats' AND event_date = CURDATE()`,
     );
     throw error;
   }

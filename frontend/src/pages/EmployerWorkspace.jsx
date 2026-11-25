@@ -67,6 +67,7 @@ import DashboardMetricCards from "../components/employer/DashboardMetricCards";
 import ApplicationsTable from "../components/employer/ApplicationsTable";
 import EmployerJobsManagement from "../components/employer/EmployerJobsManagement";
 import EmployerSidebar from "../components/employer/EmployerSidebar";
+import useNotificationSound from "../hooks/useNotificationSound";
 import {
   EmployerMessages,
   EmployerNotifications,
@@ -383,7 +384,7 @@ function Toast({ toast, onClose }) {
         <CheckCircle2 className="h-5 w-5 text-emerald-200" />
       )}
       <span className="flex-1">{toast.message}</span>
-      <button onClick={onClose} className="ml-2 text-white/80 hover:text-white">
+      <button type="button" onClick={onClose} aria-label="Dismiss notification" className="ml-2 text-white/80 hover:text-white">
         <X className="h-4 w-4" />
       </button>
     </div>
@@ -629,6 +630,8 @@ export default function EmployerWorkspace() {
             ? "jobs"
             : searchParams.get("view") || "overview",
   );
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutSession, setLogoutSession] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsLoadError, setJobsLoadError] = useState("");
@@ -758,10 +761,15 @@ export default function EmployerWorkspace() {
   const activeTabRef = useRef(active);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
+  const previousUnreadCountsRef = useRef({ notifications: null, messages: null });
+  const playNotificationSound = useNotificationSound();
   const [dark, setDark] = useState(false);
   const toastTimeoutRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  useEffect(() => () => {
+    if (toastTimeoutRef.current) window.clearTimeout(toastTimeoutRef.current);
+  }, []);
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedApplicationSearch(search.trim()), 300);
     return () => window.clearTimeout(timeout);
@@ -808,8 +816,6 @@ export default function EmployerWorkspace() {
     setScheduleDateInput(defaultToToday ? formatScheduleDate(today) : "");
     setPublishScheduleError("");
   };
-  const [logoutOpen, setLogoutOpen] = useState(false);
-  const [logoutSession, setLogoutSession] = useState(null);
   const [schedule, setSchedule] = useState({
     date: "",
     time: "",
@@ -820,7 +826,12 @@ export default function EmployerWorkspace() {
   useEffect(() => {
     let mounted = true;
     const loadUnreadNotifications = () => api.get('/employer/notifications/unread-count').then(({ data }) => {
-      if (mounted) setUnreadNotificationCount(Number(data?.data?.count || 0));
+      if (!mounted) return;
+      const count = Number(data?.data?.count || 0);
+      const previousCount = previousUnreadCountsRef.current.notifications;
+      if (previousCount !== null && count > previousCount) playNotificationSound();
+      previousUnreadCountsRef.current.notifications = count;
+      setUnreadNotificationCount(count);
     }).catch(() => {});
     loadUnreadNotifications();
     const intervalId = window.setInterval(loadUnreadNotifications, 15000);
@@ -831,11 +842,16 @@ export default function EmployerWorkspace() {
       window.clearInterval(intervalId);
       window.removeEventListener('employer-notifications:updated', handleNotificationUpdate);
     };
-  }, []);
+  }, [playNotificationSound]);
   useEffect(() => {
     let mounted = true;
     const loadUnreadMessages = () => api.get('/employer/messages/conversations/unread-count').then(({ data }) => {
-      if (mounted) setUnreadMessageCount(Number(data?.data?.count || 0));
+      if (!mounted) return;
+      const count = Number(data?.data?.count || 0);
+      const previousCount = previousUnreadCountsRef.current.messages;
+      if (previousCount !== null && count > previousCount) playNotificationSound();
+      previousUnreadCountsRef.current.messages = count;
+      setUnreadMessageCount(count);
     }).catch(() => {});
     loadUnreadMessages();
     const intervalId = window.setInterval(loadUnreadMessages, 30000);
@@ -846,7 +862,7 @@ export default function EmployerWorkspace() {
       window.clearInterval(intervalId);
       window.removeEventListener('employer-messages:updated', handleMessageUpdate);
     };
-  }, []);
+  }, [playNotificationSound]);
   const globalSearchResults = useMemo(() => {
     const query = globalQuery.trim().toLowerCase();
     if (!query) return [];
@@ -871,7 +887,17 @@ export default function EmployerWorkspace() {
     }
 
     setToast({ message, type });
-    toastTimeoutRef.current = window.setTimeout(() => setToast(null), 5000);
+    toastTimeoutRef.current = window.setTimeout(() => {
+      toastTimeoutRef.current = null;
+      setToast(null);
+    }, 10000);
+  };
+  const dismissToast = () => {
+    if (toastTimeoutRef.current) {
+      window.clearTimeout(toastTimeoutRef.current);
+      toastTimeoutRef.current = null;
+    }
+    setToast(null);
   };
   const validateStep1 = () => {
     const errors = {};
@@ -1819,31 +1845,22 @@ export default function EmployerWorkspace() {
     }
   };
   const publishJobNow = async (item) => {
-    const previousJob = item;
-    setJobs((current) =>
-      current.map((jobItem) => jobItem.id === item.id
-        ? { ...jobItem, status: "active", approval_status: "approved", is_approved: true, is_active: true }
-        : jobItem),
-    );
     try {
       const response = await api.patch(`/employer/jobs/${encodeURIComponent(String(item.id))}/publish-now`);
       if (response?.data?.success === false) {
-        throw new Error(response.data.message || "Failed to publish job.");
+        throw new Error(response.data.message || "Failed to submit job for review.");
       }
       const updatedJob = response?.data?.job || {};
       setJobs((current) =>
         current.map((jobItem) => jobItem.id === item.id
-          ? { ...jobItem, ...updatedJob, status: "active", approval_status: "approved", is_approved: true, is_active: true }
+          ? { ...jobItem, ...updatedJob }
           : jobItem),
       );
-      notify("Job is now Live & Published!");
+      notify(response?.data?.message || "Job submitted for admin review.");
     } catch (requestError) {
-      setJobs((current) =>
-        current.map((jobItem) => jobItem.id === item.id ? previousJob : jobItem),
-      );
       const message = requestError?.response?.data?.message
         || requestError?.message
-        || "Failed to publish job.";
+        || "Failed to submit job for review.";
       notify(message, "error");
     }
   };
@@ -2689,7 +2706,7 @@ export default function EmployerWorkspace() {
           </section>
         </div>
       )}
-      <div className={`min-h-[calc(100dvh-5rem)] max-w-full ${shell} flex flex-col sm:min-h-[calc(100dvh-6rem)]`}>
+      <div className={`min-h-screen max-w-full overflow-x-hidden ${shell} flex flex-col`}>
         <div className="flex min-w-0 flex-1">
           {!standalonePostJob && (
             <EmployerSidebar
@@ -2706,6 +2723,45 @@ export default function EmployerWorkspace() {
           )}
           <main className={`min-w-0 max-w-full flex-1 bg-[#f8fafc] ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "p-3 sm:p-6 lg:p-8"}`}>
             <div className="mx-auto max-w-7xl">
+              {!standalonePostJob && (
+                <div className="mb-5 flex min-h-11 items-center justify-between gap-3">
+                  <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open employer navigation" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 lg:hidden">
+                    <Menu className="h-5 w-5" />
+                    <span>Menu</span>
+                  </button>
+                  <span className="hidden text-sm font-semibold text-slate-500 lg:block">Employer Workspace</span>
+                  <div className="ml-auto flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => selectStage("messages")}
+                      aria-label={`Messages${unreadMessageCount ? `, ${unreadMessageCount} unread` : ""}`}
+                      title="Messages"
+                      className="relative rounded-xl p-2.5 text-slate-500 transition hover:bg-white hover:text-blue-700"
+                    >
+                      <MessageCircle className="h-5 w-5" />
+                      {unreadMessageCount > 0 && (
+                        <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
+                          {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectStage("notifications")}
+                      aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ""}`}
+                      title="Notifications"
+                      className="relative rounded-xl p-2.5 text-slate-500 transition hover:bg-white hover:text-blue-700"
+                    >
+                      <Bell className="h-5 w-5" />
+                      {unreadNotificationCount > 0 && (
+                        <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
+                          {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
               {active === "overview" ? (
                 <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -2815,9 +2871,10 @@ export default function EmployerWorkspace() {
                         {jobs.map((job) => {
                           const approvalStatus = getJobApprovalStatus(job);
                           const jobStatus = String(job.status || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+                          const isDraft = jobStatus === "draft";
+                          const isPendingReview = !isDraft && approvalStatus === "pending";
                           const isLive = approvalStatus === "approved" && ["active", "published", "open"].includes(jobStatus);
-                          const publishableStatuses = ["draft", "pending", "pending_approval", "pending_review", "under_review", "in_review", "review"];
-                          const isPublishable = !isLive && approvalStatus !== "rejected" && publishableStatuses.includes(jobStatus);
+                          const isPublishable = isDraft && approvalStatus !== "rejected";
                           const applicantCount = Number(job.applicantsCount ?? job.applicants_count ?? job.application_count ?? 0);
                           const viewCount = Number(job.view_count ?? 0);
                           const deadline = job.application_deadline || job.deadline;
@@ -2849,14 +2906,14 @@ export default function EmployerWorkspace() {
                                   <span>{job.location || job.city || "Location not specified"}</span>
                                 </div>
                               </div>
-                              <span className={`inline-flex w-fit shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-sm ${isLive ? "border-emerald-200/60 bg-emerald-50 text-emerald-700" : approvalStatus === "rejected" ? "border-rose-200 bg-rose-50 text-rose-700" : approvalStatus === "pending" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-100 text-slate-700"}`}>
-                                <span className={`h-2 w-2 rounded-full ${isLive ? "animate-pulse bg-emerald-500" : approvalStatus === "rejected" ? "bg-rose-500" : approvalStatus === "pending" ? "bg-amber-500" : "bg-slate-400"}`} />
-                                {isLive ? "Active & Live" : approvalStatus === "rejected" ? "Needs Revision" : approvalStatus === "pending" ? "Pending Admin Review" : "Paused"}
+                              <span className={`inline-flex w-fit shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-sm ${isLive ? "border-emerald-200/60 bg-emerald-50 text-emerald-700" : approvalStatus === "rejected" ? "border-rose-200 bg-rose-50 text-rose-700" : isPendingReview ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-100 text-slate-700"}`}>
+                                <span className={`h-2 w-2 rounded-full ${isLive ? "animate-pulse bg-emerald-500" : approvalStatus === "rejected" ? "bg-rose-500" : isPendingReview ? "bg-amber-500" : "bg-slate-400"}`} />
+                                {isLive ? "Active & Live" : approvalStatus === "rejected" ? "Needs Revision" : isPendingReview ? "Pending Admin Review" : isDraft ? "Draft" : "Paused"}
                               </span>
                             </div>
-                            {approvalStatus === "pending" && (
+                            {isPendingReview && (
                               <p className="-mt-3 text-xs font-medium text-amber-800">
-                                Publish this job now to make it live on Explore Jobs.
+                                This job is awaiting admin approval and will appear on Explore Jobs once approved.
                               </p>
                             )}
                             {approvalStatus === "rejected" && (
@@ -2887,9 +2944,9 @@ export default function EmployerWorkspace() {
                             <div className="flex flex-col items-stretch justify-between gap-3 border-t border-slate-200/70 pt-5 sm:flex-row sm:items-center">
                               {isPublishable ? (
                                 <button type="button" onClick={() => publishJobNow(job)} className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-500 sm:w-auto">
-                                  <Globe2 className="h-4 w-4 shrink-0" /> Publish Now
+                                  <Globe2 className="h-4 w-4 shrink-0" /> Submit for Review
                                 </button>
-                              ) : (
+                              ) : approvalStatus === "pending" ? null : (
                                 <button type="button" onClick={() => {
                                   setSelectedJobFilter(String(job.id));
                                   window.requestAnimationFrame(() => document.getElementById("applicants-table-section")?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -3981,7 +4038,7 @@ export default function EmployerWorkspace() {
             </div>
           </main>
         </div>
-        <Toast toast={toast} onClose={() => setToast(null)} />
+        <Toast toast={toast} onClose={dismissToast} />
         {platformReportOpen && <UniversalReportModal isOpen reporterRole="employer" targetType="platform" targetId={null} targetTitle="platform issue" currentUser={user} onClose={() => setPlatformReportOpen(false)} />}
         {reportCandidate && <UniversalReportModal isOpen reporterRole="employer" targetType="candidate" targetId={reportCandidate.candidateId} targetTitle={reportCandidate.name || reportCandidate.candidateName || "candidate"} currentUser={user} onClose={() => setReportCandidate(null)} />}
         {selected && (() => {

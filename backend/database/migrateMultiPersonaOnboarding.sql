@@ -36,19 +36,6 @@ WHERE EXISTS (
     FROM company_profiles cp
     WHERE cp.employer_id = u.id
       AND cp.onboarding_completed = TRUE
-) OR EXISTS (
-    SELECT 1
-    FROM employers e
-    WHERE (e.user_id = u.id OR e.userId = u.id)
-      AND COALESCE(NULLIF(TRIM(e.company_name), ''), '') <> ''
-      AND COALESCE(NULLIF(TRIM(e.industry), ''), '') <> ''
-      AND COALESCE(NULLIF(TRIM(e.headquarters_location), ''), '') <> ''
-) OR EXISTS (
-    SELECT 1
-    FROM household_employers he
-    WHERE he.user_id = u.id
-      AND COALESCE(NULLIF(TRIM(he.household_name), ''), '') <> ''
-      AND COALESCE(NULLIF(TRIM(he.residence_location), ''), '') <> ''
 );
 
 UPDATE users

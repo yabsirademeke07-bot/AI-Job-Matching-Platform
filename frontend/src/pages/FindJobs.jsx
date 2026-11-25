@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { SlidersHorizontal, Loader2, Sparkles, CheckCircle2 } from 'lucide-react';
+import { SlidersHorizontal, Loader2, Sparkles, CheckCircle2, X } from 'lucide-react';
 import JobSearchBar from '../components/jobs/JobSearchBar';
 import JobFilters from '../components/jobs/JobFilters';
 import FilterDrawerModal from '../components/jobs/FilterDrawerModal';
@@ -42,7 +42,7 @@ export default function FindJobs() {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(''), 2400);
+    const timer = window.setTimeout(() => setToast(''), 10000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -208,7 +208,10 @@ export default function FindJobs() {
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-xl">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-            {toast}
+            <span className="flex-1">{toast}</span>
+            <button type="button" onClick={() => setToast('')} aria-label="Dismiss notification" className="text-slate-300 hover:text-white">
+              <X className="h-4 w-4" />
+            </button>
           </div>
         )}
       </div>

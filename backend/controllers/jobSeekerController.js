@@ -61,7 +61,6 @@ const calculateProfileCompletion = (profile) => {
     profile.workSetup,
     profile.jobType,
     profile.educationLevel,
-    profile.expectedSalary && profile.expectedSalaryMax,
     profile.education.length > 0,
     profile.experience.length > 0,
     profile.skills.length > 0,
@@ -113,6 +112,8 @@ function normalizeProfile(payload = {}) {
     desiredPosition: firstText(payload.desiredPosition, payload.preferredJob, payload.jobPreference, payload.headline),
     jobPreference: firstText(payload.jobPreference, payload.preferredJob, payload.desiredPosition),
     jobCategory: firstText(payload.jobCategory, payload.jobPreference),
+    subSectors: (Array.isArray(payload.subSectors) ? payload.subSectors : Array.isArray(payload.sub_sectors) ? payload.sub_sectors : [])
+      .map(textValue).filter(Boolean),
     experienceLevel: firstText(payload.experienceLevel),
     jobType: firstText(payload.jobType, payload.employmentType, personal.jobType, personal.employmentType),
     educationLevel: firstText(payload.educationLevel, payload.education_level, personal.educationLevel, personal.education_level),

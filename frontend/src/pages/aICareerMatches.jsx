@@ -183,7 +183,7 @@ export default function AICareerMatches() {
     .sort((left, right) => right.score - left.score)
     .slice(0, 3), [jobs]);
 
-  const candidateName = candidateProfile.full_name || candidateProfile.fullName || user?.full_name || user?.name || user?.email || "Job Seeker";
+  const candidateName = String(candidateProfile.full_name || candidateProfile.fullName || user?.full_name || user?.name || "").trim();
 
   const handleApply = (job) => {
     beginApplication(job.id ?? job.jobId ?? job.job_id, navigate, {
@@ -199,16 +199,19 @@ export default function AICareerMatches() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6 lg:px-10">
       <div className="mx-auto max-w-5xl">
-        <header className="mb-8">
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">AI Career Match Results</h1>
-          <p className="mt-1 max-w-2xl text-xs text-slate-500 sm:text-sm">Live job opportunities and match details for {candidateName}.</p>
+        <header className="mb-8 font-sans">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Recommended Jobs</h1>
+          <p className="mt-1.5 max-w-2xl text-sm text-slate-600 sm:text-base">
+            {candidateName
+              ? `Personalized job opportunities matched to ${candidateName}'s skills, experience, and career preferences.`
+              : "Personalized job opportunities matched to your skills, experience, and career preferences."}
+          </p>
         </header>
         {availabilityNotice && (
           <p role="status" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
             {availabilityNotice}
           </p>
         )}
-        <h2 className="mb-5 text-lg font-black text-slate-900 sm:text-xl">Recommended Roles</h2>
         {loading ? (
           <div role="status" className="rounded-3xl border border-slate-200 bg-white p-12 text-center font-bold text-slate-500">Loading live job matches...</div>
         ) : loadError ? (

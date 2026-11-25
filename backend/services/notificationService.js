@@ -1,23 +1,12 @@
 const nodemailer = require('nodemailer');
 const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+require('dotenv').config({ path: path.resolve(__dirname, '../.env'), override: true });
 
-const firstConfiguredValue = (...values) => values
-  .find((value) => typeof value === 'string' && value.trim())
-  ?.trim() || '';
-
-const smtpUser = firstConfiguredValue(process.env.EMAIL_USER, process.env.SMTP_USER, process.env.GMAIL_USER);
-const smtpPassword = firstConfiguredValue(
-  process.env.EMAIL_APP_PASSWORD,
-  process.env.EMAIL_PASS,
-  process.env.SMTP_PASS
-).replace(/\s+/g, '');
-const smtpHost = process.env.SMTP_HOST || process.env.EMAIL_HOST || 'smtp.gmail.com';
-const smtpPort = Number(process.env.SMTP_PORT || process.env.EMAIL_PORT || 465);
-const secureSetting = firstConfiguredValue(process.env.SMTP_SECURE, process.env.EMAIL_SECURE);
-const smtpSecure = !secureSetting
-  ? smtpPort === 465
-  : /^(true|1|yes)$/i.test(secureSetting.trim());
+const smtpUser = process.env.EMAIL_USER?.trim() || '';
+const smtpPassword = process.env.EMAIL_APP_PASSWORD?.replace(/\s+/g, '') || '';
+const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+const smtpPort = Number(process.env.SMTP_PORT || 465);
+const smtpSecure = smtpPort === 465;
 const isPlaceholder = (value) => /your[-_ ]|placeholder|example\.com|change[_ -]?this|enter.*(email|password)/i.test(value);
 const smtpCredentialsConfigured = Boolean(smtpUser && smtpPassword);
 
@@ -35,7 +24,7 @@ console.log('[OTP EMAIL CONFIG]', {
 
 if (!smtpCredentialsConfigured) {
   console.warn(
-    '[OTP EMAIL CONFIG] Gmail credentials are missing. Add EMAIL_USER and EMAIL_APP_PASSWORD in backend/.env. OTP generation will continue without email.'
+    '[OTP EMAIL CONFIG] Gmail credentials are missing. Add EMAIL_USER and EMAIL_APP_PASSWORD in backend/.env before sending verification codes.'
   );
 } else if (isPlaceholder(smtpUser) || isPlaceholder(smtpPassword)) {
   console.warn(
@@ -44,7 +33,6 @@ if (!smtpCredentialsConfigured) {
 }
 
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
   host: smtpHost,
   port: smtpPort,
   secure: smtpSecure,
@@ -97,6 +85,27 @@ const sendJobRejectionEmail = async ({ toEmail, jobTitle, reason }) => {
   });
 };
 
+const sendContactMessageReply = async ({ toEmail, recipientName, subject, message }) => {
+  const cleanTo = String(toEmail || '').trim().toLowerCase();
+  const cleanName = String(recipientName || 'there').trim().replace(/[\r\n]+/g, ' ');
+  const cleanSubject = String(subject || 'your message').trim().replace(/[\r\n]+/g, ' ').slice(0, 200);
+  const cleanMessage = String(message || '').trim();
+  if (!cleanTo) throw new Error('Contact message recipient email is missing.');
+  if (!cleanMessage) throw new Error('Reply message is required.');
+
+  const safeName = escapeHtml(cleanName);
+  const safeSubject = escapeHtml(cleanSubject);
+  const safeMessage = escapeHtml(cleanMessage).replace(/\r?\n/g, '<br>');
+  return sendMail({
+    from: `"SmartRecruit AI Support" <${smtpUser}>`,
+    to: cleanTo,
+    replyTo: smtpUser,
+    subject: `Re: ${cleanSubject}`,
+    text: `Hello ${cleanName},\n\n${cleanMessage}\n\nBest regards,\nSmartRecruit AI Support`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a"><h2 style="margin-bottom:16px">Reply from SmartRecruit AI Support</h2><p>Hello ${safeName},</p><p>${safeMessage}</p><p style="margin-top:24px">Best regards,<br><strong>SmartRecruit AI Support</strong></p><hr style="border:0;border-top:1px solid #e2e8f0;margin:24px 0"><p style="color:#64748b;font-size:13px">Regarding: ${safeSubject}</p></div>`,
+  });
+};
+
 const sendEmailOtp = async (toEmail, otpCode, recipientName = 'User') => {
   const cleanTo = String(toEmail || '').trim().toLowerCase();
   const senderEmail = smtpUser;
@@ -114,7 +123,7 @@ const sendEmailOtp = async (toEmail, otpCode, recipientName = 'User') => {
     to: cleanTo,
     subject: `${otpCode} is your SmartRecruit AI verification code`,
     priority: 'high',
-    text: `Your SmartRecruit AI verification code is: ${otpCode}. Valid for 1 minute.`,
+    text: `Your SmartRecruit AI verification code is: ${otpCode}. Valid for 5 minutes.`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
         <h2 style="color: #0f172a; margin-bottom: 8px;">SmartRecruit AI Verification</h2>
@@ -122,7 +131,7 @@ const sendEmailOtp = async (toEmail, otpCode, recipientName = 'User') => {
         <div style="background: #f1f5f9; padding: 16px; border-radius: 12px; text-align: center; margin: 24px 0;">
           <span style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #2563eb;">${escapeHtml(otpCode)}</span>
         </div>
-        <p style="color: #64748b; font-size: 13px;">This code will expire in 1 minute. If you did not request this, please ignore this email.</p>
+        <p style="color: #64748b; font-size: 13px;">This code will expire in 5 minutes. If you did not request this, please ignore this email.</p>
       </div>
     `,
     headers: {
@@ -144,4 +153,4 @@ const sendEmailOtp = async (toEmail, otpCode, recipientName = 'User') => {
   }
 };
 
-module.exports = { sendEmailOtp, sendJobRejectionEmail };
+module.exports = { sendEmailOtp, sendJobRejectionEmail, sendContactMessageReply };

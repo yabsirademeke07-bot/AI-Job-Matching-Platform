@@ -102,6 +102,12 @@ export default function ApplicationDetails() {
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawError, setWithdrawError] = useState("");
   const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timeoutId = window.setTimeout(() => setToast(""), 10000);
+    return () => window.clearTimeout(timeoutId);
+  }, [toast]);
   const [originalJobError, setOriginalJobError] = useState("");
 
   useEffect(() => {
@@ -212,7 +218,6 @@ export default function ApplicationDetails() {
       }));
       setShowWithdrawModal(false);
       setToast("Application withdrawn successfully.");
-      window.setTimeout(() => setToast(""), 2800);
     } catch (withdrawalError) {
       console.error("Unable to withdraw application", withdrawalError);
       setWithdrawError(

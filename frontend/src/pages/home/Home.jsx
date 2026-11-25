@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+
+import betterHeroImg from '../images/better.jpg';
+import bestImg from '../images/best.jpg';
 import liyuImg from '../images/liyu.jpg';
-import peopleImg from '../images/peoples.jpg';
-import aboutHeroImg from '../images/ab out.jpg';
-import TrustedBy from '../../components/home/TrustedBy';
 import HowItWorksCards from '../../components/HowItWorksCards';
 import { searchJobs } from '../../services/jobService';
 
-const heroImages = [liyuImg, peopleImg, aboutHeroImg];
+const HERO_SLIDES = [
+  { id: 1, image: betterHeroImg, alt: 'Ethiopian tech professionals with heritage architecture and mountain landscape' },
+  { id: 2, image: bestImg, alt: 'Ethiopian tech team collaborating in a panoramic office with flowers and books' },
+  { id: 3, image: liyuImg, alt: 'Professionals celebrating together in white suits' },
+];
+const HERO_HEADLINE_LINES = ['Find Your Dream Job', 'With Our Platform'];
+const HERO_SUBTITLE = 'Discover verified opportunities tailored to your skills, ambitions, and next big step.';
 
 const aiFeatures = [
   ['Semantic Skill Extraction', 'Analyzes real demonstrated expertise rather than relying on exact keyword phrasing.'],
@@ -39,7 +46,9 @@ export default function Home() {
   const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
-  const [activeHeroImage, setActiveHeroImage] = useState(0);
+  const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [typedHeadline, setTypedHeadline] = useState(() => HERO_HEADLINE_LINES.map(() => ''));
+  const [headlineCursorLine, setHeadlineCursorLine] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -59,10 +68,68 @@ export default function Home() {
 
   useEffect(() => {
     const rotation = window.setInterval(() => {
-      setActiveHeroImage((currentImage) => (currentImage + 1) % heroImages.length);
-    }, 4500);
+      setCurrentImageIndex((currentImage) => (currentImage + 1) % HERO_SLIDES.length);
+    }, 6000);
 
     return () => window.clearInterval(rotation);
+  }, []);
+
+  useEffect(() => {
+    let timeoutId;
+    let cancelled = false;
+
+    const typeLine = (lineIndex, characterIndex = 0) => {
+      if (cancelled) return;
+      setHeadlineCursorLine(lineIndex);
+
+      if (characterIndex === HERO_HEADLINE_LINES[lineIndex].length) {
+        if (lineIndex < HERO_HEADLINE_LINES.length - 1) {
+          typeLine(lineIndex + 1);
+        } else {
+          timeoutId = window.setTimeout(() => deleteLine(HERO_HEADLINE_LINES.length - 1, characterIndex), 5000);
+        }
+        return;
+      }
+
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        setTypedHeadline((current) => current.map((line, index) => (
+          index === lineIndex ? HERO_HEADLINE_LINES[lineIndex].slice(0, characterIndex + 1) : line
+        )));
+        setHeadlineCursorLine(lineIndex);
+        typeLine(lineIndex, characterIndex + 1);
+      }, 40);
+    };
+
+    const deleteLine = (lineIndex, characterIndex) => {
+      if (cancelled) return;
+      setHeadlineCursorLine(lineIndex);
+
+      if (characterIndex === 0) {
+        if (lineIndex > 0) {
+          deleteLine(lineIndex - 1, HERO_HEADLINE_LINES[lineIndex - 1].length);
+        } else {
+          setHeadlineCursorLine(0);
+          timeoutId = window.setTimeout(() => typeLine(0), 600);
+        }
+        return;
+      }
+
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        setTypedHeadline((current) => current.map((line, index) => (
+          index === lineIndex ? HERO_HEADLINE_LINES[lineIndex].slice(0, characterIndex - 1) : line
+        )));
+        setHeadlineCursorLine(lineIndex);
+        deleteLine(lineIndex, characterIndex - 1);
+      }, 25);
+    };
+
+    typeLine(0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
   }, []);
 
   const handleExploreSearch = (e) => {
@@ -110,21 +177,67 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-white text-slate-800 font-sans">
-      <section className="relative flex min-h-[95vh] w-full flex-col justify-center overflow-hidden bg-slate-900 pb-24 sm:pb-32" aria-label="AI job matching hero">
-        <div className="absolute inset-0">
-          {heroImages.map((image, index) => <img key={image} src={image} alt="Team using AI for job matching" className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-1000 ease-in-out ${index === activeHeroImage ? 'opacity-100' : 'opacity-0'}`} />)}
-        </div>
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-black/20" />
-        <div className="relative z-10 mx-auto flex min-h-[95vh] w-full max-w-[1600px] items-center justify-start px-5 text-left sm:px-8 lg:px-16">
-          <div className="relative w-full max-w-xl lg:w-1/2">
-            <h1 className="animate-in fade-in slide-in-from-bottom-4 text-4xl font-black italic leading-snug tracking-tight drop-shadow-[0_2px_12px_rgba(15,23,42,0.18)] duration-700 ease-out sm:text-5xl lg:text-6xl">
-              <span className="block bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 bg-clip-text text-transparent">Find Your Dream Tech Job</span>
-              <span className="block bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 bg-clip-text text-transparent">With AI Matching Precision</span>
+      <section className="group relative flex min-h-[95vh] w-full flex-col justify-center overflow-hidden bg-gradient-to-br from-[#071d30] via-slate-950 to-[#0c2940] pb-24 sm:pb-32" aria-label="AI job matching hero">
+        {HERO_SLIDES.map(({ image, alt }, index) => (
+          <img
+            key={image}
+            src={image}
+            alt={alt}
+            loading={index === 0 ? 'eager' : 'lazy'}
+            fetchPriority={index === 0 ? 'high' : 'low'}
+            aria-hidden={index !== currentImageIndex}
+            className={`hero-background-breathe absolute inset-0 h-full w-full object-cover object-center saturate-[1.15] contrast-[1.08] brightness-[1.02] transition-opacity duration-1000 ease-in-out ${index === currentImageIndex ? 'opacity-100' : 'opacity-0'}`}
+          />
+        ))}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-full bg-gradient-to-r from-slate-950/60 via-slate-900/25 to-transparent md:w-[65%]" />
+        <div className="relative z-10 mx-auto flex min-h-[95vh] w-full max-w-[1600px] items-center justify-start px-5 pl-20 text-left sm:px-8 sm:pl-32 md:pl-40 lg:px-16 lg:pl-48">
+          <div className="animate-continuous-float relative w-full max-w-sm lg:max-w-[390px]">
+            <h1 aria-label={HERO_HEADLINE_LINES.join(' ')} className="overflow-visible whitespace-normal text-left text-2xl font-bold not-italic leading-[1.15] tracking-tight sm:text-3xl lg:text-[2.35rem] xl:text-[2.6rem]">
+              {HERO_HEADLINE_LINES.map((line, index) => (
+                <span
+                  key={line}
+                  aria-hidden="true"
+                  className={`block min-h-[1.15em] overflow-visible whitespace-normal sm:whitespace-nowrap ${index === 0 ? 'text-white drop-shadow-sm' : 'bg-gradient-to-r from-sky-300 via-cyan-200 to-teal-200 bg-clip-text text-transparent'}`}
+                >
+                  {typedHeadline[index]}
+                  {headlineCursorLine === index && <span className="hero-typewriter-cursor text-cyan-200" aria-hidden="true">|</span>}
+                </span>
+              ))}
             </h1>
+            <p className="mt-3 max-w-sm text-base font-normal leading-relaxed text-slate-100/95 drop-shadow-md sm:text-lg lg:max-w-[390px]">
+              {HERO_SUBTITLE}
+            </p>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => setCurrentImageIndex((currentImageIndex - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}
+          aria-label="Previous hero image"
+          className="absolute left-3 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/75 text-slate-800 opacity-100 shadow-lg backdrop-blur-sm transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:left-6 sm:opacity-0 sm:group-hover:opacity-100"
+        >
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setCurrentImageIndex((currentImageIndex + 1) % HERO_SLIDES.length)}
+          aria-label="Next hero image"
+          className="absolute right-3 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/75 text-slate-800 opacity-100 shadow-lg backdrop-blur-sm transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:right-6 sm:opacity-0 sm:group-hover:opacity-100"
+        >
+          <ChevronRight className="h-6 w-6" />
+        </button>
+        <div className="absolute bottom-8 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2" role="group" aria-label="Hero image controls">
+          {HERO_SLIDES.map(({ id }, index) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setCurrentImageIndex(index)}
+              aria-label={`Show hero image ${index + 1}`}
+              aria-current={index === currentImageIndex ? 'true' : undefined}
+              className={`h-2.5 rounded-full transition-all duration-300 ${index === currentImageIndex ? 'w-7 bg-white' : 'w-2.5 bg-white/60 hover:bg-white/90'}`}
+            />
+          ))}
+        </div>
       </section>
-      <TrustedBy />
       <section id="how-it-works" className="scroll-mt-20 w-full bg-slate-100 py-16 sm:py-24">
         <div className="mx-auto w-full max-w-[1550px] px-4 sm:px-6 lg:px-12 xl:px-16">
           <div className="mx-auto max-w-3xl text-center">

@@ -8,17 +8,11 @@ import {
   Mail,
   MapPin,
   MessageCircle,
-  MessageSquareText,
   Phone,
   Send,
 } from 'lucide-react';
 import contactImg from '../pages/images/contact.jpg';
-import contactPhoneImg from '../pages/images/contactp.jpg';
 import contactLocationImg from '../utils/contactl.jpg';
-import hoursImg from './houres.jpg';
-import aiTeamImg from '../pages/images/peoples.jpg';
-import workplaceImg from '../pages/images/images.jpg';
-import collaborationImg from '../pages/images/images (1).jpg';
 import api from '../services/api';
 
 const contactInfo = [
@@ -58,15 +52,6 @@ const socialLinks = [
   { name: 'Instagram', url: 'https://instagram.com', icon: Globe2 },
   { name: 'Telegram', url: 'https://t.me', icon: MessageCircle },
   { name: 'WhatsApp', url: 'https://wa.me/251900000000', icon: MessageCircle },
-];
-
-const contactGallery = [
-  { image: contactImg, title: 'Direct support', alt: 'Support specialist ready to answer questions' },
-  { image: contactPhoneImg, title: 'Talk with our team', alt: 'Professional speaking on a phone' },
-  { image: aiTeamImg, title: 'AI matching support', alt: 'Team collaborating around an AI job matching platform' },
-  { image: workplaceImg, title: 'Career guidance', alt: 'Professional working with a laptop' },
-  { image: collaborationImg, title: 'Employer support', alt: 'Business team collaborating around a laptop' },
-  { image: hoursImg, title: 'Support hours', alt: 'Support hours information' },
 ];
 
 const faqs = [
@@ -159,37 +144,26 @@ export default function Contact() {
 
   return (
     <main className="bg-brand-soft/40 text-slate-800">
-      <section className="relative overflow-hidden border-b border-[var(--brand-border)] bg-[#edf3f7] px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[var(--brand-border)]" />
-        <div className="relative mx-auto flex max-w-[1320px] justify-center">
-          <div className="relative z-10 w-full max-w-[900px] text-center">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[var(--brand-border)] bg-white/85 px-4 py-2 text-[0.64rem] font-black uppercase tracking-[0.22em] text-sky-700 shadow-sm backdrop-blur-sm">
-              <MessageSquareText className="h-3.5 w-3.5" />
-              Contact Us
+      <section className="relative isolate flex min-h-[calc(100vh-80px)] items-end overflow-hidden bg-gradient-to-r from-[#0e3a5c] via-[#0b5365] to-[#0b5365] px-4 py-10 sm:min-h-[calc(100vh-96px)] sm:px-6 sm:py-14 md:items-center lg:px-8">
+        <img
+          src={contactImg}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 -z-20 h-full w-full object-cover object-[42%_top] md:right-0 md:left-auto md:w-[62%] md:object-[35%_top] md:[mask-image:linear-gradient(to_right,transparent_0%,black_28%)] md:[-webkit-mask-image:linear-gradient(to_right,transparent_0%,black_28%)]"
+        />
+        <div className="mx-auto w-full max-w-[1320px] md:px-4 lg:px-8">
+          <div className="max-w-xl text-left text-white">
+            <div className="mb-5 inline-flex items-center rounded-full border border-sky-300/40 bg-sky-400/15 px-4 py-2 text-xs font-black uppercase tracking-[0.22em] text-sky-200 shadow-sm backdrop-blur-md">
+            CONTACT US
             </div>
 
-            <h1 className="text-[1.1rem] font-black leading-tight tracking-[-0.02em] text-slate-950 sm:text-[1.5rem] lg:text-[2rem] xl:text-[2.25rem] lg:whitespace-nowrap">
-              <span>Need help with </span>
-              <span><span className="text-[var(--brand-primary)]">your AI</span> job matching?</span>
+            <h1 className="text-3xl font-black leading-tight tracking-[-0.02em] sm:text-4xl lg:text-5xl">
+              <span className="text-white">Get in Touch </span>
+              <span className="bg-gradient-to-r from-sky-300 via-cyan-200 to-emerald-200 bg-clip-text text-transparent">With Our Team</span>
             </h1>
-
-            <p className="mx-auto mt-3 max-w-none text-xs leading-5 text-slate-600 sm:text-sm lg:whitespace-nowrap">
-              We help job seekers, employers, and administrators resolve account, profile, CV, and AI matching questions quickly and clearly.
+            <p className="mt-5 max-w-lg text-sm leading-6 text-slate-100/95 sm:text-base sm:leading-7">
+              Have a question about job applications, hiring, or your account? Reach out anytime and our support team will get back to you promptly.
             </p>
-          </div>
-
-        </div>
-      </section>
-
-      <section className="border-b border-slate-200 bg-white px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <div className="mx-auto max-w-[1400px]">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5 xl:grid-cols-6">
-            {contactGallery.map(({ image, title, alt }) => (
-              <figure key={title} className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm">
-                <img src={image} alt={alt} className="aspect-[1.42] w-full object-cover transition duration-500 hover:scale-105" />
-                <figcaption className="bg-white px-5 py-4 text-base font-bold text-slate-900">{title}</figcaption>
-              </figure>
-            ))}
           </div>
         </div>
       </section>

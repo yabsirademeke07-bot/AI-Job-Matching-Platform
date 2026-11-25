@@ -8,15 +8,18 @@ import {
   ClipboardList,
   MessageSquare,
   Bell,
+  Menu,
   BriefcaseBusiness,
   CalendarDays,
   Clock3,
   Settings,
+  X,
   Sparkles,
   Star,
   Trophy,
 } from "lucide-react";
 import SeekerTelegramIntegrationCard from "../components/candidate/SeekerTelegramIntegrationCard";
+import SeekerAlertsMenu from "../components/seeker/SeekerAlertsMenu";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -57,6 +60,7 @@ export default function JobSeekerDashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const summary = useResource(useCallback(() => getDashboardSummary(), []));
   const applications = useResource(
     useCallback(() => getRecentApplications(user?.id), [user?.id]),
@@ -148,16 +152,24 @@ export default function JobSeekerDashboard() {
     ["Notifications", "/notifications", Bell],
   ];
   return (
-    <div className="information-page dashboard-canvas min-h-screen bg-[#f8fafc] lg:flex">
-      <aside className="hidden w-64 shrink-0 border-r border-slate-200/90 bg-white lg:block">
-        <div className="sticky top-0 flex h-screen flex-col p-5">
+    <div className="information-page dashboard-canvas min-h-screen overflow-x-hidden bg-[#f8fafc] lg:flex">
+      {sidebarOpen && <button type="button" aria-label="Close seeker navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" />}
+      <aside className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 border-r border-slate-200/90 bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex h-dvh flex-col p-5 lg:sticky lg:top-0 lg:h-screen">
           <div className="mb-7 shrink-0 border-b border-slate-100 px-2 pb-6 pt-2">
-            <p className="text-lg font-black lowercase tracking-tight text-slate-900">
-              job <span className="text-[var(--brand-deep)]">matching</span>
-            </p>
-            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
-              AI Platform
-            </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-lg font-black lowercase tracking-tight text-slate-900">
+                  job <span className="text-[var(--brand-deep)]">matching</span>
+                </p>
+                <p className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                  AI Platform
+                </p>
+              </div>
+              <button type="button" aria-label="Close seeker navigation" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
           </div>
           <nav
             className="seeker-sidebar-scroll min-h-0 flex-1 space-y-1 overflow-y-auto"
@@ -167,7 +179,7 @@ export default function JobSeekerDashboard() {
               <button
                 key={path}
                 type="button"
-                onClick={() => navigate(path)}
+                onClick={() => { navigate(path); setSidebarOpen(false); }}
                 aria-current={location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? "page" : undefined}
                 className={`relative flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs transition-all ${location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? path === "/dashboard" ? "bg-blue-600 font-bold text-white shadow-md shadow-blue-500/25" : "border border-sky-100 bg-sky-50 font-bold text-sky-700 shadow-xs" : "font-semibold text-slate-700 hover:bg-blue-50/60 hover:text-blue-600"}`}
               >
@@ -177,17 +189,11 @@ export default function JobSeekerDashboard() {
                     {applicationSummary.total}
                   </span>
                 )}
-                {path === "/chat" && (
-                  <span className="relative ml-auto flex h-2 w-2" aria-label="Messages">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-500" />
-                  </span>
-                )}
               </button>
             ))}
             <button
               type="button"
-              onClick={() => navigate("/settings")}
+              onClick={() => { navigate("/settings"); setSidebarOpen(false); }}
               className="mt-1 flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-600 transition-all hover:bg-slate-100/80 hover:text-slate-900"
             >
               <Settings className="h-4 w-4" strokeWidth={1.8} /> Settings
@@ -217,15 +223,21 @@ export default function JobSeekerDashboard() {
             aria-labelledby="seeker-dashboard-title"
           >
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-              <div className="max-w-2xl">
+              <div className="flex min-w-0 items-start gap-3">
+                <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open seeker navigation" className="mt-0.5 rounded-xl border border-blue-100 bg-white p-2 text-slate-700 shadow-sm hover:bg-blue-50 lg:hidden">
+                  <Menu className="h-5 w-5" />
+                </button>
+                <div className="max-w-2xl">
                 <h1 id="seeker-dashboard-title" className="text-xl font-black italic leading-snug tracking-tight text-slate-900 sm:text-2xl">
                   Find Your Next Career Move &amp; Track Applications
                 </h1>
                 <p className="mt-1.5 max-w-2xl text-xs font-medium italic leading-relaxed text-slate-500 sm:text-sm">
                   Welcome back, <span className="not-italic font-semibold text-slate-700">{profile.name || user?.name || user?.full_name || "Candidate"}</span> • Review real-time status of your applied jobs and discover new matched opportunities.
                 </p>
+                </div>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <SeekerAlertsMenu />
                 <SeekerTelegramIntegrationCard />
               </div>
             </div>

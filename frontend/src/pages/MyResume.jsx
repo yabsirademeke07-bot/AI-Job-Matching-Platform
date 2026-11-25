@@ -61,7 +61,7 @@ export default function MyResume() {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(""), 3000);
+    const timer = window.setTimeout(() => setToast(""), 10000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -352,7 +352,10 @@ export default function MyResume() {
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-xl">
           <CheckCircle2 className="h-5 w-5 text-emerald-400" />
-          {toast}
+          <span className="flex-1">{toast}</span>
+          <button type="button" onClick={() => setToast("")} aria-label="Dismiss notification" className="text-slate-300 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
     </main>

@@ -550,7 +550,7 @@ export function EmployerSettings() {
 
   useEffect(() => {
     if (!savedToast) return undefined;
-    const timeoutId = window.setTimeout(() => setSavedToast(false), 3200);
+    const timeoutId = window.setTimeout(() => setSavedToast(false), 10000);
     return () => window.clearTimeout(timeoutId);
   }, [savedToast]);
 
@@ -898,7 +898,7 @@ export function EmployerSettings() {
           </div>
         </>
       )}
-      {savedToast && <div role="status" className="settings-success-toast fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold text-emerald-700 shadow-lg"><CircleCheck className="h-5 w-5" /> Settings saved successfully</div>}
+      {savedToast && <div role="status" className="settings-success-toast fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-bold text-emerald-700 shadow-lg"><CircleCheck className="h-5 w-5" /> Settings saved successfully<button type="button" onClick={() => setSavedToast(false)} aria-label="Dismiss notification" className="ml-2 text-slate-400 hover:text-slate-700"><X className="h-4 w-4" /></button></div>}
     </ViewFrame>
   );
 }

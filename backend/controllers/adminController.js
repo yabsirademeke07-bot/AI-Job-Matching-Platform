@@ -1,33 +1,22 @@
 const db = require('../connection');
 const fs = require('node:fs/promises');
 const { createNotification } = require('../services/databaseNotificationService');
-const { sendJobRejectionEmail } = require('../services/notificationService');
+const { sendJobRejectionEmail, sendContactMessageReply } = require('../services/notificationService');
 const { dispatchPublishedJobNotifications, isPubliclyEligibleJob } = require('../services/telegramService');
 const { notifyCandidatesMatchingJob } = require('./seekerMatchingController');
 const {
   notifyAdminEvent,
   notifyEmployerJobStatusChange,
 } = require('../services/telegramNotifier');
+const contactModel = require('../models/contactModel');
 
 const safeExecute = (query, params = []) => db.execute(query, params);
 
 const jobEmployerLegalFields = `
-  COALESCE(
-    (SELECT NULLIF(cp.tin_number, '') FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1),
-    (SELECT COALESCE(NULLIF(e.tin_number, ''), NULLIF(e.tinNumber, '')) FROM employers e WHERE e.user_id = j.employer_id OR e.userId = j.employer_id LIMIT 1)
-  ) AS employer_tin_number,
-  COALESCE(
-    (SELECT COALESCE(NULLIF(cp.company_registration_number, ''), NULLIF(cp.trade_license_number, '')) FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1),
-    (SELECT COALESCE(NULLIF(e.trade_license_document, ''), NULLIF(e.licenseDocumentUrl, '')) FROM employers e WHERE e.user_id = j.employer_id OR e.userId = j.employer_id LIMIT 1)
-  ) AS employer_trade_license_number,
-  COALESCE(
-    (SELECT NULLIF(cp.trade_license_url, '') FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1),
-    (SELECT COALESCE(NULLIF(e.licenseDocumentUrl, ''), NULLIF(e.trade_license_document, '')) FROM employers e WHERE e.user_id = j.employer_id OR e.userId = j.employer_id LIMIT 1)
-  ) AS employer_trade_license_url,
-  COALESCE(
-    (SELECT cp.verification_status FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1),
-    (SELECT COALESCE(e.verification_status, e.verificationStatus) FROM employers e WHERE e.user_id = j.employer_id OR e.userId = j.employer_id LIMIT 1)
-  ) AS employer_verification_status
+  (SELECT NULLIF(cp.tin_number, '') FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1) AS employer_tin_number,
+  (SELECT COALESCE(NULLIF(cp.company_registration_number, ''), NULLIF(cp.trade_license_number, '')) FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1) AS employer_trade_license_number,
+  (SELECT NULLIF(cp.trade_license_url, '') FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1) AS employer_trade_license_url,
+  (SELECT cp.verification_status FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1) AS employer_verification_status
 `;
 
 const normalizeBoolean = (value) => {
@@ -42,25 +31,14 @@ const createJobModerationNotifications = async (executor, { employerId, jobId, j
   const message = rejected
     ? `Your job listing '${jobTitle}' was rejected: ${reason}`
     : `Your job listing '${jobTitle}' has been approved and is now live.`;
-  try {
-    await executor.execute(
-      `INSERT INTO notifications
-        (user_id, type, title, message, reference_type, reference_id, related_job_id, action_url)
-       VALUES (?, 'JOB_STATUS', ?, ?, 'JOB_STATUS', ?, ?, ?)`,
-      [employerId, title, message, jobId, jobId, '/employer/jobs']
-    );
-  } catch (error) {
-    console.warn('Generic employer notification skipped:', error.message);
-  }
-  try {
-    await executor.execute(
-      'INSERT INTO employer_notifications (employerId, title, body, isRead, related_job_id) VALUES (?, ?, ?, FALSE, ?)',
-      [employerId, title, message, jobId]
-    );
-  } catch (error) {
-    console.warn('Employer notification skipped:', error.message);
-  }
-  return { rejected, title, message };
+  await executor.execute(
+    `INSERT INTO notifications
+      (user_id, type, title, message, reference_type, reference_id,
+       related_job_id, action_url, target_role)
+     VALUES (?, 'JOB_STATUS', ?, ?, 'JOB_STATUS', ?, ?, ?, 'employer')`,
+    [employerId, title, message, jobId || null, jobId || null, '/employer/jobs']
+  );
+  return { rejected, title, message, sent: true, channel: 'in-app' };
 };
 
 const createJobSeekerOpportunityNotifications = async (executor, { jobId, jobTitle, companyName, location }) => {
@@ -68,8 +46,8 @@ const createJobSeekerOpportunityNotifications = async (executor, { jobId, jobTit
   try {
     await executor.execute(
       `INSERT INTO notifications
-        (user_id, type, title, message, reference_type, reference_id, related_job_id, action_url)
-       SELECT id, 'JOB_STATUS', '💼 New Job Opportunity', ?, 'JOB', ?, ?, ?
+        (user_id, type, title, message, reference_type, reference_id, related_job_id, action_url, target_role)
+       SELECT id, 'JOB_STATUS', '💼 New Job Opportunity', ?, 'JOB', ?, ?, ?, 'seeker'
        FROM users WHERE role = 'job_seeker'`,
       [message, jobId, jobId, `/jobs/${jobId}`]
     );
@@ -94,7 +72,12 @@ exports.getAdminDashboardStats = async (req, res) => {
       db.execute("SELECT COUNT(*) AS count FROM users WHERE role IN ('employer', 'company', 'recruiter')"),
       db.execute(`SELECT
         COUNT(*) AS total_jobs,
-        SUM(CASE WHEN LOWER(approval_status) = 'pending' THEN 1 ELSE 0 END) AS pending_jobs,
+        SUM(CASE
+          WHEN LOWER(COALESCE(approval_status, '')) IN ('pending', 'pending_approval', 'pending_review', 'under_review', 'in_review', 'review')
+            AND LOWER(COALESCE(status, '')) NOT IN ('draft', 'closed', 'expired')
+            AND (deadline IS NULL OR deadline >= CURDATE())
+          THEN 1 ELSE 0
+        END) AS pending_jobs,
         SUM(CASE WHEN LOWER(approval_status) = 'approved' AND LOWER(status) IN ('active', 'published') AND is_active = TRUE THEN 1 ELSE 0 END) AS active_jobs,
         SUM(CASE WHEN LOWER(approval_status) = 'rejected' OR LOWER(status) IN ('closed', 'expired') THEN 1 ELSE 0 END) AS rejected_closed_jobs
         FROM jobs`),
@@ -153,22 +136,24 @@ exports.getPendingCompanies = async (req, res) => {
   try {
     const [companies] = await db.execute(`
       SELECT
-        COALESCE(cp.id, e.id, he.id) AS id,
+        COALESCE(cp.id, u.id) AS id,
         cp.id AS company_profile_id,
         u.id AS employer_id,
-        COALESCE(cp.company_name, e.company_name, e.companyName, he.household_name, u.full_name) AS company_name,
-        COALESCE(cp.representative_name, e.representative_name, he.full_name, u.full_name) AS rep_name,
+        COALESCE(cp.company_name, u.full_name) AS company_name,
+        COALESCE(cp.representative_name, u.full_name) AS rep_name,
         u.email AS rep_email,
-        COALESCE(cp.phone, e.phone_number, e.phoneNumber, he.phone_number, u.phone) AS rep_phone,
-        COALESCE(cp.industry, e.industry, he.industry) AS industry,
-        COALESCE(cp.location, e.location, e.headquarters_location, he.residence_location) AS location,
-        COALESCE(cp.verification_status, e.verification_status, e.verificationStatus, 'pending') AS verification_status,
+        COALESCE(cp.phone, u.phone) AS rep_phone,
+        cp.industry,
+        cp.location,
+        cp.tin_number,
+        COALESCE(cp.company_registration_number, cp.trade_license_number) AS trade_license_number,
+        COALESCE(cp.verification_document_url, cp.trade_license_url) AS trade_license_url,
+        cp.verification_requested_at,
+        COALESCE(cp.verification_status, 'pending') AS verification_status,
         COALESCE(cp.is_verified, 0) AS is_verified,
-        COALESCE(cp.created_at, e.created_at, he.created_at, u.created_at) AS created_at
+        COALESCE(cp.created_at, u.created_at) AS created_at
       FROM users u
       LEFT JOIN company_profiles cp ON cp.employer_id = u.id
-      LEFT JOIN employers e ON e.user_id = u.id OR e.userId = u.id
-      LEFT JOIN household_employers he ON he.user_id = u.id
       WHERE u.role IN ('employer', 'company', 'recruiter')
       ORDER BY created_at DESC
     `);
@@ -185,56 +170,58 @@ exports.updateVerificationStatus = async (req, res) => {
   if (!['verified', 'rejected'].includes(status)) {
     return res.status(422).json({ success: false, message: 'Verification status must be verified or rejected.' });
   }
+  const rejectionReason = String(req.body?.rejectionReason || '').trim();
+  if (rejectionReason.length > 2000) {
+    return res.status(422).json({ success: false, message: 'Rejection reason must be 2000 characters or fewer.' });
+  }
 
   try {
+    const [[company]] = await db.execute(
+      `SELECT id, employer_id FROM company_profiles
+       WHERE id = ? OR employer_id = ?
+       ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END
+       LIMIT 1`,
+      [id, id, id]
+    );
+    if (!company) {
+      return res.status(404).json({ success: false, message: 'Company profile not found.' });
+    }
+
     if (status === 'verified') {
       const [companyRows] = await db.execute(`
         SELECT cp.employer_type,
-               COALESCE(NULLIF(cp.tin_number, ''), NULLIF(e.tin_number, ''), NULLIF(e.tinNumber, '')) AS tin_number,
-               COALESCE(NULLIF(cp.company_registration_number, ''), NULLIF(cp.trade_license_number, ''), NULLIF(e.trade_license_document, ''), NULLIF(e.licenseDocumentUrl, '')) AS trade_license_number,
-               COALESCE(NULLIF(cp.trade_license_url, ''), NULLIF(e.licenseDocumentUrl, ''), NULLIF(e.trade_license_document, '')) AS trade_license_url
+               NULLIF(cp.tin_number, '') AS tin_number,
+               COALESCE(NULLIF(cp.company_registration_number, ''), NULLIF(cp.trade_license_number, '')) AS trade_license_number,
+               NULLIF(COALESCE(cp.verification_document_url, cp.trade_license_url), '') AS trade_license_url
         FROM company_profiles cp
-        LEFT JOIN employers e ON e.user_id = cp.employer_id OR e.userId = cp.employer_id
-        WHERE cp.id = ? OR cp.employer_id = ?
+        WHERE cp.id = ?
         LIMIT 1`,
-      [id, id]);
-      let profile = companyRows[0];
-      if (!profile) {
-        const [legacyRows] = await db.execute(`
-          SELECT employer_type,
-                 COALESCE(NULLIF(tin_number, ''), NULLIF(tinNumber, '')) AS tin_number,
-                 COALESCE(NULLIF(trade_license_document, ''), NULLIF(licenseDocumentUrl, '')) AS trade_license_number,
-                 COALESCE(NULLIF(licenseDocumentUrl, ''), NULLIF(trade_license_document, '')) AS trade_license_url
-          FROM employers WHERE id = ? OR user_id = ? OR userId = ? LIMIT 1`,
-        [id, id, id]);
-        profile = legacyRows[0];
-      }
-      if (profile && String(profile.employer_type || 'company').toLowerCase() !== 'individual' &&
-          (!profile.tin_number || (!profile.trade_license_number && !profile.trade_license_url))) {
+      [company.id]);
+      const profile = companyRows[0];
+      if (profile && (!profile.tin_number || (!profile.trade_license_number && !profile.trade_license_url))) {
         return res.status(422).json({
           success: false,
           message: 'A TIN number and trade license number or document are required before approving this company.',
         });
       }
     }
-    const [profileResult] = await db.execute('UPDATE company_profiles SET is_verified = ?, verification_status = ?, verified_at = ? WHERE id = ? OR employer_id = ?', [status === 'verified' ? 1 : 0, status, status === 'verified' ? new Date() : null, id, id]);
-    if (!profileResult.affectedRows) {
-      await db.execute('UPDATE employers SET verification_status = ?, verificationStatus = ? WHERE id = ? OR user_id = ? OR userId = ?', [status, status, id, id, id]);
-    }
-    const [[employer]] = await db.execute('SELECT employer_id FROM company_profiles WHERE id = ? OR employer_id = ? LIMIT 1', [id, id]);
-    const employerUserId = employer?.employer_id || id;
     await db.execute(
-      'UPDATE employers SET is_verified = ?, verification_status = ?, verificationStatus = ? WHERE id = ? OR user_id = ? OR userId = ?',
-      [status === 'verified' ? 1 : 0, status, status, id, employerUserId, employerUserId]
+      `UPDATE company_profiles
+       SET is_verified = ?, verification_status = ?, verified_at = ?,
+           verification_reviewed_at = NOW(), verification_reviewed_by = ?,
+           verification_rejection_reason = ?
+       WHERE id = ?`,
+      [status === 'verified' ? 1 : 0, status, status === 'verified' ? new Date() : null,
+        req.user.id, status === 'rejected' ? rejectionReason || null : null, company.id]
     );
-    if (employer?.employer_id) {
+    if (company.employer_id) {
       await createNotification({
-        userId: employer.employer_id,
+        userId: company.employer_id,
         type: 'VERIFICATION',
         title: 'Company Verification Updated',
         message: `Your company verification status is now ${status}.`,
         referenceType: 'VERIFICATION',
-        referenceId: employer.employer_id,
+        referenceId: company.employer_id,
         relatedUserId: req.user.id,
       });
     }
@@ -270,30 +257,29 @@ exports.getAdminDashboardData = async (req, res) => {
       exports.getPlatformAnalyticsData(),
       safeExecute(`
         SELECT
-          COALESCE(cp.id, e.id, he.id) AS id,
+          COALESCE(cp.id, u.id) AS id,
           cp.id AS company_profile_id,
           u.id AS employer_id,
-          COALESCE(cp.company_name, e.company_name, e.companyName, he.household_name, u.full_name) AS company_name,
-          COALESCE(cp.representative_name, e.representative_name, he.full_name, u.full_name) AS rep_name,
+          COALESCE(cp.company_name, u.full_name) AS company_name,
+          COALESCE(cp.representative_name, u.full_name) AS rep_name,
           u.email AS rep_email,
-          COALESCE(cp.phone, e.phone_number, e.phoneNumber, he.phone_number, u.phone) AS rep_phone,
-          COALESCE(cp.employer_type, e.employer_type, he.employer_type, 'company') AS employer_type,
-          COALESCE(cp.industry, e.industry, he.industry) AS industry,
-          COALESCE(cp.location, e.location, e.headquarters_location, he.residence_location) AS location,
-          COALESCE(cp.tin_number, e.tin_number, e.tinNumber) AS tin_number,
-          COALESCE(cp.company_registration_number, cp.trade_license_number, e.trade_license_document, e.licenseDocumentUrl) AS trade_license_number,
-          COALESCE(cp.trade_license_url, e.licenseDocumentUrl, e.trade_license_document) AS trade_license_url,
-          COALESCE(cp.description, cp.company_summary, e.about_company, e.description, he.about_household) AS profile_description,
-          COALESCE(cp.website, e.website) AS website,
-          COALESCE(cp.social_media_urls, e.social_media) AS social_media,
+          COALESCE(cp.phone, u.phone) AS rep_phone,
+          COALESCE(cp.employer_type, 'company') AS employer_type,
+          cp.industry,
+          cp.location,
+          cp.tin_number,
+          COALESCE(cp.company_registration_number, cp.trade_license_number) AS trade_license_number,
+          COALESCE(cp.verification_document_url, cp.trade_license_url) AS trade_license_url,
+          cp.verification_requested_at,
+          COALESCE(cp.description, cp.company_summary) AS profile_description,
+          cp.website,
+          cp.social_media_urls AS social_media,
           cp.hiring_volume,
-          COALESCE(cp.verification_status, e.verification_status, e.verificationStatus, 'pending') AS verification_status,
+          COALESCE(cp.verification_status, 'pending') AS verification_status,
           COALESCE(cp.is_verified, 0) AS is_verified,
-          COALESCE(cp.created_at, e.created_at, he.created_at, u.created_at) AS created_at
+          COALESCE(cp.created_at, u.created_at) AS created_at
         FROM users u
         LEFT JOIN company_profiles cp ON cp.employer_id = u.id
-        LEFT JOIN employers e ON e.user_id = u.id OR e.userId = u.id
-        LEFT JOIN household_employers he ON he.user_id = u.id
         WHERE u.role IN ('employer', 'company', 'recruiter')
         ORDER BY created_at DESC
       `),
@@ -535,7 +521,8 @@ exports.moderateJob = async (req, res) => {
               j.is_active, j.location, j.description, j.work_mode,
               j.sector AS category, j.sub_sectors AS sub_category, j.required_skills,
               j.approval_status, j.is_approved, j.approved_by, j.approved_at,
-              j.deadline, j.salary_min, j.salary_max,
+              j.deadline, (j.deadline IS NOT NULL AND j.deadline < CURDATE()) AS deadline_expired,
+              j.salary_min, j.salary_max,
               j.currency, j.salary_period, j.is_salary_negotiable,
               j.job_type,
               COALESCE(
@@ -550,6 +537,23 @@ exports.moderateJob = async (req, res) => {
             WHERE j.id = ? FOR UPDATE`, [jobId]);
     if (!rows.length) { await connection.rollback(); return res.status(404).json({ success: false, message: 'Job not found.' }); }
     const job = rows[0];
+    const jobStatus = String(job.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const approvalStatus = String(job.approval_status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const reviewableStatuses = new Set(['pending', 'pending_approval', 'pending_review', 'under_review', 'in_review', 'review']);
+    const isPendingReview = jobStatus !== 'draft'
+      && !['closed', 'expired'].includes(jobStatus)
+      && !['approved', 'rejected', 'declined'].includes(approvalStatus)
+      && (reviewableStatuses.has(jobStatus) || reviewableStatuses.has(approvalStatus));
+    const deadlineExpired = job.deadline_expired === true || Number(job.deadline_expired) === 1;
+    if (!isPendingReview || deadlineExpired) {
+      await connection.rollback();
+      return res.status(409).json({
+        success: false,
+        message: deadlineExpired
+          ? 'This job has expired and cannot be approved or rejected.'
+          : 'Only jobs awaiting admin review can be approved or rejected.',
+      });
+    }
     const wasPubliclyAvailable = String(job.approval_status || '').toLowerCase() === 'approved'
       && ['active', 'published'].includes(String(job.status || '').toLowerCase())
       && [true, 1, '1'].includes(job.is_active);
@@ -580,7 +584,7 @@ exports.moderateJob = async (req, res) => {
            nextApprovalStatus, nextApprovalStatus, nextApprovalStatus === 'approved', nextApprovalStatus, nextApprovalStatus === 'rejected' ? reason : null,
            nextApprovalStatus, req.user.id, jobId]
     );
-    await createJobModerationNotifications(connection, {
+    const employerNotification = await createJobModerationNotifications(connection, {
       employerId: job.employer_id,
       jobId,
       jobTitle: job.title,
@@ -644,7 +648,7 @@ exports.moderateJob = async (req, res) => {
         }
       }
     }
-    return res.json({ success: true, status: updatedJobs[0]?.status, approval_status: nextApprovalStatus, job: updatedJobs[0], employerAlert, telegramBroadcast, privateTelegramAlert, candidateNotifications, message: nextApprovalStatus === 'approved' ? 'Job approved successfully!' : 'Job posting has been rejected.' });
+    return res.json({ success: true, status: updatedJobs[0]?.status, approval_status: nextApprovalStatus, job: updatedJobs[0], employerNotification: { sent: employerNotification.sent, channel: employerNotification.channel }, employerAlert, telegramBroadcast, privateTelegramAlert, candidateNotifications, message: nextApprovalStatus === 'approved' ? 'Job approved successfully!' : 'Job posting has been rejected.' });
   } catch (error) {
     await connection.rollback();
     console.error('Admin job moderation error:', error);
@@ -955,9 +959,16 @@ exports.replyToReport = async (req, res) => {
     `, [status, status, req.user.id, status, status, message, reportId]);
     await connection.execute(`
       INSERT INTO notifications
-        (user_id, type, title, message, reference_type, reference_id, related_job_id, action_url)
-      VALUES (?, 'SYSTEM', 'Update to your report', ?, 'REPORT', ?, ?, '/notifications')
-    `, [report.reporter_id, message, reportId, report.reported_job_id || null]);
+        (user_id, type, title, message, reference_type, reference_id, related_job_id, action_url, target_role)
+      VALUES (?, 'SYSTEM', 'Update to your report', ?, 'REPORT', ?, ?, '/notifications',
+        (SELECT CASE
+          WHEN LOWER(REPLACE(REPLACE(role, '-', '_'), ' ', '_'))
+            IN ('employer', 'company', 'recruiter') THEN 'employer'
+          WHEN LOWER(REPLACE(REPLACE(role, '-', '_'), ' ', '_'))
+            IN ('admin', 'super_admin', 'superadmin') THEN 'admin'
+          ELSE 'seeker'
+        END FROM users WHERE id = ?))
+    `, [report.reporter_id, message, reportId, report.reported_job_id || null, report.reporter_id]);
 
     await connection.commit();
     return res.json({
@@ -1049,18 +1060,32 @@ exports.resolveAdminReport = async (req, res) => {
       WHERE id = ?`, [status, req.user.id, status, status, resolutionMessage || reporterMessage, warningToTarget, warningToTarget, reportId]);
 
     await connection.execute(`INSERT INTO notifications
-      (user_id, type, title, message, reference_type, reference_id, related_job_id, related_user_id, action_url)
-      VALUES (?, 'SYSTEM', 'Admin reviewed your report', ?, 'REPORT', ?, ?, ?, '/notifications')`,
-    [report.reporter_id, `Admin reviewed your report regarding ${report.target_type}: ${reporterMessage}`, reportId, report.reported_job_id || null, accusedUserId || null]);
+      (user_id, type, title, message, reference_type, reference_id, related_job_id, related_user_id, action_url, target_role)
+      VALUES (?, 'SYSTEM', 'Admin reviewed your report', ?, 'REPORT', ?, ?, ?, '/notifications',
+        (SELECT CASE
+          WHEN LOWER(REPLACE(REPLACE(role, '-', '_'), ' ', '_'))
+            IN ('employer', 'company', 'recruiter') THEN 'employer'
+          WHEN LOWER(REPLACE(REPLACE(role, '-', '_'), ' ', '_'))
+            IN ('admin', 'super_admin', 'superadmin') THEN 'admin'
+          ELSE 'seeker'
+        END FROM users WHERE id = ?))`,
+    [report.reporter_id, `Admin reviewed your report regarding ${report.target_type}: ${reporterMessage}`, reportId, report.reported_job_id || null, accusedUserId || null, report.reporter_id]);
 
     if (accusedUserId && (warningToTarget || targetPenalty !== 'none')) {
       const targetMessage = warningToTarget || (targetPenalty === 'suspend_user'
         ? 'Your account has been suspended following a platform moderation review.'
         : 'Your job listing has been taken down following a platform moderation review.');
       await connection.execute(`INSERT INTO notifications
-        (user_id, type, title, message, reference_type, reference_id, related_job_id, related_user_id, action_url)
-        VALUES (?, 'SYSTEM', 'Platform moderation notice', ?, 'REPORT', ?, ?, ?, '/notifications')`,
-      [accusedUserId, `Your account or listing was reported for ${report.issue_category || 'a policy concern'}: ${targetMessage}`, reportId, report.reported_job_id || null, report.reporter_id]);
+        (user_id, type, title, message, reference_type, reference_id, related_job_id, related_user_id, action_url, target_role)
+        VALUES (?, 'SYSTEM', 'Platform moderation notice', ?, 'REPORT', ?, ?, ?, '/notifications',
+          (SELECT CASE
+            WHEN LOWER(REPLACE(REPLACE(role, '-', '_'), ' ', '_'))
+              IN ('employer', 'company', 'recruiter') THEN 'employer'
+            WHEN LOWER(REPLACE(REPLACE(role, '-', '_'), ' ', '_'))
+              IN ('admin', 'super_admin', 'superadmin') THEN 'admin'
+            ELSE 'seeker'
+          END FROM users WHERE id = ?))`,
+      [accusedUserId, `Your account or listing was reported for ${report.issue_category || 'a policy concern'}: ${targetMessage}`, reportId, report.reported_job_id || null, report.reporter_id, accusedUserId]);
     }
 
     await connection.commit();
@@ -1071,5 +1096,124 @@ exports.resolveAdminReport = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Failed to resolve report.' });
   } finally {
     if (connection) connection.release();
+  }
+};
+
+exports.getContactMessages = async (req, res) => {
+  const requestedStatus = String(req.query.status || '').trim().toLowerCase();
+  const allowedStatuses = new Set(['new', 'read', 'replied', 'archived']);
+  if (requestedStatus && !allowedStatuses.has(requestedStatus)) {
+    return res.status(422).json({ success: false, message: 'Invalid contact message status.' });
+  }
+
+  const requestedLimit = Number.parseInt(req.query.limit, 10);
+  const requestedOffset = Number.parseInt(req.query.offset, 10);
+  const limit = Number.isInteger(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 50;
+  const offset = Number.isInteger(requestedOffset) ? Math.max(0, requestedOffset) : 0;
+
+  try {
+    const messages = await contactModel.getContactMessages({
+      status: requestedStatus || null,
+      limit,
+      offset,
+    });
+    return res.json({ success: true, messages });
+  } catch (error) {
+    console.error('Admin contact message retrieval failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load contact messages.' });
+  }
+};
+
+exports.getNewContactMessageCount = async (_req, res) => {
+  try {
+    const count = await contactModel.getNewContactMessageCount();
+    return res.json({ success: true, count });
+  } catch (error) {
+    console.error('Admin contact message count retrieval failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load the contact message count.' });
+  }
+};
+
+exports.getAdminUnreadNotificationCount = async (req, res) => {
+  try {
+    const [rows] = await db.execute(
+      'SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND is_read = FALSE',
+      [req.user.id]
+    );
+    return res.json({ success: true, count: Number(rows[0]?.count || 0) });
+  } catch (error) {
+    console.error('Admin unread notification count retrieval failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to load the notification count.' });
+  }
+};
+
+exports.updateContactMessageStatus = async (req, res) => {
+  const messageId = Number(req.params.id);
+  const status = String(req.body?.status || '').trim().toLowerCase();
+  if (!Number.isSafeInteger(messageId) || messageId < 1) {
+    return res.status(422).json({ success: false, message: 'Invalid contact message ID.' });
+  }
+  if (!['read', 'archived'].includes(status)) {
+    return res.status(422).json({ success: false, message: 'Invalid contact message status.' });
+  }
+
+  try {
+    const contactMessage = await contactModel.updateContactMessageStatus(messageId, status);
+    if (!contactMessage) return res.status(404).json({ success: false, message: 'Contact message not found.' });
+    return res.json({ success: true, contactMessage });
+  } catch (error) {
+    console.error('Admin contact message update failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to update the contact message.' });
+  }
+};
+
+exports.replyToContactMessage = async (req, res) => {
+  const messageId = Number(req.params.id);
+  const reply = String(req.body?.message || '').trim();
+  if (!Number.isSafeInteger(messageId) || messageId < 1) {
+    return res.status(422).json({ success: false, message: 'Invalid contact message ID.' });
+  }
+  if (!reply || reply.length > 5000) {
+    return res.status(422).json({ success: false, message: 'Reply must be between 1 and 5000 characters.' });
+  }
+
+  let emailSent = false;
+  try {
+    const contactMessage = await contactModel.getContactMessageById(messageId);
+    if (!contactMessage) return res.status(404).json({ success: false, message: 'Contact message not found.' });
+
+    await sendContactMessageReply({
+      toEmail: contactMessage.email,
+      recipientName: contactMessage.full_name,
+      subject: contactMessage.subject,
+      message: reply,
+    });
+    emailSent = true;
+
+    const updatedMessage = await contactModel.updateContactMessageStatus(messageId, 'replied');
+    return res.json({
+      success: true,
+      sent: true,
+      statusUpdated: true,
+      message: 'Reply email sent successfully.',
+      contactMessage: updatedMessage,
+    });
+  } catch (error) {
+    console.error('Admin contact message reply failed:', error);
+    if (emailSent) {
+      return res.status(200).json({
+        success: true,
+        sent: true,
+        statusUpdated: false,
+        message: 'Reply email was sent, but the inbox status could not be updated. Refresh and check before retrying.',
+      });
+    }
+    if (error.code === 'SMTP_CONFIG_MISSING') {
+      return res.status(503).json({
+        success: false,
+        message: 'Email delivery is not configured. Set EMAIL_USER and EMAIL_APP_PASSWORD on the backend.',
+      });
+    }
+    return res.status(502).json({ success: false, message: 'The reply email could not be sent. Please try again.' });
   }
 };

@@ -2,18 +2,13 @@ const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const db = require('../connection');
 const { syncGoogleUser } = require('./googleAuth');
+const { getGoogleOAuthConfig, isGoogleOAuthConfigured } = require('./googleOAuth');
 
-const googleClientId = process.env.GOOGLE_CLIENT_ID;
-const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
-
-if (googleClientId && googleClientSecret) {
+if (isGoogleOAuthConfigured()) {
+  const googleOAuthConfig = getGoogleOAuthConfig();
   passport.use(
     new GoogleStrategy(
-      {
-        clientID: googleClientId,
-        clientSecret: googleClientSecret,
-        callbackURL: process.env.GOOGLE_CALLBACK_URL || 'http://localhost:5000/api/auth/google/callback',
-      },
+      googleOAuthConfig,
       async (accessToken, refreshToken, profile, done) => {
         try {
           const result = await syncGoogleUser({
@@ -31,7 +26,7 @@ if (googleClientId && googleClientSecret) {
     )
   );
 } else {
-  console.warn('Google OAuth is disabled: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured.');
+  console.warn('Google OAuth is disabled: configure GOOGLE_CLIENT_ID and a real GOOGLE_CLIENT_SECRET in backend/.env.');
 }
 
 passport.serializeUser((user, done) => {

@@ -192,10 +192,13 @@ If a linked user has disabled alerts or the event preference, delivery is skippe
 rather than copied to the admin.
 Settings are saved through `/api/telegram/preferences`; `POST /api/notifications/disconnect`
 removes the chat link and disables alerts. Recommended-job alerts are off by default.
-Delivery attempts are recorded in `notification_logs`, failures in
-`notification_failure_logs`, and each outgoing message is claimed once in
-`dispatched_events` before calling Telegram. Transient network and server errors use
-up to three attempts; rate limits honor Telegram's `retry_after`.
+Notification data is stored in three shared tables: `notifications` (with
+`target_role` separating employer alerts), `notification_preferences` (including
+SMS preferences), and `notification_dispatch_logs`. The dispatch log uses
+`log_kind` values `delivery`, `failure`, and `dispatch_lock`; its unique `event_key`
+preserves one-time dispatch claims. Failed sends release only their matching lock.
+Transient network and server errors use up to three attempts; rate limits honor
+Telegram's `retry_after`.
 
 Telegram bot credentials are read only by backend services and are never returned by
 status/settings APIs. Messages contain summary metadata only; message previews,

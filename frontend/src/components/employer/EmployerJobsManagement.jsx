@@ -45,6 +45,7 @@ const getJobCategory = (job, normalizeJobStatus) => {
   const approvedFlag = job.is_approved ?? job.isApproved;
   const isExplicitlyUnapproved = approvedFlag === false || approvedFlag === 0 || approvedFlag === "0" || approvedFlag === "false";
 
+  if (status === "draft" || rawStatus === "draft") return "closed";
   if (PENDING_STATUSES.has(status) || PENDING_STATUSES.has(rawStatus) || PENDING_STATUSES.has(approvalValue)) {
     return "pending";
   }
@@ -291,7 +292,7 @@ export default function EmployerJobsManagement({
           const statusDetails = getStatusDetails(job, category, normalizedStatus);
           const rawStatus = String(job.status || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
           const isPublishable = rawStatus === "draft"
-            || (PENDING_STATUSES.has(rawStatus) && !REJECTED_VALUES.has(String(job.approval_status ?? job.approvalStatus ?? "").toLowerCase()));
+            && !REJECTED_VALUES.has(String(job.approval_status ?? job.approvalStatus ?? "").toLowerCase());
           const jobApplications = safeApplications.filter(
             (application) => String(application.job_id ?? application.jobId ?? application.job?.id ?? "") === String(job.id),
           );
@@ -378,7 +379,7 @@ export default function EmployerJobsManagement({
               </div>
 
               {category === "pending" && (
-                <p className="-mt-2 text-xs font-medium text-amber-800">Publish this job now to make it live on Explore Jobs.</p>
+                <p className="-mt-2 text-xs font-medium text-amber-800">This job is awaiting admin approval and will appear on Explore Jobs once approved.</p>
               )}
               {statusDetails.label === "Needs Revision" && (
                 <p className="-mt-2 text-xs font-medium text-rose-700">This listing needs revision before it can appear on Explore Jobs.</p>
@@ -398,9 +399,9 @@ export default function EmployerJobsManagement({
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
                   {isPublishable ? (
                     <button type="button" onClick={() => publishJobNow(job)} className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 sm:w-auto">
-                      <Globe2 className="h-4 w-4 shrink-0" /> Publish Now
+                      <Globe2 className="h-4 w-4 shrink-0" /> Submit for Review
                     </button>
-                  ) : (
+                  ) : category === "pending" ? null : (
                     <a
                       href={`/employer/applications?job_id=${encodeURIComponent(String(job.id))}`}
                       className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 sm:w-auto"

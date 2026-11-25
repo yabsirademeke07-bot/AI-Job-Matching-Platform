@@ -1,5 +1,33 @@
 const db = require('../config/db');
 
+const normalizeFilterValue = (value) => String(value ?? '')
+  .trim()
+  .toLowerCase()
+  .replace(/[’']/g, '')
+  .replace(/[-_]/g, ' ')
+  .replace(/\s+/g, ' ');
+const isOtherFilterValue = (value) => ['__other__', 'other', 'others'].includes(normalizeFilterValue(value));
+const parseKnownFilterValues = (value) => {
+  if (!value) return new Set();
+  let values = value;
+  if (typeof value === 'string') {
+    try {
+      values = JSON.parse(value);
+    } catch {
+      values = value.split('|');
+    }
+  }
+  return new Set((Array.isArray(values) ? values : [values])
+    .map(normalizeFilterValue)
+    .filter(Boolean));
+};
+const matchesOtherFilter = (value, knownValues) => {
+  const normalizedValue = normalizeFilterValue(value);
+  return !normalizedValue
+    || isOtherFilterValue(normalizedValue)
+    || !knownValues.has(normalizedValue);
+};
+
 const normalizeJobStatus = (status) => {
   const value = String(status || '').trim().toLowerCase();
   if (['draft', 'pending', 'published', 'active', 'paused', 'closed', 'expired'].includes(value)) return value;
@@ -116,9 +144,17 @@ async function listJobs(query = {}) {
   const search = String(query.search || query.q || '').trim().toLowerCase();
   const requestedTypes = String(query.jobTypes || query.jobType || query.job_type || '')
     .split('|').map((value) => value.trim().toLowerCase()).filter(Boolean);
+  const sectorOptions = parseKnownFilterValues(query.sectorOptions);
+  const locationOptions = parseKnownFilterValues(query.locationOptions);
+  const jobTypeOptions = parseKnownFilterValues(query.jobTypeOptions);
+  const workModeOptions = parseKnownFilterValues(query.workModeOptions);
+  const experienceOptions = parseKnownFilterValues(query.experienceOptions);
+  const educationOptions = parseKnownFilterValues(query.educationOptions);
+  const genderOptions = parseKnownFilterValues(query.genderOptions);
   const minimumSalary = Number(query.minSalary ?? query.min_salary);
   const currency = String(query.currency || '').trim().toLowerCase();
-  const dateDays = { '24h': 1, '7d': 7, '30d': 30 }[String(query.datePosted || '').toLowerCase()];
+  const datePosted = String(query.datePosted || '').toLowerCase();
+  const dateDays = { '24h': 1, '7d': 7, '30d': 30 }[datePosted];
   const filteredJobs = activeJobs.filter((job) => {
     if (String(job.approval_status || '').toLowerCase() !== 'approved'
       || ![true, 1, '1'].includes(job.is_approved)
@@ -129,19 +165,44 @@ async function listJobs(query = {}) {
     const sector = String(job.sector || job.category || '');
     const searchable = [job.title, skills, sector, company].join(' ').toLowerCase();
     if (search && !searchable.includes(search)) return false;
-    if (query.sector && !sector.toLowerCase().includes(String(query.sector).trim().toLowerCase())) return false;
-    if (query.location && !String(job.location || '').toLowerCase().includes(String(query.location).trim().toLowerCase())) return false;
-    if (requestedTypes.length && !requestedTypes.some((type) => String(job.job_type || '').toLowerCase().includes(type))) return false;
-    if (query.workMode && !String(job.work_mode || '').toLowerCase().includes(String(query.workMode).trim().toLowerCase())) return false;
-    if (query.experience && !String(job.experience_level || '').toLowerCase().replace(/-/g, ' ').includes(String(query.experience).trim().toLowerCase())) return false;
-    if (query.gender && !String(job.gender_preference || '').toLowerCase().includes(String(query.gender).trim().toLowerCase())) return false;
-    if (query.education && !String(job.education_qualification || '').toLowerCase().includes(String(query.education).trim().toLowerCase())) return false;
+    if (query.sector && (isOtherFilterValue(query.sector)
+      ? !matchesOtherFilter(sector, sectorOptions)
+      : !sector.toLowerCase().includes(String(query.sector).trim().toLowerCase()))) return false;
+    const location = String(job.location || '');
+    if (query.location && (isOtherFilterValue(query.location)
+      ? !matchesOtherFilter(location, locationOptions)
+      : !location.toLowerCase().includes(String(query.location).trim().toLowerCase()))) return false;
+    if (requestedTypes.length && !requestedTypes.some((type) => (
+      isOtherFilterValue(type)
+        ? matchesOtherFilter(job.job_type, jobTypeOptions)
+        : String(job.job_type || '').toLowerCase().includes(type)
+    ))) return false;
+    const workMode = String(job.work_mode || '');
+    if (query.workMode && (isOtherFilterValue(query.workMode)
+      ? !matchesOtherFilter(workMode, workModeOptions)
+      : !workMode.toLowerCase().includes(String(query.workMode).trim().toLowerCase()))) return false;
+    const experience = String(job.experience_level || '').toLowerCase().replace(/-/g, ' ');
+    if (query.experience && (isOtherFilterValue(query.experience)
+      ? !matchesOtherFilter(experience, experienceOptions)
+      : !experience.includes(String(query.experience).trim().toLowerCase()))) return false;
+    const gender = String(job.gender_preference || '');
+    if (query.gender && (isOtherFilterValue(query.gender)
+      ? !matchesOtherFilter(gender, genderOptions)
+      : !gender.toLowerCase().includes(String(query.gender).trim().toLowerCase()))) return false;
+    const education = String(job.education_qualification || '');
+    if (query.education && (isOtherFilterValue(query.education)
+      ? !matchesOtherFilter(education, educationOptions)
+      : !education.toLowerCase().includes(String(query.education).trim().toLowerCase()))) return false;
     if (Number.isFinite(minimumSalary) && minimumSalary > 0 && currency
       && String(job.currency || '').toLowerCase() === currency
       && Number(job.salary_min || 0) < minimumSalary) return false;
     if (dateDays) {
       const createdAt = new Date(job.created_at).getTime();
       if (Number.isFinite(createdAt) && createdAt < Date.now() - dateDays * 24 * 60 * 60 * 1000) return false;
+    }
+    if (isOtherFilterValue(datePosted)) {
+      const createdAt = new Date(job.created_at).getTime();
+      if (!Number.isFinite(createdAt) || createdAt >= Date.now() - 30 * 24 * 60 * 60 * 1000) return false;
     }
     return true;
   }).sort((first, second) => (

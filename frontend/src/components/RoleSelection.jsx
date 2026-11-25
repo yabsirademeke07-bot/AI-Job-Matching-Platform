@@ -1,6 +1,6 @@
 ﻿import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { UserCheck, Building2, Check, ArrowRight, Sparkles } from "lucide-react";
+import { UserSearch, Building2, Check, ArrowRight } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import API from "../services/api";
 
@@ -101,18 +101,13 @@ const RoleSelection = () => {
 
           {/* Left: Intro / Headline */}
           <div className="lg:col-span-5">
-            <div className="flex items-center gap-4 mb-6">
-              <div className="w-14 h-14 rounded-3xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/30">
-                <Sparkles className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <h1 className="text-3xl md:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-tight">
-                  Welcome to SmartRecruit
-                </h1>
-                <p className="mt-2 text-[16px] md:text-[17px] text-slate-600 max-w-xl">
-                  Choose how you want to use the platform. Create a polished profile, get matched with relevant roles, or post jobs and evaluate candidates using AI-powered tools.
-                </p>
-              </div>
+            <div className="mb-6">
+              <h1 className="text-3xl md:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-tight">
+                Welcome to SmartRecruit
+              </h1>
+              <p className="mt-2 text-[16px] md:text-[17px] text-slate-600 max-w-xl">
+                Choose how you want to use the platform. Create a polished profile, get matched with relevant roles, or post jobs and evaluate candidates using AI-powered tools.
+              </p>
             </div>
 
             <div className="mt-6 space-y-4">
@@ -165,13 +160,13 @@ const RoleSelection = () => {
                 <div>
                   <div className="flex items-center gap-4">
                     <div
-                      className={`w-14 h-14 rounded-2xl flex items-center justify-center text-white ${
+                      className={`w-14 h-14 rounded-2xl border flex items-center justify-center ${
                         selectedRole === "seeker"
-                          ? "bg-gradient-to-tr from-blue-600 to-indigo-500"
-                          : "bg-slate-100 text-slate-600"
+                          ? "border-transparent bg-gradient-to-tr from-sky-600 to-blue-700 text-white shadow-md shadow-sky-500/20"
+                          : "border-sky-200 bg-sky-100 text-sky-700"
                       }`}
                     >
-                      <UserCheck className="w-7 h-7" />
+                      <UserSearch className="w-7 h-7" />
                     </div>
                     <div>
                       <h3 className="text-xl md:text-2xl font-bold text-slate-900">
@@ -207,11 +202,7 @@ const RoleSelection = () => {
                       handleRoleCardSelect("seeker");
                     }}
                     disabled={isSubmitting}
-                    className={`flex w-full items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-bold transition-all duration-200 ${
-                      selectedRole === "seeker"
-                        ? "bg-blue-600 text-white shadow-lg shadow-blue-500/25 hover:bg-blue-700 active:scale-[0.98]"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                    }`}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#56a2d8]/25 transition-all duration-200 brand-gradient hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
                   >
                     <span>{isSubmitting && selectedRole === "seeker" ? "Saving..." : "Continue as Job Seeker"}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -239,10 +230,10 @@ const RoleSelection = () => {
                 <div>
                   <div className="flex items-center gap-4">
                     <div
-                      className={`w-14 h-14 rounded-2xl flex items-center justify-center text-white ${
+                      className={`w-14 h-14 rounded-2xl border flex items-center justify-center ${
                         selectedRole === "employer"
-                          ? "bg-gradient-to-tr from-blue-600 to-indigo-500"
-                          : "bg-slate-100 text-slate-600"
+                          ? "border-transparent bg-gradient-to-tr from-sky-600 to-blue-700 text-white shadow-md shadow-sky-500/20"
+                          : "border-sky-200 bg-sky-100 text-sky-700"
                       }`}
                     >
                       <Building2 className="w-7 h-7" />
@@ -281,11 +272,7 @@ const RoleSelection = () => {
                       handleRoleCardSelect("employer");
                     }}
                     disabled={isSubmitting}
-                    className={`flex w-full items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-bold transition-all duration-200 ${
-                      selectedRole === "employer"
-                        ? "bg-blue-600 text-white shadow-lg shadow-blue-500/25 hover:bg-blue-700 active:scale-[0.98]"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                    }`}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#56a2d8]/25 transition-all duration-200 brand-gradient hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
                   >
                     <span>{isSubmitting && selectedRole === "employer" ? "Saving..." : "Continue as Employer"}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -301,7 +288,7 @@ const RoleSelection = () => {
                 type="button"
                 onClick={() => handleRoleSubmit()}
                 disabled={isSubmitting}
-                className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold rounded-xl text-base flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-extrabold text-white shadow-lg shadow-[#56a2d8]/25 transition-all duration-200 brand-gradient hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
               >
                 <span>{isSubmitting ? "Saving..." : "Continue"}</span>
                 <ArrowRight className="w-4 h-4" />

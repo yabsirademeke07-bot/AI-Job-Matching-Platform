@@ -17,6 +17,16 @@ const {
   notifyCandidateNewMessage,
 } = require('../services/telegramNotifier');
 
+const isRejectedTin = (value) => {
+  const tin = String(value || '');
+  if (!/^\d{10}$/.test(tin) || /^(\d)\1{9}$/.test(tin)) return true;
+
+  const digits = [...tin].map(Number);
+  return [1, -1].some((step) => digits.every((digit, index) => (
+    digit === (digits[0] + step * index + 10) % 10
+  )));
+};
+
 const normalizeApplicationStatus = (value) => {
   const status = String(value || '').trim().toLowerCase().replace(/_/g, ' ');
   if (['pending', 'pending review', 'applied', 'new'].includes(status)) return 'pending';
@@ -48,7 +58,7 @@ const sendCandidateSmsAlert = async ({ applicationId, employerId, message }) => 
        FROM applications a
        JOIN jobs j ON j.id = a.job_id
        JOIN users u ON u.id = a.job_seeker_id
-       LEFT JOIN sms_notification_preferences p ON p.user_id = a.job_seeker_id
+       LEFT JOIN notification_preferences p ON p.user_id = a.job_seeker_id
        WHERE a.id = ? AND j.employer_id = ?`,
       [applicationId, employerId],
     );
@@ -248,12 +258,29 @@ const getOwnedJob = async (connection, jobId, employerId) => {
 
 exports.getCompanyProfile = async (req, res) => {
   try {
-    const [employmentRows] = await db.execute('SELECT * FROM employers WHERE user_id = ? OR userId = ? LIMIT 1', [req.user.id, req.user.id]);
-    const [companyProfileRows] = await db.execute('SELECT * FROM company_profiles WHERE employer_id = ? LIMIT 1', [req.user.id]);
-    const [householdRows] = await db.execute('SELECT * FROM household_employers WHERE user_id = ? LIMIT 1', [req.user.id]);
-    const profile = companyProfileRows[0]
-      ? { ...(employmentRows[0] || {}), ...companyProfileRows[0] }
-      : employmentRows[0] || householdRows[0] || null;
+    const [companyProfileRows] = await db.execute(
+      'SELECT * FROM company_profiles WHERE employer_id = ? LIMIT 1',
+      [req.user.id],
+    );
+    const row = companyProfileRows[0];
+    const profile = row ? {
+      ...row,
+      companyName: row.company_name,
+      companySize: row.company_size,
+      legalBusinessName: row.legal_business_name,
+      phoneNumber: row.phone,
+      phoneOperator: row.phone_operator,
+      logoUrl: row.logo_url,
+      verificationStatus: row.verification_status,
+      verificationDocumentUrl: row.verification_document_url,
+      verificationRequestedAt: row.verification_requested_at,
+      verificationReviewedAt: row.verification_reviewed_at,
+      verificationRejectionReason: row.verification_rejection_reason,
+      headquarters_location: row.location,
+      about_company: row.description,
+      tinNumber: row.tin_number,
+      licenseDocumentUrl: row.trade_license_url,
+    } : null;
     return res.json({ success: true, profile: profile || null });
   } catch (error) {
     console.error('Get Company Profile Error:', error);
@@ -341,9 +368,13 @@ exports.uploadTradeLicense = async (req, res) => {
     const [result] = await db.execute(
       `UPDATE company_profiles
        SET trade_license_url = ?, trade_license_name = ?, trade_license_size_bytes = ?,
-           trade_license_uploaded_at = NOW(), trade_license_official_document = ?
+           trade_license_uploaded_at = NOW(), trade_license_official_document = ?,
+           verification_document_url = ?, verification_requested_at = NOW(),
+           verification_reviewed_at = NULL, verification_reviewed_by = NULL,
+           verification_rejection_reason = NULL, verification_status = 'pending',
+           is_verified = FALSE, verified_at = NULL
        WHERE employer_id = ?`,
-      [documentUrl, documentName, req.file.size, officialDocument, req.user.id]
+      [documentUrl, documentName, req.file.size, officialDocument, documentUrl, req.user.id]
     );
     if (!result.affectedRows) {
       await fs.promises.unlink(req.file.path).catch((error) => {
@@ -394,56 +425,20 @@ exports.updateCompanyProfile = async (req, res) => {
     const userId = req.user.id || req.user.userId;
     const data = req.body || {};
     const employerType = data.employerType || data.employer_type || 'company';
+    if (employerType !== 'company') {
+      return res.status(400).json({ success: false, message: 'Only company employer profiles are supported.' });
+    }
     const fullName = nullable(data.fullName || data.representative_name || data.representativeName);
     const workEmail = nullable(data.workEmail || data.work_email || data.email);
     const phone = nullable(data.phone || `${data.phoneCountryCode || ''}${data.phoneNumber || ''}`);
 
-    if (employerType === 'individual') {
-      console.log('--> Saving Household Profile for User:', userId);
-      const householdName = nullable(data.householdName || data.companyName);
-      const householdSize = nullable(data.householdMembers || data.companySize || data.company_size);
-      const residenceLocation = nullable(data.residenceLocation || data.headquarters || data.headquartersLocation);
-      if (!fullName || !phone || !householdName || !householdSize || !residenceLocation) {
-        return res.status(400).json({ success: false, message: 'Household name, representative name, phone, household size, and residence are required.' });
-      }
-      let previousHousehold = {};
-      try {
-        const [previousRows] = await db.execute('SELECT full_name, phone_number, household_name, industry, residence_location FROM household_employers WHERE user_id = ? LIMIT 1', [userId]);
-        previousHousehold = previousRows[0] || {};
-      } catch {}
-      await db.execute(
-        `INSERT INTO household_employers (
-          user_id, employer_type, full_name, role_relationship, work_email, phone_number,
-          household_name, industry, household_members, residence_location, about_household, updated_at
-        ) VALUES (?, 'individual', ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-        ON DUPLICATE KEY UPDATE
-          full_name = VALUES(full_name), role_relationship = VALUES(role_relationship),
-          work_email = VALUES(work_email), phone_number = VALUES(phone_number),
-          household_name = VALUES(household_name), industry = VALUES(industry),
-          household_members = VALUES(household_members), residence_location = VALUES(residence_location),
-          about_household = VALUES(about_household), updated_at = NOW()`,
-        [userId, fullName, nullable(data.roleRelationship), workEmail, phone, householdName,
-          nullable(data.industry) || 'Domestic & Home Services', householdSize,
-          residenceLocation, nullable(data.aboutHousehold || data.aboutCompany)]
-      );
-      await db.execute('UPDATE users SET phone = ? WHERE id = ?', [phone, userId]);
-      const householdValues = { full_name: fullName, phone_number: phone, household_name: householdName, industry: nullable(data.industry) || 'Domestic & Home Services', residence_location: residenceLocation };
-      const changedHouseholdFields = Object.keys(householdValues).filter((key) => String(previousHousehold[key] ?? '') !== String(householdValues[key] ?? ''));
-      await recordProfileActivity(req, { userId, description: `Updated household profile${changedHouseholdFields.length ? `: ${changedHouseholdFields.join(', ')}` : ''}`, oldValues: previousHousehold, newValues: householdValues });
-      return res.json({ success: true, message: 'Household employer profile saved successfully!' });
-    }
-
-    if (employerType !== 'company') {
-      return res.status(400).json({ success: false, message: 'Unsupported employer type.' });
-    }
-
     console.log('--> Saving Company Profile for User:', userId);
     const companyName = nullable(data.companyName || data.company_name || data.name);
-    const jobTitle = nullable(data.jobTitle || data.position || data.representative_title);
+    const representativeTitle = nullable(data.jobTitle || data.position || data.representative_title);
     const companyPhone = phone;
     const tinNumber = nullable(data.tinNumber || data.tin_number || data.taxId);
-    if (!tinNumber || !/^\d{10}$/.test(tinNumber) || /^(\d)\1{9}$/.test(tinNumber) || tinNumber === '1234567890') {
-      return res.status(422).json({ success: false, message: 'Please enter a valid 10-digit Tax Identification Number (TIN).' });
+    if (isRejectedTin(tinNumber)) {
+      return res.status(422).json({ success: false, message: 'Invalid TIN: This Tax Identification Number does not exist in the Ministry of Revenues registry.' });
     }
     const companyRegistrationNumber = nullable(data.companyRegistrationNumber || data.company_registration_number);
     const tradeLicenseNumber = nullable(data.tradeLicenseNumber || data.trade_license_number || companyRegistrationNumber);
@@ -452,46 +447,37 @@ exports.updateCompanyProfile = async (req, res) => {
     const tradeLicenseSize = Number.isInteger(Number(data.trade_license_size_bytes)) ? Number(data.trade_license_size_bytes) || null : null;
     const tradeLicenseUploadedAt = nullable(data.trade_license_uploaded_at);
     const tradeLicenseOfficialDocument = typeof data.trade_license_official_document === 'boolean' ? data.trade_license_official_document : null;
-    const tradeDoc = tradeLicenseUrl || tradeLicenseNumber;
     const industry = nullable(data.industry);
     const companySize = nullable(data.companySize || data.company_size);
     const headquarters = nullable(data.headquarters || data.headquartersLocation || data.location);
     const website = nullable(data.website);
     const socialMedia = data.socialMedia || data.social_media_urls ? JSON.stringify(data.socialMedia || data.social_media_urls) : null;
     const aboutCompany = nullable(data.aboutCompany || data.description || data.company_summary);
+    const mission = nullable(data.mission);
+    const vision = nullable(data.vision);
+    const services = nullable(data.services);
+    const culture = nullable(data.culture);
+    const benefits = nullable(data.benefits);
+    const legalBusinessName = nullable(data.legalBusinessName || data.legal_business_name);
+    const phoneOperator = nullable(data.phoneOperator || data.phone_operator);
     if (!companyName || !fullName || !companyPhone || !companySize || !industry || !headquarters) {
       return res.status(400).json({ success: false, message: 'Company name, representative, phone, company size, industry, and headquarters are required.' });
     }
-    let previousCompany = {};
-    try {
-      const [previousRows] = await db.execute('SELECT company_name, representative_name, phone, industry, location, website, description FROM company_profiles WHERE employer_id = ? LIMIT 1', [userId]);
-      previousCompany = previousRows[0] || {};
-    } catch {}
-    await db.execute(
-      `INSERT INTO employers (
-        user_id, userId, employer_type, full_name, representative_name, job_title, representative_title,
-        work_email, phone_number, company_name, tin_number, trade_license_document, industry,
-        companySize, company_size, headquarters_location, website, social_media, about_company, verification_status, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-      ON DUPLICATE KEY UPDATE
-        full_name = VALUES(full_name), representative_name = VALUES(representative_name),
-        job_title = VALUES(job_title), representative_title = VALUES(representative_title),
-        work_email = VALUES(work_email), phone_number = VALUES(phone_number), company_name = VALUES(company_name),
-        tin_number = VALUES(tin_number), trade_license_document = COALESCE(VALUES(trade_license_document), trade_license_document),
-        industry = VALUES(industry), companySize = VALUES(companySize), company_size = VALUES(company_size), headquarters_location = VALUES(headquarters_location),
-        website = VALUES(website), social_media = VALUES(social_media), about_company = VALUES(about_company),
-        verification_status = VALUES(verification_status), updated_at = NOW()`,
-      [userId, userId, employerType, fullName, fullName, jobTitle, jobTitle, workEmail, companyPhone, companyName, tinNumber,
-        tradeDoc, industry, companySize, companySize, headquarters, website, socialMedia, aboutCompany, 'Pending']
+    const [previousRows] = await db.execute(
+      `SELECT company_name, representative_name, phone, industry, location, website, description
+       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+      [userId],
     );
+    const previousCompany = previousRows[0] || {};
     await db.execute(
       `INSERT INTO company_profiles (
         employer_id, company_name, representative_name, representative_title, employer_type,
         work_email, phone, tin_number, tin_certificate_url, tin_certificate_name, company_registration_number, trade_license_number, trade_license_url,
         trade_license_name, trade_license_size_bytes, trade_license_uploaded_at, trade_license_official_document, industry,
         company_size, website, description, company_summary, location, social_media_urls,
-        hiring_volume, linkedin, onboarding_completed, verification_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, 'pending')
+        hiring_volume, linkedin, onboarding_completed, verification_status,
+        mission, vision, services, culture, benefits, legal_business_name, phone_operator
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, 'pending', ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         company_name = VALUES(company_name), representative_name = VALUES(representative_name),
         representative_title = VALUES(representative_title), employer_type = VALUES(employer_type),
@@ -505,14 +491,19 @@ exports.updateCompanyProfile = async (req, res) => {
         industry = VALUES(industry), company_size = VALUES(company_size), website = VALUES(website),
         description = VALUES(description), company_summary = VALUES(company_summary), location = VALUES(location),
         social_media_urls = VALUES(social_media_urls), hiring_volume = VALUES(hiring_volume),
-        linkedin = VALUES(linkedin), onboarding_completed = TRUE, verification_status = 'pending', updated_at = NOW()` ,
-      [userId, companyName, fullName, jobTitle, employerType, workEmail, companyPhone, tinNumber,
+        linkedin = VALUES(linkedin), onboarding_completed = TRUE,
+        mission = VALUES(mission), vision = VALUES(vision), services = VALUES(services),
+        culture = VALUES(culture), benefits = VALUES(benefits),
+        legal_business_name = VALUES(legal_business_name), phone_operator = VALUES(phone_operator),
+        updated_at = NOW()`,
+      [userId, companyName, fullName, representativeTitle, employerType, workEmail, companyPhone, tinNumber,
         nullable(data.tin_certificate_url),
         nullable(data.tin_certificate_name),
         companyRegistrationNumber, tradeLicenseNumber, tradeLicenseUrl, tradeLicenseName,
         tradeLicenseSize, tradeLicenseUploadedAt, tradeLicenseOfficialDocument,
         industry, companySize, website, aboutCompany, aboutCompany, headquarters, socialMedia,
-        nullable(data.hiringVolume || data.hiring_volume), nullable(data.linkedin)]
+        nullable(data.hiringVolume || data.hiring_volume), nullable(data.linkedin),
+        mission, vision, services, culture, benefits, legalBusinessName, phoneOperator]
     );
     await db.execute('UPDATE users SET phone = ?, employer_onboarded = TRUE WHERE id = ?', [companyPhone, userId]);
     await db.execute("INSERT INTO user_activity_log (user_id, activity_type) VALUES (?, 'profile-update')", [req.user.id]).catch(() => {});
@@ -619,9 +610,19 @@ exports.getDashboardOverview = async (req, res) => {
       `SELECT a.id, a.status, a.ai_match_score AS aiMatchScore, a.applied_at AS appliedAt, u.full_name AS candidateName, u.email AS candidateEmail, j.title AS jobTitle FROM applications a JOIN jobs j ON j.id = a.job_id JOIN users u ON u.id = a.job_seeker_id WHERE j.employer_id = ? ORDER BY a.applied_at DESC LIMIT 8`,
       [req.user.id]
     );
-    const [profileRows] = await db.execute('SELECT * FROM employers WHERE user_id = ? OR userId = ? LIMIT 1', [req.user.id, req.user.id]);
-    const [householdProfileRows] = await db.execute('SELECT * FROM household_employers WHERE user_id = ? LIMIT 1', [req.user.id]);
-    const [settingsRows] = await db.execute('SELECT * FROM employer_settings WHERE userId = ?', [req.user.id]);
+    const [profileRows] = await db.execute(
+      `SELECT cp.*, cp.company_name AS companyName, cp.logo_url AS logoUrl,
+              cp.verification_status AS verificationStatus
+       FROM company_profiles cp WHERE cp.employer_id = ? LIMIT 1`,
+      [req.user.id],
+    );
+    const [settingsRows] = await db.execute(
+      `SELECT email_alerts AS emailAlerts, matching_alerts AS matchingAlerts,
+              weekly_digest AS weeklyDigest, notification_email AS notificationEmail,
+              team_permissions AS teamPermissions, workspace_preferences AS workspacePreferences
+       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+      [req.user.id],
+    );
 
     const stats = {
       activeJobs: Number(jobStats[0]?.activeJobs || 0),
@@ -635,7 +636,7 @@ exports.getDashboardOverview = async (req, res) => {
     return res.json({
       success: true,
       stats,
-      profile: profileRows[0] || householdProfileRows[0] || null,
+      profile: profileRows[0] || null,
       settings: settingsRows[0] || null,
       recentApplications,
     });
@@ -1111,7 +1112,7 @@ exports.setJobStatus = async (req, res) => {
 exports.publishJobNow = async (req, res) => {
   try {
     const [[job]] = await db.execute(
-      `SELECT status, approval_status, deadline,
+      `SELECT status, approval_status, approved_by, approved_at, deadline,
               (deadline IS NOT NULL AND deadline < CURRENT_DATE) AS deadline_expired
        FROM jobs WHERE id = ? AND employer_id = ? LIMIT 1`,
       [req.params.jobId, req.user.id],
@@ -1120,25 +1121,40 @@ exports.publishJobNow = async (req, res) => {
 
     const status = String(job.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
     const approvalStatus = String(job.approval_status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-    const canPublish = ['draft', 'pending', 'pending_approval', 'pending_review', 'under_review', 'in_review', 'review'].includes(status);
-    if (!canPublish || ['rejected', 'declined'].includes(approvalStatus)) {
-      return res.status(409).json({ success: false, message: 'Only draft or pending jobs can be published now.' });
+    const publishableStatuses = ['draft', 'pending', 'pending_approval', 'pending_review', 'under_review', 'in_review', 'review'];
+    if (!publishableStatuses.includes(status)) {
+      return res.status(409).json({ success: false, message: 'Only draft or approved pending jobs can be published.' });
+    }
+    if (['rejected', 'declined'].includes(approvalStatus)) {
+      return res.status(409).json({ success: false, message: 'This job needs revision before it can be submitted again.' });
     }
     if ([true, 1, '1'].includes(job.deadline_expired)) {
       return res.status(422).json({ success: false, message: 'This job has an expired application deadline and cannot be published.' });
     }
 
+    if (status !== 'draft' && approvalStatus !== 'approved') {
+      return res.status(409).json({ success: false, message: 'This job is awaiting admin approval and cannot be published yet.' });
+    }
+
+    const isSubmissionForReview = status === 'draft' && approvalStatus !== 'approved';
     const [result] = await db.execute(`UPDATE jobs
-      SET status = 'active', approval_status = 'approved', is_approved = TRUE,
-          approved_by = ?, approved_at = NOW(), is_active = TRUE,
-          scheduled_date = NULL, published_at = COALESCE(published_at, NOW()),
+      SET status = ?, approval_status = ?, is_approved = ?, approved_by = ?,
+          approved_at = ?, is_active = ?, scheduled_date = NULL, published_at = ?,
           rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL,
           closed_at = NULL, updated_at = NOW()
-      WHERE id = ? AND employer_id = ?
-        AND LOWER(REPLACE(REPLACE(status, ' ', '_'), '-', '_')) IN
-          ('draft', 'pending', 'pending_approval', 'pending_review', 'under_review', 'in_review', 'review')
-        AND LOWER(COALESCE(approval_status, '')) NOT IN ('rejected', 'declined')`,
-    [req.user.id, req.params.jobId, req.user.id]);
+      WHERE id = ? AND employer_id = ? AND status = ?`,
+    [
+      isSubmissionForReview ? 'pending' : 'active',
+      isSubmissionForReview ? 'pending' : 'approved',
+      !isSubmissionForReview,
+      isSubmissionForReview ? null : job.approved_by,
+      isSubmissionForReview ? null : job.approved_at,
+      !isSubmissionForReview,
+      isSubmissionForReview ? null : new Date(),
+      req.params.jobId,
+      req.user.id,
+      job.status,
+    ]);
     if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Job not found.' });
 
     const [[publishedJob]] = await db.execute(
@@ -1150,6 +1166,7 @@ exports.publishJobNow = async (req, res) => {
       status: publishedJob.status,
       approval_status: publishedJob.approval_status,
       job: publishedJob,
+      message: isSubmissionForReview ? 'Job submitted for admin review.' : 'Job is now live.',
     });
   } catch (error) {
     console.error('Immediate job publication failed:', error.message);
@@ -1396,7 +1413,6 @@ exports.updateApplicationStatus = async (req, res) => {
               COALESCE(
                 NULLIF(j.company_name, ''),
                 (SELECT NULLIF(cp.company_name, '') FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1),
-                (SELECT NULLIF(ep.company_name, '') FROM employers ep WHERE ep.user_id = j.employer_id OR ep.userId = j.employer_id LIMIT 1),
                 employer.full_name,
                 'the company'
               ) AS companyName,
@@ -1763,7 +1779,6 @@ exports.scheduleInterview = async (req, res) => {
               COALESCE(
                 NULLIF(j.company_name, ''),
                 (SELECT NULLIF(cp.company_name, '') FROM company_profiles cp WHERE cp.employer_id = j.employer_id LIMIT 1),
-                (SELECT NULLIF(ep.company_name, '') FROM employers ep WHERE ep.user_id = j.employer_id OR ep.userId = j.employer_id LIMIT 1),
                 employer.full_name,
                 'the company'
               ) AS companyName,
@@ -1872,10 +1887,14 @@ exports.getEmployerMessages = async (req, res) => {
   const conversationId = Number(req.query.conversationId || 0);
   try {
     const [conversations] = await db.execute(
-      `SELECT c.id, c.job_seeker_id AS candidateId, u.full_name AS candidateName,
+      `SELECT c.id, c.employer_id AS employerId, c.job_seeker_id AS candidateId,
+              c.subject, u.full_name AS candidateName,
               u.email AS candidateEmail, j.title AS jobTitle, c.last_message_at AS lastMessageAt,
               COALESCE(a.status, 'under-review') AS stage,
               (SELECT m.message_text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS lastMessage,
+              (SELECT m.message_text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS body,
+              (SELECT m.is_read FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS isRead,
+              (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS createdAt,
               (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ? AND m.is_read = FALSE) AS unreadCount
        FROM conversations c
        JOIN users u ON u.id = c.job_seeker_id
@@ -1888,8 +1907,10 @@ exports.getEmployerMessages = async (req, res) => {
 
     if (!conversationId) return res.json({ success: true, conversations, messages: [] });
     const [messages] = await db.execute(
-      `SELECT m.id, m.conversation_id AS conversationId, m.sender_id AS senderId,
-              m.message_text AS text, m.is_read AS isRead, m.created_at AS createdAt,
+      `SELECT m.id, m.conversation_id AS conversationId, c.employer_id AS employerId,
+              c.job_seeker_id AS candidateId, m.sender_id AS senderId,
+              m.message_text AS text, m.message_text AS body, m.message_text AS message,
+              m.is_read AS isRead, m.created_at AS createdAt,
               u.full_name AS senderName
        FROM messages m JOIN users u ON u.id = m.sender_id
        JOIN conversations c ON c.id = m.conversation_id
@@ -1911,8 +1932,12 @@ exports.sendEmployerMessage = async (req, res) => {
     const candidateId = Number(payload.candidateId || payload.recipientId || 0);
     const body = String(payload.body || payload.message || '').trim();
     const requestedConversationId = Number(payload.conversationId || 0);
+    const subject = String(payload.subject || '').trim();
     if ((!candidateId && !requestedConversationId) || !body) {
       return res.status(400).json({ success: false, message: 'Candidate and message content are required.' });
+    }
+    if (subject.length > 255) {
+      return res.status(400).json({ success: false, message: 'Conversation subject must be 255 characters or fewer.' });
     }
     let conversationId = requestedConversationId;
     if (conversationId) {
@@ -1925,10 +1950,20 @@ exports.sendEmployerMessage = async (req, res) => {
         [req.user.id, candidateId, req.user.id, candidateId]
       );
       if (!relationship.length) return res.status(403).json({ success: false, message: 'A valid application or invitation is required to start a conversation.' });
-      const [existing] = await db.execute('SELECT id FROM conversations WHERE employer_id = ? AND job_seeker_id = ? ORDER BY updated_at DESC LIMIT 1', [req.user.id, candidateId]);
+      const [existing] = await db.execute(
+        `SELECT id FROM conversations
+         WHERE employer_id = ? AND job_seeker_id = ? AND subject <=> ?
+           AND status <> 'archived'
+         ORDER BY updated_at DESC LIMIT 1`,
+        [req.user.id, candidateId, subject || null],
+      );
       if (existing.length) conversationId = existing[0].id;
       else {
-        const [created] = await db.execute('INSERT INTO conversations (employer_id, job_seeker_id, status) VALUES (?, ?, \'active\')', [req.user.id, candidateId]);
+        const [created] = await db.execute(
+          `INSERT INTO conversations (employer_id, job_seeker_id, subject, status)
+           VALUES (?, ?, ?, 'active')`,
+          [req.user.id, candidateId, subject || null],
+        );
         conversationId = created.insertId;
       }
     }
@@ -1944,6 +1979,7 @@ exports.sendEmployerMessage = async (req, res) => {
        WHERE c.id = ? AND c.employer_id = ?`,
       [conversationId, req.user.id],
     );
+    if (!conversation) return res.status(404).json({ success: false, message: 'Conversation not found.' });
     const [result] = await db.execute('INSERT INTO messages (conversation_id, sender_id, receiver_id, message_text, is_read) VALUES (?, ?, ?, ?, FALSE)', [conversationId, req.user.id, conversation.candidateId, body]);
     await db.execute('UPDATE conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = ?', [conversationId]);
     await createNotification({ userId: conversation.candidateId, type: 'MESSAGE', title: 'New Message', message: `You received a new message from ${conversation.companyName}.`, referenceType: 'MESSAGE', referenceId: result.insertId, relatedUserId: req.user.id });
@@ -1968,7 +2004,8 @@ exports.sendEmployerMessage = async (req, res) => {
 exports.getEmployerConversations = async (req, res) => {
   try {
     const [rows] = await db.execute(
-            `SELECT c.id AS conversationId, c.employer_id AS employerId, c.job_seeker_id AS candidateId, u.full_name AS candidateName,
+            `SELECT c.id AS conversationId, c.employer_id AS employerId, c.job_seeker_id AS candidateId,
+              c.subject, u.full_name AS candidateName,
               COALESCE(u.profile_picture_url, u.avatar_url) AS candidatePhoto, j.title AS jobTitle,
               (SELECT m.message_text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS lastMessage,
               COALESCE(c.last_message_at, c.updated_at, c.created_at) AS lastMessageTime,
@@ -1990,7 +2027,8 @@ exports.getEmployerConversations = async (req, res) => {
 exports.getEmployerConversation = async (req, res) => {
   try {
     const [[conversation]] = await db.execute(
-            `SELECT c.id AS conversationId, c.employer_id AS employerId, c.job_seeker_id AS candidateId, u.full_name AS candidateName,
+            `SELECT c.id AS conversationId, c.employer_id AS employerId, c.job_seeker_id AS candidateId,
+              c.subject, u.full_name AS candidateName,
               u.email AS candidateEmail, COALESCE(u.profile_picture_url, u.avatar_url) AS candidatePhoto, j.title AS jobTitle,
               COALESCE(a.status, 'active') AS candidateStatus
        FROM conversations c JOIN users u ON u.id = c.job_seeker_id
@@ -2089,14 +2127,20 @@ exports.getEmployerNotifications = async (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
     const offset = Math.max(Number(req.query.offset) || 0, 0);
     const [rows] = await db.execute(
-      `SELECT id, type, title, message, reference_type AS referenceType, reference_id AS referenceId,
+      `SELECT id, user_id AS employerId, type, title, message, message AS body,
+              reference_type AS referenceType, reference_id AS referenceId,
               related_job_id AS jobId, related_application_id AS applicationId, is_read AS isRead,
               related_user_id AS senderId,
               created_at AS createdAt, read_at AS readAt
-       FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+       FROM notifications
+       WHERE user_id = ? AND target_role = 'employer'
+       ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       [userId]
     );
-    const [countRows] = await db.execute('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND is_read = FALSE', [userId]);
+    const [countRows] = await db.execute(
+      "SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND target_role = 'employer' AND is_read = FALSE",
+      [userId],
+    );
     return res.json({ success: true, data: rows, notifications: rows, unreadCount: Number(countRows[0]?.count || 0) });
   } catch (error) {
     console.error('Employer Notifications Error:', error);
@@ -2107,7 +2151,10 @@ exports.getEmployerNotifications = async (req, res) => {
 exports.markEmployerNotificationRead = async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
-    const [result] = await db.execute('UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE id = ? AND user_id = ?', [req.params.id, userId]);
+    const [result] = await db.execute(
+      "UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE id = ? AND user_id = ? AND target_role = 'employer'",
+      [req.params.id, userId],
+    );
     if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Notification not found.' });
     return res.json({ success: true, message: 'Notification marked as read.' });
   } catch (error) {
@@ -2119,7 +2166,10 @@ exports.markEmployerNotificationRead = async (req, res) => {
 exports.getEmployerUnreadNotificationCount = async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
-    const [rows] = await db.execute('SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND is_read = FALSE', [userId]);
+    const [rows] = await db.execute(
+      "SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND target_role = 'employer' AND is_read = FALSE",
+      [userId],
+    );
     return res.json({ success: true, data: { count: Number(rows[0]?.count || 0) } });
   } catch (error) {
     console.error('Employer Notification Count Error:', error);
@@ -2130,7 +2180,10 @@ exports.getEmployerUnreadNotificationCount = async (req, res) => {
 exports.markAllEmployerNotificationsRead = async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
-    await db.execute('UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE user_id = ? AND is_read = FALSE', [userId]);
+    await db.execute(
+      "UPDATE notifications SET is_read = TRUE, read_at = NOW() WHERE user_id = ? AND target_role = 'employer' AND is_read = FALSE",
+      [userId],
+    );
     return res.json({ success: true, data: { count: 0 } });
   } catch (error) {
     console.error('Mark All Employer Notifications Error:', error);
@@ -2141,7 +2194,10 @@ exports.markAllEmployerNotificationsRead = async (req, res) => {
 exports.deleteEmployerNotification = async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
-    const [result] = await db.execute('DELETE FROM notifications WHERE id = ? AND user_id = ?', [req.params.id, userId]);
+    const [result] = await db.execute(
+      "DELETE FROM notifications WHERE id = ? AND user_id = ? AND target_role = 'employer'",
+      [req.params.id, userId],
+    );
     if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Notification not found.' });
     return res.json({ success: true, message: 'Notification deleted.' });
   } catch (error) {
@@ -2153,7 +2209,10 @@ exports.deleteEmployerNotification = async (req, res) => {
 exports.deleteReadEmployerNotifications = async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
-    const [result] = await db.execute('DELETE FROM notifications WHERE user_id = ? AND is_read = TRUE', [userId]);
+    const [result] = await db.execute(
+      "DELETE FROM notifications WHERE user_id = ? AND target_role = 'employer' AND is_read = TRUE",
+      [userId],
+    );
     return res.json({ success: true, deletedCount: Number(result.affectedRows || 0) });
   } catch (error) {
     console.error('Delete Read Employer Notifications Error:', error);
@@ -2164,24 +2223,18 @@ exports.deleteReadEmployerNotifications = async (req, res) => {
 exports.getEmployerSettings = async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
-    const [[settingsRows], [companyRows]] = await Promise.all([
-      db.execute('SELECT * FROM employer_settings WHERE userId = ? LIMIT 1', [userId]),
-      db.execute(
-        `SELECT cp.company_name, cp.industry, cp.location, cp.website, cp.description, cp.company_summary, cp.logo_url,
-                cp.employer_type, cp.tin_number, cp.company_registration_number, cp.verification_status,
-                cp.trade_license_url, cp.trade_license_name,
-                e.company_name AS employer_company_name, e.legalBusinessName AS legal_business_name,
-                e.industry AS employer_industry,
-                e.headquarters_location, e.about_company, e.logo_url AS employer_logo_url
-         FROM employers e
-         LEFT JOIN company_profiles cp ON cp.employer_id = ?
-         WHERE e.user_id = ? OR e.userId = ?
-         LIMIT 1`,
-        [userId, userId, userId]
-      ),
-    ]);
-    const row = settingsRows[0] || {};
-    const company = companyRows[0] || {};
+    const [companyRows] = await db.execute(
+      `SELECT email_alerts AS emailAlerts, matching_alerts AS matchingAlerts,
+              weekly_digest AS weeklyDigest, notification_email AS notificationEmail,
+              team_permissions AS teamPermissions, workspace_preferences AS workspacePreferences,
+              company_name, legal_business_name, industry, location, website, description,
+              company_summary, logo_url, employer_type, tin_number, company_registration_number,
+              verification_status, trade_license_url, trade_license_name
+       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+      [userId],
+    );
+    const row = companyRows[0] || {};
+    const company = row;
     const [ownerRows] = await db.execute('SELECT full_name, email FROM users WHERE id = ? LIMIT 1', [userId]);
     let workspacePreferences = row.workspacePreferences || {};
     if (typeof workspacePreferences === 'string') {
@@ -2203,17 +2256,17 @@ exports.getEmployerSettings = async (req, res) => {
         ...workspacePreferences,
         company: {
           ...(workspacePreferences.company || {}),
-          legalName: company.legal_business_name || workspacePreferences.company?.legalName || company.company_name || company.employer_company_name || '',
-          tradeBrandName: workspacePreferences.company?.tradeBrandName || company.company_name || company.employer_company_name || '',
-          companyName: company.company_name || company.employer_company_name || '',
+          legalName: company.legal_business_name || workspacePreferences.company?.legalName || company.company_name || '',
+          tradeBrandName: workspacePreferences.company?.tradeBrandName || company.company_name || '',
+          companyName: company.company_name || '',
           companyType: workspacePreferences.company?.companyType || 'Startup',
           tinNumber: company.tin_number || workspacePreferences.company?.tinNumber || '',
           registrationNumber: company.company_registration_number || workspacePreferences.company?.registrationNumber || '',
-          industry: company.industry || company.employer_industry || '',
-          location: company.location || company.headquarters_location || '',
+          industry: company.industry || '',
+          location: company.location || '',
           website: company.website || '',
-          bio: company.description || company.company_summary || company.about_company || '',
-          logo: company.logo_url || company.employer_logo_url || '',
+          bio: company.description || company.company_summary || '',
+          logo: company.logo_url || '',
           verificationStatus: company.verification_status || 'pending',
           tradeLicenseUrl: company.trade_license_url || '',
           tradeLicenseName: company.trade_license_name || '',
@@ -2261,7 +2314,7 @@ exports.updateEmployerSettings = async (req, res) => {
       return res.status(400).json({ success: false, message: `${invalidBoolean[0]} must be a boolean.` });
     }
     const [existingRows] = await connection.execute(
-      'SELECT workspacePreferences FROM employer_settings WHERE userId = ? LIMIT 1',
+      'SELECT workspace_preferences AS workspacePreferences FROM company_profiles WHERE employer_id = ? LIMIT 1',
       [userId]
     );
     let existingPreferences = existingRows[0]?.workspacePreferences || {};
@@ -2345,21 +2398,26 @@ exports.updateEmployerSettings = async (req, res) => {
     await connection.beginTransaction();
     transactionStarted = true;
     await connection.execute(
-      `INSERT INTO employer_settings
-         (userId, emailAlerts, matchingAlerts, weeklyDigest, notificationEmail, teamPermissions, workspacePreferences)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO company_profiles
+         (employer_id, company_name, email_alerts, matching_alerts, weekly_digest,
+          notification_email, team_permissions, workspace_preferences)
+       SELECT u.id, COALESCE(NULLIF(cp.company_name, ''), NULLIF(u.full_name, ''), CONCAT('Company ', u.id)),
+              ?, ?, ?, ?, ?, ?
+       FROM users u
+       LEFT JOIN company_profiles cp ON cp.employer_id = u.id
+       WHERE u.id = ?
        ON DUPLICATE KEY UPDATE
-         emailAlerts = VALUES(emailAlerts), matchingAlerts = VALUES(matchingAlerts),
-         weeklyDigest = VALUES(weeklyDigest), notificationEmail = VALUES(notificationEmail),
-         teamPermissions = VALUES(teamPermissions), workspacePreferences = VALUES(workspacePreferences)`,
+         email_alerts = VALUES(email_alerts), matching_alerts = VALUES(matching_alerts),
+         weekly_digest = VALUES(weekly_digest), notification_email = VALUES(notification_email),
+         team_permissions = VALUES(team_permissions), workspace_preferences = VALUES(workspace_preferences)`,
       [
-        userId,
         settings.emailAlerts !== undefined ? Boolean(settings.emailAlerts) : true,
         settings.matchingAlerts !== undefined ? Boolean(settings.matchingAlerts) : true,
         settings.weeklyDigest !== undefined ? Boolean(settings.weeklyDigest) : false,
         settings.notificationEmail || null,
         settings.teamPermissions ? JSON.stringify(settings.teamPermissions) : JSON.stringify({ canManageJobs: true, canReviewApplications: true, canMessageCandidates: true }),
         JSON.stringify(preferences),
+        userId,
       ]
     );
     if (company.companyName || company.legalName || company.registrationNumber || company.tinNumber
@@ -2367,21 +2425,13 @@ exports.updateEmployerSettings = async (req, res) => {
       await connection.execute(
         `UPDATE company_profiles
          SET company_name = COALESCE(NULLIF(?, ''), company_name),
+             legal_business_name = COALESCE(NULLIF(?, ''), legal_business_name),
              tin_number = ?, company_registration_number = ?,
              industry = ?, location = ?, website = ?, description = ?, company_summary = ?
          WHERE employer_id = ?`,
-        [company.tradeBrandName || company.companyName, company.tinNumber || null,
+        [company.tradeBrandName || company.companyName, company.legalName || null, company.tinNumber || null,
           company.registrationNumber || null, company.industry || null, company.location || null, company.website || null,
           company.bio || null, company.bio || null, userId]
-      );
-      await connection.execute(
-        `UPDATE employers
-         SET company_name = COALESCE(NULLIF(?, ''), company_name), legalBusinessName = ?,
-             industry = ?, tin_number = ?, headquarters_location = ?, website = ?, about_company = ?, description = ?
-         WHERE user_id = ? OR userId = ?`,
-        [company.tradeBrandName || company.companyName, company.legalName || null, company.industry || null,
-          company.tinNumber || null, company.location || null, company.website || null,
-          company.bio || null, company.bio || null, userId, userId]
       );
     }
     await connection.commit();
@@ -2434,17 +2484,16 @@ exports.uploadCompanyLogo = async (req, res) => {
     transactionStarted = true;
     const userId = req.user.id || req.user.userId;
     const [profileResult] = await connection.execute('UPDATE company_profiles SET logo_url = ? WHERE employer_id = ?', [logoUrl, userId]);
-    const [employerResult] = await connection.execute('UPDATE employers SET logo_url = ? WHERE user_id = ? OR userId = ?', [logoUrl, userId, userId]);
-    if (!profileResult.affectedRows && !employerResult.affectedRows) {
+    if (!profileResult.affectedRows) {
       throw new Error('Company profile was not found for this employer.');
     }
     await connection.execute(
-      `INSERT INTO employer_settings (userId, workspacePreferences)
-       VALUES (?, JSON_OBJECT('company', JSON_OBJECT('logo', ?)))
-       ON DUPLICATE KEY UPDATE workspacePreferences = JSON_SET(
-         COALESCE(workspacePreferences, JSON_OBJECT()), '$.company.logo', ?
-       )`,
-      [userId, logoUrl, logoUrl]
+      `UPDATE company_profiles
+       SET workspace_preferences = JSON_SET(
+         COALESCE(workspace_preferences, JSON_OBJECT()), '$.company.logo', ?
+       )
+       WHERE employer_id = ?`,
+      [logoUrl, userId]
     );
     await connection.commit();
     transactionStarted = false;

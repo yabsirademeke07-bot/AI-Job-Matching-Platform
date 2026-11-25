@@ -5,7 +5,7 @@ import { useToast } from '../hooks/useToast.js';
 import { scrollToFeedback } from '../utils/scrollHelper.js';
 import { clearUserWorkspace } from '../utils/authSession';
 import GoogleAuthButton from '../components/GoogleAuthButton';
-import { ShieldCheck, Lock, ArrowRight, Eye, EyeOff, User, Briefcase } from 'lucide-react';
+import { Lock, ArrowRight, Eye, EyeOff, User, Briefcase } from 'lucide-react';
 import EmailInputWithDomains from '../components/EmailInputWithDomains';
 import logoImage from './images/logo1.png';
 import registrationImage from './images/images (3).jpg';
@@ -153,13 +153,9 @@ const Register = () => {
         state: {
           email,
           purpose: 'registration',
-          devOtp: data.devOtp || '',
-          emailDeliveryError: data.emailDelivered === false ? data.emailError : '',
         },
       });
-      if (data.emailDelivered !== false) {
-        showSuccess('Account created. Enter the verification code sent to your email.');
-      }
+      showSuccess('Account created. Enter the verification code sent to your email.');
     } catch (error) {
       console.error('Registration Error:', error);
       const isNetworkError = error instanceof TypeError && /fetch|network|failed/i.test(error.message || '');
@@ -216,25 +212,20 @@ const Register = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-brand-soft bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] bg-size-[16px_16px] flex flex-col items-center justify-center gap-8 p-3 sm:p-4 md:p-6 lg:p-8 font-sans overflow-x-hidden">
-      <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300">
+    <div className="auth-page-typography min-h-screen w-full bg-brand-soft bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] bg-size-[16px_16px] flex flex-col items-center justify-center gap-8 p-3 sm:p-4 md:p-6 lg:p-8 font-sans overflow-x-hidden">
+      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300">
 
         {/* LEFT SIDE: Info Section */}
         <div className="md:col-span-5 auth-brand-gradient p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-center justify-between z-10">
             <div className="flex items-center gap-2.5">
-              <img src={logoImage} alt="" className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-white/80 object-cover object-left shadow-md shrink-0" />
+              <img src={logoImage} alt="AI Job Matching" className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-white/80 object-cover object-left shadow-md shrink-0" />
               <div>
-                <h3 className="text-white font-bold text-xs sm:text-sm lg:text-base leading-tight tracking-wide whitespace-nowrap">
-                  SmartRecruit <span className="text-white/80">AI</span>
+                <h3 className="text-white text-xs sm:text-sm lg:text-base font-black italic leading-none tracking-tight whitespace-nowrap">
+                  JOB MATCHING
                 </h3>
-                <p className="text-[9px] sm:text-[10px] md:text-xs text-slate-300 whitespace-nowrap">Deep CV Inspector</p>
+                <p className="mt-0.5 text-[9px] sm:text-[10px] md:text-xs font-bold italic uppercase tracking-widest text-white/80 whitespace-nowrap">Smart Career Platform</p>
               </div>
-            </div>
-
-            <div className="flex items-center gap-1 px-2 py-1 md:px-2.5 md:py-1.5 rounded-full bg-white/15 border border-white/25 text-[11px] sm:text-xs text-white shadow-sm backdrop-blur-md">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Step {step} of 4</span>
             </div>
           </div>
 
@@ -265,8 +256,8 @@ const Register = () => {
               <form onSubmit={handleSubmitStep1} noValidate className="space-y-4 sm:space-y-5">
                 {/* FULL NAME */}
                 <div>
-                  <label className="block text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Full Name
+                  <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
+                    Full name
                   </label>
                   <div className="relative group flex items-center">
                     <User className="w-5 h-5 text-slate-400 group-focus-within:text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
@@ -275,6 +266,7 @@ const Register = () => {
                       name="fullName"
                       value={formData.fullName}
                       onChange={handleChange}
+                      spellCheck={false}
                       placeholder="e.g. John Doe"
                       className={`w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.fullName ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
@@ -285,20 +277,21 @@ const Register = () => {
 
                 {/* EMAIL */}
                 <div>
-                  <label className="block text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Email Address
+                  <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
+                    Email address
                   </label>
                   <EmailInputWithDomains
                     value={formData.email}
                     onChange={(value) => handleChange({ target: { name: 'email', value } })}
                     error={errors.email}
                     suggestion={emailSuggestion}
+                    inputClassName="w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all"
                   />
                 </div>
 
                 {/* PASSWORD */}
                 <div>
-                  <label className="block text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">
+                  <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
                     Password
                   </label>
                   <div className="relative group flex items-center">
@@ -308,6 +301,7 @@ const Register = () => {
                       name="password"
                       value={formData.password}
                       onChange={handleChange}
+                      spellCheck={false}
                       placeholder="At least 6 characters"
                       className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
@@ -325,8 +319,8 @@ const Register = () => {
 
                 {/* CONFIRM PASSWORD */}
                 <div>
-                  <label className="block text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">
-                    Confirm Password
+                  <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
+                    Confirm password
                   </label>
                   <div className="relative group flex items-center">
                     <Lock className="w-5 h-5 text-slate-400 group-focus-within:text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
@@ -335,6 +329,7 @@ const Register = () => {
                       name="confirmPassword"
                       value={formData.confirmPassword}
                       onChange={handleChange}
+                      spellCheck={false}
                       placeholder="Repeat password"
                       className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.confirmPassword ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
@@ -360,7 +355,7 @@ const Register = () => {
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <>
-                      <span>Continue to Role Selection</span>
+                      <span>Continue</span>
                       <ArrowRight className="w-5 h-5" />
                     </>
                   )}

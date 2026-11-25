@@ -75,7 +75,7 @@ exports.dispatchEmployerSms = async (req, res) => {
        FROM applications a
        JOIN jobs j ON j.id = a.job_id
        JOIN users u ON u.id = a.job_seeker_id
-       LEFT JOIN sms_notification_preferences p ON p.user_id = a.job_seeker_id
+       LEFT JOIN notification_preferences p ON p.user_id = a.job_seeker_id
        WHERE a.id = ? AND j.employer_id = ?`,
       [applicationId, req.user.id],
     );
@@ -174,13 +174,14 @@ exports.getEmployerSms = async (req, res) => {
 
 exports.getSeekerSms = async (req, res) => {
   try {
-    await db.execute(
-      `INSERT IGNORE INTO sms_notification_preferences (user_id, sms_alerts_enabled)
-       VALUES (?, TRUE)`,
-      [req.user.id],
-    );
     const [[preferenceRows], [userRows], [communicationRows]] = await Promise.all([
-      db.execute('SELECT sms_alerts_enabled FROM sms_notification_preferences WHERE user_id = ?', [req.user.id]),
+      db.execute(
+        `SELECT COALESCE(
+           (SELECT sms_alerts_enabled FROM notification_preferences WHERE user_id = ?),
+           TRUE
+         ) AS sms_alerts_enabled`,
+        [req.user.id],
+      ),
       db.execute('SELECT phone FROM users WHERE id = ?', [req.user.id]),
       db.execute(
         `SELECT c.*, j.title AS job_title, COALESCE(NULLIF(j.company_name, ''), employer.full_name) AS company_name
@@ -212,7 +213,7 @@ exports.updateSeekerSmsPreference = async (req, res) => {
   }
   try {
     await db.execute(
-      `INSERT INTO sms_notification_preferences (user_id, sms_alerts_enabled)
+      `INSERT INTO notification_preferences (user_id, sms_alerts_enabled)
        VALUES (?, ?)
        ON DUPLICATE KEY UPDATE sms_alerts_enabled = VALUES(sms_alerts_enabled)`,
       [req.user.id, req.body.enabled],

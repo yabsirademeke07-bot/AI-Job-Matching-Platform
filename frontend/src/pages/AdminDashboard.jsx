@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -7,28 +7,28 @@ import {
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
-  CircleHelp,
   Download,
   FileText,
   LogOut,
+  Mail,
   Maximize2,
   Settings,
   ShieldCheck,
   Target,
   UserCircle,
-  UserRound,
   Users,
+  Sparkles,
   ChevronDown,
   Menu,
   X,
   Clock3,
-  Sparkles,
   ArrowUpRight,
-  Plus,
   TrendingUp,
 } from "lucide-react";
 import {
   getAdminDashboardStats,
+  getAdminContactMessageUnreadCount,
+  getAdminUnreadNotificationCount,
   getAdminOverview,
   moderateJob,
   updateCompanyVerification,
@@ -37,8 +37,11 @@ import {
 } from "../services/adminService";
 import { useAuth } from "../context/AuthContext";
 import AdminReports from "../components/admin/AdminReports";
+import AdminContactMessages from "../components/admin/AdminContactMessages";
 import AdminActivityLog from "../components/admin/AdminActivityLog";
+import LogoutFlowModals from "../components/LogoutFlowModals";
 import TelegramConnectCard from "../components/TelegramConnectCard";
+import useNotificationSound from "../hooks/useNotificationSound";
 import { getMetricCardClassName, metricCardIconClassName } from "../components/dashboard/metricCardStyles";
 
 const tabs = [
@@ -51,6 +54,7 @@ const tabs = [
   ["analytics", "/admin/analytics", "Analytics", BarChart3],
   ["activity", "/admin/activity-log", "Activity Log", Clock3],
   ["reports", "/admin/reports", "Reports", Bell],
+  ["messages", "/admin/messages", "Messages", Mail],
   ["notifications", "/admin/notifications", "Notifications", Bell],
   ["settings", "/admin/settings", "Settings", Settings],
 ];
@@ -62,10 +66,67 @@ const statusClass = {
 };
 const formatDate = (value) =>
   value ? new Date(value).toLocaleDateString() : "Not provided";
-const isPendingJob = (job) =>
-  ["pending", "pending_approval"].includes(String(job?.approval_status || "").toLowerCase());
+const normalizeJobStatus = (value) => String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+const today = new Date();
+const todayString = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+const isJobDeadlineExpired = (job) => {
+  const deadline = String(job?.deadline || job?.application_deadline || "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(deadline) && deadline < todayString;
+};
+const isPendingJob = (job) => {
+  const status = normalizeJobStatus(job?.status);
+  const approvalStatus = normalizeJobStatus(job?.approval_status);
+  if (
+    ["draft", "closed", "expired"].includes(status)
+    || ["approved", "rejected", "declined"].includes(approvalStatus)
+    || isJobDeadlineExpired(job)
+  ) return false;
+  return ["pending", "pending_approval", "pending_review", "under_review", "in_review", "review"].includes(approvalStatus)
+    || ["pending", "pending_approval", "pending_review", "under_review", "in_review", "review"].includes(status);
+};
+const collapseDuplicateArchivedJobs = (jobs) => {
+  const groupedJobs = new Map();
+  const archivedStatuses = new Set(["closed", "expired", "rejected"]);
+  const normalize = (value) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
+  jobs.forEach((job) => {
+    const status = normalizeJobStatus(job.status);
+    const approvalStatus = normalizeJobStatus(job.approval_status);
+    const isArchived = archivedStatuses.has(status) || ["rejected", "declined"].includes(approvalStatus);
+    if (!isArchived) {
+      groupedJobs.set(`job:${job.id}`, { ...job, duplicateCount: 1, duplicateJobIds: [job.id] });
+      return;
+    }
+
+    const signature = JSON.stringify([
+      job.employer_id,
+      normalize(job.title),
+      normalize(job.company_name || job.profile_company_name || job.employer_name),
+      normalize(job.location),
+      normalize(job.deadline || job.application_deadline),
+      normalize(job.description),
+      normalize(job.sector),
+      normalize(job.job_type),
+      normalize(job.work_mode),
+      job.salary_min,
+      job.salary_max,
+      job.vacancies,
+      status,
+      approvalStatus,
+    ]);
+    const key = `archived:${signature}`;
+    const existing = groupedJobs.get(key);
+    if (existing) {
+      existing.duplicateCount += 1;
+      existing.duplicateJobIds.push(job.id);
+    } else {
+      groupedJobs.set(key, { ...job, duplicateCount: 1, duplicateJobIds: [job.id] });
+    }
+  });
+
+  return Array.from(groupedJobs.values());
+};
 const hasCompanyVerificationDocuments = (company) =>
-  String(company?.employer_type || 'company').toLowerCase() === 'individual' ||
   Boolean(String(company?.tin_number || '').trim() && (
     String(company?.trade_license_number || '').trim() ||
     String(company?.trade_license_url || '').trim()
@@ -81,9 +142,10 @@ const getSafeLicenseDocumentUrl = (value) => {
 };
 
 function AdminDashboard() {
-  const { user, logout } = useAuth();
+  const { user, token, setSession, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const playNotificationSound = useNotificationSound();
   const activeTab =
     tabs.find(([id, path]) => path === location.pathname)?.[0] || "overview";
   const [stats, setStats] = useState(null);
@@ -100,6 +162,11 @@ function AdminDashboard() {
   const [loadError, setLoadError] = useState("");
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutSession, setLogoutSession] = useState(null);
+  const [newContactMessageCount, setNewContactMessageCount] = useState(0);
+  const [unreadAdminNotificationCount, setUnreadAdminNotificationCount] = useState(0);
+  const previousUnreadCountsRef = useRef({ messages: null, notifications: null });
 
   useEffect(() => {
     let mounted = true;
@@ -123,6 +190,11 @@ function AdminDashboard() {
           stats: liveStats,
         });
       } catch (error) {
+        if (error.response?.status === 401) {
+          logout();
+          navigate("/login", { replace: true });
+          return;
+        }
         if (mounted) setLoadError(error.response?.data?.message || error.message || "Unable to load admin dashboard data.");
       } finally {
         if (mounted) setLoading(false);
@@ -132,18 +204,69 @@ function AdminDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [logout, navigate]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadContactMessageCount = async () => {
+      try {
+        const { data } = await getAdminContactMessageUnreadCount();
+        if (!mounted) return;
+        const count = Number(data.count || 0);
+        const previousCount = previousUnreadCountsRef.current.messages;
+        if (previousCount !== null && count > previousCount) playNotificationSound();
+        previousUnreadCountsRef.current.messages = count;
+        setNewContactMessageCount(count);
+      } catch (error) {
+        console.error("Unable to load new contact message count:", error);
+      }
+    };
+    loadContactMessageCount();
+    const interval = window.setInterval(loadContactMessageCount, 30_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(interval);
+    };
+  }, [playNotificationSound]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadUnreadNotificationCount = async () => {
+      try {
+        const { data } = await getAdminUnreadNotificationCount();
+        if (!mounted) return;
+        const count = Number(data.count || 0);
+        const previousCount = previousUnreadCountsRef.current.notifications;
+        if (previousCount !== null && count > previousCount) playNotificationSound();
+        previousUnreadCountsRef.current.notifications = count;
+        setUnreadAdminNotificationCount(count);
+      } catch (error) {
+        console.error("Unable to load admin notification count:", error);
+      }
+    };
+    loadUnreadNotificationCount();
+    const interval = window.setInterval(loadUnreadNotificationCount, 30_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(interval);
+    };
+  }, [playNotificationSound]);
 
   const go = (path) => navigate(path);
+  const handleLogout = () => {
+    setProfileMenuOpen(false);
+    setLogoutSession({ token, user });
+    setLogoutOpen(true);
+  };
   if (loading)
     return (
-      <div className="min-h-screen bg-slate-50 p-8 text-center text-sm font-semibold text-slate-500">
-        Loading admin workspace...
+      <div className="relative min-h-screen bg-slate-50 p-8 text-center text-sm font-semibold text-slate-500">
+        <p className="mt-16">Loading admin workspace...</p>
       </div>
     );
   if (loadError)
     return (
-      <div className="mx-auto mt-12 max-w-xl rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
+      <div className="relative mx-auto mt-12 max-w-xl rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
         <p role="alert" className="text-sm font-semibold text-rose-700">{loadError}</p>
         <button type="button" onClick={() => window.location.reload()} className="mt-4 rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white">Retry</button>
       </div>
@@ -169,14 +292,14 @@ function AdminDashboard() {
       `${stats.pendingApprovalJobs} Pending`,
       "Pending Approval",
       "Jobs awaiting an admin approval decision.",
-      "/admin/ai-matching",
+      "/admin/jobs?status=pending",
     ],
     [
       "04",
       `${stats.rejectedClosedJobs} Closed`,
       "Rejected / Closed Jobs",
       "Jobs rejected or closed in the database.",
-      "/admin/jobs?status=pending",
+      "/admin/jobs?status=closed",
     ],
   ];
   const pipeline = [
@@ -232,19 +355,25 @@ function AdminDashboard() {
 
   return (
     <div className="admin-shell min-h-screen bg-[#f8fafc] text-slate-900 lg:flex">
-      <aside className={`admin-sidebar w-full shrink-0 border-r border-slate-200/90 bg-white text-slate-900 lg:min-h-screen lg:w-64 ${sidebarOpen ? "block" : "hidden lg:block"}`}>
-        <div className="sticky top-0 p-5 lg:h-screen">
-          <div className="flex items-center gap-3">
+      {sidebarOpen && <button type="button" aria-label="Close admin navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" />}
+      <aside className={`admin-sidebar fixed inset-y-0 left-0 z-50 h-dvh w-72 max-w-[85vw] shrink-0 overflow-y-auto border-r border-slate-200/90 bg-white text-slate-900 shadow-xl transition-transform lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:min-h-screen lg:w-64 lg:max-w-none lg:translate-x-0 lg:shadow-none ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
             <div className="rounded-xl border border-sky-100 bg-sky-50 p-2.5 text-sky-700">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <p className="font-black text-slate-900">SmartRecruit AI</p>
+              <p className="text-sm font-black text-slate-900">Job Matching Platform</p>
               <p className="text-xs text-slate-500">Admin workspace</p>
             </div>
+            </div>
+            <button type="button" aria-label="Close admin navigation" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden">
+              <X className="h-5 w-5" />
+            </button>
           </div>
           <nav
-            className="admin-nav mt-8 grid grid-cols-2 gap-1 lg:grid-cols-1"
+            className="admin-nav mt-8 grid grid-cols-1 gap-1"
             aria-label="Admin sections"
           >
             {tabs.map(([id, path, label, Icon]) => (
@@ -256,21 +385,14 @@ function AdminDashboard() {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{label}</span>
+                {id === "messages" && newContactMessageCount > 0 && (
+                  <span className="ml-auto rounded-full bg-sky-700 px-2 py-0.5 text-[10px] font-black text-white">
+                    {newContactMessageCount > 99 ? "99+" : newContactMessageCount}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
-          <button
-            type="button"
-            aria-label="Logout"
-            onClick={() => {
-              logout();
-              navigate("/login", { replace: true });
-            }}
-            className="mt-8 inline-flex w-full items-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-600 transition hover:bg-rose-50"
-          >
-            <LogOut className="h-4 w-4 shrink-0" />
-            Logout
-          </button>
         </div>
       </aside>
       <main className="admin-main min-w-0 grow px-4 pb-8 sm:px-6 lg:px-10">
@@ -280,18 +402,34 @@ function AdminDashboard() {
               {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-1 sm:gap-4">
             <button
               type="button"
-              aria-label="Notifications"
+              onClick={() => go("/admin/messages")}
+              aria-label={`Messages${newContactMessageCount ? `, ${newContactMessageCount} unread` : ""}`}
+              title="Messages"
+              className="relative rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-blue-700"
+            >
+              <Mail className="h-5 w-5" />
+              {newContactMessageCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
+                  {newContactMessageCount > 99 ? "99+" : newContactMessageCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => go("/admin/notifications")}
+              aria-label={`Notifications${unreadAdminNotificationCount ? `, ${unreadAdminNotificationCount} unread` : ""}`}
+              title="Notifications"
               className="relative rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-blue-700"
             >
               <Bell className="h-5 w-5" />
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-bold text-white">
-                {overview.notifications.filter((item) => !item.is_read)
-                  .length || 0}
-              </span>
+              {unreadAdminNotificationCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
+                  {unreadAdminNotificationCount > 99 ? "99+" : unreadAdminNotificationCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -346,67 +484,16 @@ function AdminDashboard() {
                       </div>
                     </div>
                   </div>
-                  <div className="mt-3 space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        go("/admin/settings");
-                      }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <UserRound className="h-4 w-4 text-slate-500" />
-                      My Profile
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        go("/admin/settings");
-                      }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Settings className="h-4 w-4 text-slate-500" />
-                      Settings
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        go("/admin/activity-log");
-                      }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Clock3 className="h-4 w-4 text-slate-500" />
-                      Activity Log
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        go("/contact");
-                      }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <CircleHelp className="h-4 w-4 text-slate-500" />
-                      Help &amp; Support
-                    </button>
-                  </div>
                   <div className="mt-3 border-t border-slate-100 pt-3">
                     <button
                       type="button"
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        logout();
-                        navigate("/login", { replace: true });
-                      }}
-                      className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-semibold text-rose-600 hover:bg-rose-50"
+                      onClick={handleLogout}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-rose-600 hover:bg-rose-50"
                     >
                       <span className="flex items-center gap-3">
                         <LogOut className="h-4 w-4" />
                         Logout
                       </span>
-                      <span className="text-xs">Sign out</span>
                     </button>
                   </div>
                 </div>
@@ -414,7 +501,7 @@ function AdminDashboard() {
             </div>
           </div>
         </header>
-        {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && (
+        {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
           <>
             <p className="text-xs font-bold uppercase tracking-widest text-blue-600">
               {tabs.find(([id]) => id === activeTab)?.[2]}
@@ -424,8 +511,9 @@ function AdminDashboard() {
           </>
         )}
         {activeTab === "reports" && <AdminReports />}
+        {activeTab === "messages" && <AdminContactMessages />}
         {activeTab === "activity" && <AdminActivityLog />}
-        {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && (
+        {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
           <AdminModule tab={activeTab} overview={overview} go={go} />
         )}
         {activeTab === "overview" && (
@@ -589,6 +677,14 @@ function AdminDashboard() {
           </>
         )}
       </main>
+      {logoutOpen && <LogoutFlowModals
+        user={logoutSession?.user}
+        token={logoutSession?.token}
+        logout={logout}
+        setSession={setSession}
+        navigate={navigate}
+        onClose={() => setLogoutOpen(false)}
+      />}
     </div>
   );
 }
@@ -725,7 +821,6 @@ function AdminOverview({ stats, overview, go, adminName }) {
           <p className="mt-1 text-sm text-slate-500">A clear view of hiring activity, matching performance, and platform health.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => go("/admin/jobs")} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3.5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-blue-800"><Plus className="h-4 w-4" />Post new job</button>
           <button type="button" onClick={() => go("/admin/jobs?status=pending")} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50"><Clock3 className="h-4 w-4 text-amber-600" />Review pending ({pendingJobs.length})</button>
           <button type="button" onClick={exportAnalytics} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50"><Download className="h-4 w-4" />Export analytics</button>
         </div>
@@ -815,6 +910,7 @@ function AdminOverview({ stats, overview, go, adminName }) {
 }
 
 function AdminModule({ tab, overview, go }) {
+  const location = useLocation();
   const [processingId, setProcessingId] = useState(null);
   const [selectedJob, setSelectedJob] = useState(null);
   const [selectedNotification, setSelectedNotification] = useState(null);
@@ -844,6 +940,22 @@ function AdminModule({ tab, overview, go }) {
                 : tab === "activity"
                   ? overview.logs || []
                   : [];
+  const jobStatusFilter = new URLSearchParams(location.search).get("status");
+  const visibleRows = tab !== "jobs" || !jobStatusFilter
+    ? rows
+    : rows.filter((job) => {
+      const status = normalizeJobStatus(job.status);
+      const approvalStatus = normalizeJobStatus(job.approval_status);
+      if (jobStatusFilter === "pending") return isPendingJob(job);
+      if (jobStatusFilter === "published") {
+        return approvalStatus === "approved" && ["active", "published"].includes(status);
+      }
+      if (jobStatusFilter === "closed") {
+        return ["rejected", "declined"].includes(approvalStatus) || ["closed", "expired", "draft"].includes(status);
+      }
+      return true;
+    });
+  const displayRows = tab === "jobs" ? collapseDuplicateArchivedJobs(visibleRows) : visibleRows;
   const handleJobModeration = async (job, action, reason = '') => {
     const normalizedReason = String(reason || '').trim();
     if (action === 'reject' && normalizedReason.length < 20) {
@@ -853,12 +965,17 @@ function AdminModule({ tab, overview, go }) {
     setProcessingId(job.id);
     const nextApprovalStatus = action === "approve" ? "approved" : "rejected";
     setJobRows((current) => current.map((item) => String(item.id) === String(job.id)
-      ? { ...item, approval_status: nextApprovalStatus, rejection_reason: action === "reject" ? normalizedReason : null, is_approved: action === "approve", isApproved: action === "approve" }
+      ? { ...item, status: action === "approve" ? "active" : item.status, is_active: action === "approve", approval_status: nextApprovalStatus, rejection_reason: action === "reject" ? normalizedReason : null, is_approved: action === "approve", isApproved: action === "approve" }
       : item));
     try {
-      await moderateJob(job.id, action, normalizedReason);
+      const { data } = await moderateJob(job.id, action, normalizedReason);
+      const employerNotified = data.employerNotification?.sent === true;
+      setFeedback({
+        type: employerNotified ? "success" : "error",
+        message: `${data.message || `Job ${action === "approve" ? "approved" : "rejected"}.`} ${employerNotified ? "The employer was notified in their account." : "The employer notification could not be confirmed."}`,
+      });
       setSelectedJob((current) => current && String(current.id) === String(job.id)
-        ? { ...current, approval_status: nextApprovalStatus, rejection_reason: action === "reject" ? normalizedReason : null, is_approved: action === "approve" }
+        ? { ...current, status: action === "approve" ? "active" : current.status, is_active: action === "approve", approval_status: nextApprovalStatus, rejection_reason: action === "reject" ? normalizedReason : null, is_approved: action === "approve" }
         : current);
       return true;
     } catch (error) {
@@ -972,10 +1089,36 @@ function AdminModule({ tab, overview, go }) {
     );
   return (
     <>
-      {feedback && tab === "users" && (
+      {feedback && ["users", "jobs"].includes(tab) && (
         <p role={feedback.type === "error" ? "alert" : "status"} aria-live="polite" className={`mt-6 rounded-lg px-4 py-3 text-sm font-semibold ${feedback.type === "success" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
           {feedback.message}
         </p>
+      )}
+      {tab === "jobs" && (
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-black text-slate-900">Job listings</h2>
+            <p className="mt-1 text-sm text-slate-500">Review employer submissions and manage published posts.</p>
+          </div>
+          <nav aria-label="Filter job listings" className="flex flex-wrap gap-2">
+            {[
+              { label: "All jobs", path: "/admin/jobs", active: !jobStatusFilter },
+              { label: `Pending approval (${jobRows.filter(isPendingJob).length})`, path: "/admin/jobs?status=pending", active: jobStatusFilter === "pending" },
+              { label: "Published", path: "/admin/jobs?status=published", active: jobStatusFilter === "published" },
+              { label: "Closed / drafts", path: "/admin/jobs?status=closed", active: jobStatusFilter === "closed" },
+            ].map((filter) => (
+              <button
+                key={filter.path}
+                type="button"
+                aria-pressed={filter.active}
+                onClick={() => go(filter.path)}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition ${filter.active ? "bg-blue-600 text-white" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </nav>
+        </div>
       )}
       <div className="mt-8 overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
       <table className="w-full min-w-[680px] text-left text-sm">
@@ -989,12 +1132,15 @@ function AdminModule({ tab, overview, go }) {
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {rows.length ? (
-            rows.map((row) => (
+          {displayRows.length ? (
+            displayRows.map((row) => (
               <tr key={row.id}>
                 <td className="p-4 font-semibold text-slate-800">
                   {tab === "jobs"
-                    ? row.title || "Untitled job"
+                    ? <div className="flex flex-wrap items-center gap-2">
+                      <span>{row.title || "Untitled job"}</span>
+                      {row.duplicateCount > 1 && <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">{row.duplicateCount} identical archived records</span>}
+                    </div>
                     : row.full_name ||
                       row.company_name ||
                       row.title ||
@@ -1028,7 +1174,26 @@ function AdminModule({ tab, overview, go }) {
                   {tab === "jobs" ? (
                     <div className="flex flex-wrap justify-end gap-2">
                       <button type="button" onClick={() => setSelectedJob(row)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Details</button>
-                      {String(row.approval_status || "").toLowerCase() === "rejected" ? <span className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700">✕ Rejected</span> : String(row.approval_status || "").toLowerCase() === "approved" ? <span className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">✓ Approved</span> : <><button type="button" disabled={processingId === row.id} title="Approve job" onClick={() => startJobModeration(row, "approve")} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">Approve</button><button type="button" disabled={processingId === row.id} onClick={() => startJobModeration(row, "reject")} className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">Reject</button></>}
+                      {["rejected", "declined"].includes(normalizeJobStatus(row.approval_status)) ? (
+                        <span className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700">Rejected</span>
+                      ) : normalizeJobStatus(row.approval_status) === "approved" ? (
+                        <span className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">Approved</span>
+                      ) : isPendingJob(row) ? (
+                        <>
+                          <button type="button" disabled={processingId === row.id} title="Approve job" onClick={() => startJobModeration(row, "approve")} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">Approve</button>
+                          <button type="button" disabled={processingId === row.id} onClick={() => startJobModeration(row, "reject")} className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">Reject</button>
+                        </>
+                      ) : (
+                        <span className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600">
+                          {isJobDeadlineExpired(row) || normalizeJobStatus(row.status) === "expired"
+                            ? "Expired"
+                            : normalizeJobStatus(row.status) === "closed"
+                              ? "Closed"
+                              : normalizeJobStatus(row.status) === "draft"
+                                ? "Draft"
+                                : "Not reviewable"}
+                        </span>
+                      )}
                     </div>
                   ) : tab === "companies" ? (
                     <div className="flex justify-end gap-2">
@@ -1076,9 +1241,10 @@ function AdminModule({ tab, overview, go }) {
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3"><p className="text-xs text-slate-500">Trade license / registration</p><p className="mt-1 break-words font-bold text-slate-900">{selectedJob.employer_trade_license_number || 'Not provided'}</p></div>
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3"><p className="text-xs text-slate-500">License document</p><p className="mt-1 break-words text-sm font-bold text-slate-900">{getSafeLicenseDocumentUrl(selectedJob.employer_trade_license_url) ? <a href={getSafeLicenseDocumentUrl(selectedJob.employer_trade_license_url)} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open license</a> : selectedJob.employer_trade_license_url ? 'Document link unavailable' : 'Not provided'}</p></div>
             </div>
-            {!hasJobApprovalDocuments(selectedJob) && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Employer TIN or trade license documentation is incomplete. Admin approval is still available.</p>}
+            {selectedJob.duplicateCount > 1 && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Grouped {selectedJob.duplicateCount} identical archived records to keep the jobs list readable. Record IDs: {selectedJob.duplicateJobIds.join(", ")}.</p>}
+            {isPendingJob(selectedJob) && !hasJobApprovalDocuments(selectedJob) && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Employer TIN or trade license documentation is incomplete. Admin approval is still available.</p>}
             <p className="mt-6 whitespace-pre-wrap text-sm leading-7 text-slate-700">{selectedJob.description || "No job description provided."}</p>
-            <div className="mt-6 flex flex-wrap justify-end gap-2"><button type="button" disabled={processingId === selectedJob.id} title="Approve job" onClick={() => startJobModeration(selectedJob, "approve")} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">Approve Anyway (Admin Bypass)</button><button type="button" disabled={processingId === selectedJob.id} onClick={() => startJobModeration(selectedJob, "reject")} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50">Reject</button></div>
+            {isPendingJob(selectedJob) && <div className="mt-6 flex flex-wrap justify-end gap-2"><button type="button" disabled={processingId === selectedJob.id} title="Approve job" onClick={() => startJobModeration(selectedJob, "approve")} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">Approve Anyway (Admin Bypass)</button><button type="button" disabled={processingId === selectedJob.id} onClick={() => startJobModeration(selectedJob, "reject")} className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50">Reject</button></div>}
           </div>
         </div>
       )}

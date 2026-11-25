@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import './login.css';
 import GoogleAuthButton from '../components/GoogleAuthButton';
@@ -9,7 +9,7 @@ import { useToast } from '../hooks/useToast.js';
 import { scrollToFeedback } from '../utils/scrollHelper.js';
 import { resolveUserRole } from '../utils/authSession';
 import {
-  ShieldCheck, Lock,
+  Lock,
   ArrowRight, Eye, EyeOff
 } from 'lucide-react';
 import EmailInputWithDomains from '../components/EmailInputWithDomains';
@@ -21,6 +21,32 @@ const Login = () => {
   const location = useLocation();
   const { setSession } = useAuth();
   const { showSuccess, showError } = useToast();
+  const authError = new URLSearchParams(location.search).get('error');
+  const authErrorMessage = {
+    google_not_configured: 'Google sign-in is unavailable because the server OAuth setup is incomplete. The site administrator must configure the Google OAuth credentials and restart the backend. You can sign in with email in the meantime.',
+    auth_failed: 'Google sign-in could not be completed. Please try again.',
+    no_user_found: 'Google did not return an account. Please try another account.',
+    server_error: 'We could not finish signing you in. Please try again.',
+  }[authError];
+  const [dismissedAuthError, setDismissedAuthError] = useState(null);
+
+  useEffect(() => {
+    if (!authErrorMessage) return undefined;
+
+    const timeout = window.setTimeout(() => {
+      setDismissedAuthError(authError);
+      const searchParams = new URLSearchParams(location.search);
+      searchParams.delete('error');
+      const search = searchParams.toString();
+      navigate({
+        pathname: location.pathname,
+        search: search ? `?${search}` : '',
+        hash: location.hash,
+      }, { replace: true });
+    }, 10000);
+
+    return () => window.clearTimeout(timeout);
+  }, [authError, authErrorMessage, location.hash, location.pathname, location.search, navigate]);
 
   // Redirect or success message passed from Register step
   const successMessage = location.state?.message || '';
@@ -124,8 +150,7 @@ const Login = () => {
           }
         });
         if (data.emailDelivered === false) {
-          const fallbackCode = data.devOtp ? ` Development code: ${data.devOtp}` : '';
-          showError(`${data.emailError || data.message || 'OTP saved, but email delivery failed.'}${fallbackCode}`);
+          showError(data.message || 'The verification email could not be sent. Please try again later.');
         }
         return;
       }
@@ -153,8 +178,7 @@ const Login = () => {
           }
         });
         if (data.emailDelivered === false) {
-          const fallbackCode = data.devOtp ? ` Development code: ${data.devOtp}` : '';
-          showError(`${data.emailError || 'OTP saved, but email delivery failed.'}${fallbackCode}`);
+          showError(data.message || 'The verification email could not be sent. Please try again later.');
         } else {
           showSuccess('Verification code sent successfully.');
         }
@@ -170,7 +194,7 @@ const Login = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-brand-soft bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] bg-size-[16px_16px] flex flex-col items-center justify-center gap-8 p-3 sm:p-4 md:p-6 lg:p-8 font-sans overflow-x-hidden">
+    <div className="auth-page-typography min-h-screen w-full bg-brand-soft bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] bg-size-[16px_16px] flex flex-col items-center justify-center gap-8 p-3 sm:p-4 md:p-6 lg:p-8 font-sans overflow-x-hidden">
 
       {/* Responsive Centered Card Container */}
       <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300">
@@ -179,18 +203,13 @@ const Login = () => {
         <div className="md:col-span-5 auth-brand-gradient p-4 sm:p-5 md:p-6 lg:p-7 flex flex-col justify-between relative overflow-hidden">
           <div className="flex items-center justify-between z-10">
             <div className="flex items-center gap-2.5">
-              <img src={logoImage} alt="" className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-white/80 object-cover object-left shadow-md shrink-0" />
+              <img src={logoImage} alt="AI Job Matching" className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 border-white/80 object-cover object-left shadow-md shrink-0" />
               <div>
-                <h3 className="text-white font-bold text-xs sm:text-sm lg:text-base leading-tight tracking-wide whitespace-nowrap">
-                  SmartRecruit <span className="text-white/80">AI</span>
+                <h3 className="text-white text-xs sm:text-sm lg:text-base font-black italic leading-none tracking-tight whitespace-nowrap">
+                  JOB MATCHING
                 </h3>
-                <p className="text-[9px] sm:text-[10px] md:text-xs text-slate-300 whitespace-nowrap">Deep CV Inspector</p>
+                <p className="mt-0.5 text-[9px] sm:text-[10px] md:text-xs font-bold italic uppercase tracking-widest text-white/80 whitespace-nowrap">Smart Career Platform</p>
               </div>
-            </div>
-
-            <div className="flex items-center gap-1 px-2 py-1 md:px-2.5 md:py-1.5 rounded-full bg-white/15 border border-white/25 text-[11px] sm:text-xs text-white shadow-sm backdrop-blur-md shrink-0">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Secure Portal</span>
             </div>
           </div>
 
@@ -216,26 +235,33 @@ const Login = () => {
             <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-tight">Log In to continue</h2>
           </div>
 
+          {authErrorMessage && authError !== dismissedAuthError && (
+            <p role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+              {authErrorMessage}
+            </p>
+          )}
+
           {/* FORM 1: Password-Based Login */}
           <form onSubmit={handlePasswordLogin} noValidate className="space-y-4 sm:space-y-5">
 
               {/* EMAIL INPUT */}
               <div>
-                <label className="block text-sm sm:text-base font-bold text-slate-700 mb-2">
-                  Email Address
+                <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
+                  Email address
                 </label>
                 <EmailInputWithDomains
                   name="emailOrPhone"
                   value={formData.emailOrPhone}
                   onChange={(value) => handleChange({ target: { name: 'emailOrPhone', value } })}
                   error={errors.emailOrPhone}
+                  inputClassName="w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all"
                 />
               </div>
 
               {/* PASSWORD INPUT */}
               <div>
                 <div className="mb-1.5">
-                  <label className="block text-sm sm:text-base font-bold text-slate-700">
+                  <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
                     Password
                   </label>
                 </div>
@@ -246,8 +272,9 @@ const Login = () => {
                     name="password"
                     value={formData.password}
                     onChange={handleChange}
+                    spellCheck={false}
                     placeholder="••••••••"
-                    className={`w-full text-sm sm:text-base pl-12 pr-12 py-3 sm:py-3.5 rounded-xl border bg-slate-50/50 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
+                    className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                       }`}
                   />
                   <button

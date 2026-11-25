@@ -85,10 +85,12 @@ router.post('/link/deep-link', async (req, res) => {
     const token = crypto.randomBytes(24).toString('base64url');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     await db.execute(
-      `INSERT INTO telegram_bot_link_tokens (user_id, token_hash, expires_at)
-       VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))
+      `INSERT INTO telegram_auth_tokens
+        (user_id, token_type, token_hash, expires_at)
+       VALUES (?, 'bot_link', ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))
        ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash),
-         expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE)`,
+         expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE),
+         created_at = NOW()`,
       [req.user.id, tokenHash],
     );
     return res.json({
@@ -114,11 +116,12 @@ router.post('/link/start', async (req, res) => {
 
   const now = Date.now();
   const [[previousRequest]] = await db.execute(
-    'SELECT requested_at FROM telegram_link_verifications WHERE user_id = ? LIMIT 1',
+    `SELECT created_at FROM telegram_auth_tokens
+     WHERE user_id = ? AND token_type = 'link_verification' LIMIT 1`,
     [req.user.id],
   );
-  const lastRequestAt = previousRequest?.requested_at
-    ? new Date(previousRequest.requested_at).getTime()
+  const lastRequestAt = previousRequest?.created_at
+    ? new Date(previousRequest.created_at).getTime()
     : 0;
   if (now - lastRequestAt < 30000) {
     return res.status(429).json({ success: false, message: 'Wait before requesting another Telegram verification code.' });
@@ -136,14 +139,14 @@ router.post('/link/start', async (req, res) => {
       },
     );
     await db.execute(
-      `INSERT INTO telegram_link_verifications
-        (user_id, chat_id, telegram_username, code_hash, attempts, requested_at, expires_at)
-       VALUES (?, ?, ?, ?, 0, NOW(), DATE_ADD(NOW(), INTERVAL 5 MINUTE))
+      `INSERT INTO telegram_auth_tokens
+        (user_id, token_type, token_hash, chat_id, telegram_username, attempts, expires_at, created_at)
+       VALUES (?, 'link_verification', ?, ?, ?, 0, DATE_ADD(NOW(), INTERVAL 5 MINUTE), NOW())
        ON DUPLICATE KEY UPDATE chat_id = VALUES(chat_id),
-         telegram_username = VALUES(telegram_username), code_hash = VALUES(code_hash),
-         attempts = 0, requested_at = NOW(),
+         telegram_username = VALUES(telegram_username), token_hash = VALUES(token_hash),
+         attempts = 0, created_at = NOW(),
          expires_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE)`,
-      [req.user.id, chatId, username || null, codeHash],
+      [req.user.id, codeHash, chatId, username || null],
     );
     return res.json({ success: true, message: 'Verification code sent to that Telegram chat. Enter the code to complete linking.' });
   } catch (error) {
@@ -155,13 +158,17 @@ router.post('/link/start', async (req, res) => {
 router.post('/link/confirm', async (req, res) => {
   const code = String(req.body?.code || '').trim();
   const [[pending]] = await db.execute(
-    `SELECT chat_id, telegram_username, code_hash, attempts,
+    `SELECT chat_id, telegram_username, token_hash, attempts,
             expires_at, expires_at <= NOW() AS is_expired
-     FROM telegram_link_verifications WHERE user_id = ? LIMIT 1`,
+     FROM telegram_auth_tokens
+     WHERE user_id = ? AND token_type = 'link_verification' LIMIT 1`,
     [req.user.id],
   );
   if (!pending || Number(pending.is_expired)) {
-    await db.execute('DELETE FROM telegram_link_verifications WHERE user_id = ?', [req.user.id]);
+    await db.execute(
+      "DELETE FROM telegram_auth_tokens WHERE user_id = ? AND token_type = 'link_verification'",
+      [req.user.id],
+    );
     return res.status(400).json({ success: false, message: 'Telegram verification expired. Request a new code.' });
   }
   if (!/^\d{6}$/.test(code)) {
@@ -169,16 +176,19 @@ router.post('/link/confirm', async (req, res) => {
   }
 
   const codeHash = crypto.createHash('sha256').update(code).digest();
-  const expectedHash = Buffer.from(pending.code_hash, 'hex');
+  const expectedHash = Buffer.from(pending.token_hash, 'hex');
   const codeMatches = codeHash.length === expectedHash.length
     && crypto.timingSafeEqual(codeHash, expectedHash);
   if (!codeMatches) {
     const attempts = Number(pending.attempts) + 1;
     if (attempts >= 5) {
-      await db.execute('DELETE FROM telegram_link_verifications WHERE user_id = ?', [req.user.id]);
+      await db.execute(
+        "DELETE FROM telegram_auth_tokens WHERE user_id = ? AND token_type = 'link_verification'",
+        [req.user.id],
+      );
     } else {
       await db.execute(
-        'UPDATE telegram_link_verifications SET attempts = ? WHERE user_id = ?',
+        "UPDATE telegram_auth_tokens SET attempts = ? WHERE user_id = ? AND token_type = 'link_verification'",
         [attempts, req.user.id],
       );
     }
@@ -207,7 +217,7 @@ router.post('/link/confirm', async (req, res) => {
       [req.user.id],
     );
     await connection.execute(
-      'DELETE FROM telegram_link_verifications WHERE user_id = ?',
+      "DELETE FROM telegram_auth_tokens WHERE user_id = ? AND token_type = 'link_verification'",
       [req.user.id],
     );
     await connection.commit();
@@ -308,8 +318,11 @@ router.delete('/preferences/chat', async (req, res) => {
       'UPDATE notification_preferences SET telegram_alerts_enabled = FALSE WHERE user_id = ?',
       [req.user.id],
     );
-    await db.execute('DELETE FROM telegram_link_verifications WHERE user_id = ?', [req.user.id]);
-    await db.execute('DELETE FROM telegram_bot_link_tokens WHERE user_id = ?', [req.user.id]);
+    await db.execute(
+      `DELETE FROM telegram_auth_tokens
+       WHERE user_id = ? AND token_type IN ('link_verification', 'bot_link')`,
+      [req.user.id],
+    );
     return res.json({ success: true, message: 'Telegram chat unlinked.' });
   } catch (error) {
     console.error('Telegram account unlink failed:', error.message);

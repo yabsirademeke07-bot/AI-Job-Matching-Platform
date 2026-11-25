@@ -58,7 +58,7 @@ PREPARE active_index_statement FROM @active_index_sql;
 EXECUTE active_index_statement;
 DEALLOCATE PREPARE active_index_statement;
 
-ALTER TABLE employers
+ALTER TABLE company_profiles
     ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Preserve prior moderation intent while keeping lifecycle status independent.

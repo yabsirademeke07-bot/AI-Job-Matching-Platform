@@ -43,12 +43,12 @@ export const AuthProvider = ({ children }) => {
     if (normalizedSession.user) setUser(normalizedSession.user);
   }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     clearActiveSession();
     setToken(null);
     setUser(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
 
   const isAuthenticated = Boolean(token);
 

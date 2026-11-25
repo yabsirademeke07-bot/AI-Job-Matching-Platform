@@ -228,7 +228,9 @@ async function sendTelegramMessage(chatId, payload, auditContext = {}) {
     throw new Error(`Telegram alert exceeds the ${MAX_MESSAGE_LENGTH}-character limit.`);
   }
   const [claim] = await db.execute(
-    'INSERT IGNORE INTO dispatched_events (event_key, recipient_id) VALUES (?, ?)',
+    `INSERT IGNORE INTO notification_dispatch_logs
+      (log_kind, event_key, recipient_id, delivered)
+     VALUES ('dispatch_lock', ?, ?, FALSE)`,
     [eventKey, destination.slice(0, 50)],
   );
   if (!claim.affectedRows) return { messageId: null, skipped: true, duplicate: true };
@@ -288,17 +290,23 @@ async function sendTelegramMessage(chatId, payload, auditContext = {}) {
   });
   try {
     await db.execute(
-      `INSERT INTO notification_failure_logs
-        (recipient_id, event_type, error_code, payload)
-       VALUES (?, ?, ?, ?)`,
-      [destination.slice(0, 50), String(auditContext.eventType || 'telegram_api').slice(0, 60), String(errorCode).slice(0, 60), safeAuditPayload],
+      `INSERT INTO notification_dispatch_logs
+        (log_kind, recipient_id, event_type, delivered, error_code, payload)
+       VALUES ('failure', ?, ?, FALSE, ?, ?)`,
+      [
+        destination.slice(0, 50),
+        String(auditContext.eventType || 'telegram_api').slice(0, 60),
+        String(errorCode).slice(0, 60),
+        safeAuditPayload,
+      ],
     );
   } catch (loggingError) {
     console.error('Telegram delivery failure could not be persisted:', loggingError.message);
   }
   try {
     await db.execute(
-      'DELETE FROM dispatched_events WHERE event_key = ? AND recipient_id = ?',
+      `DELETE FROM notification_dispatch_logs
+       WHERE log_kind = 'dispatch_lock' AND event_key = ? AND recipient_id = ?`,
       [eventKey, destination.slice(0, 50)],
     );
   } catch (releaseError) {
@@ -536,8 +544,8 @@ async function linkTelegramChat(tokenHash, chatId, username, expectedUserId = nu
   try {
     await connection.beginTransaction();
     const [[tokenRow]] = await connection.execute(
-      `SELECT user_id FROM telegram_bot_link_tokens
-       WHERE token_hash = ? AND expires_at > NOW()
+      `SELECT user_id FROM telegram_auth_tokens
+       WHERE token_type = 'bot_link' AND token_hash = ? AND expires_at > NOW()
          AND (? IS NULL OR user_id = ?)
        FOR UPDATE`,
       [tokenHash, expectedUserId, expectedUserId],
@@ -558,7 +566,10 @@ async function linkTelegramChat(tokenHash, chatId, username, expectedUserId = nu
       [chatId, tokenRow.user_id],
     );
     if (alreadyLinked) {
-      await connection.execute('DELETE FROM telegram_bot_link_tokens WHERE user_id = ?', [tokenRow.user_id]);
+      await connection.execute(
+        "DELETE FROM telegram_auth_tokens WHERE user_id = ? AND token_type = 'bot_link'",
+        [tokenRow.user_id],
+      );
       await connection.commit();
       return false;
     }
@@ -573,7 +584,10 @@ async function linkTelegramChat(tokenHash, chatId, username, expectedUserId = nu
        ON DUPLICATE KEY UPDATE telegram_alerts_enabled = TRUE`,
       [tokenRow.user_id],
     );
-    await connection.execute('DELETE FROM telegram_bot_link_tokens WHERE user_id = ?', [tokenRow.user_id]);
+    await connection.execute(
+      "DELETE FROM telegram_auth_tokens WHERE user_id = ? AND token_type = 'bot_link'",
+      [tokenRow.user_id],
+    );
     await connection.commit();
     return true;
   } catch (error) {
@@ -611,11 +625,13 @@ async function getTelegramOwner(chatId) {
 async function createTelegramAdminSsoLink(userId, action) {
   const token = crypto.randomBytes(32).toString('base64url');
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  await db.execute('DELETE FROM telegram_admin_sso_tokens WHERE expires_at <= NOW()');
   await db.execute(
-    `INSERT INTO telegram_admin_sso_tokens (token_hash, user_id, expires_at)
-     VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))`,
-    [tokenHash, userId],
+    "DELETE FROM telegram_auth_tokens WHERE token_type = 'admin_sso' AND expires_at <= NOW()",
+  );
+  await db.execute(
+    `INSERT INTO telegram_auth_tokens (user_id, token_type, token_hash, expires_at)
+     VALUES (?, 'admin_sso', ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))`,
+    [userId, tokenHash],
   );
 
   const url = new URL(buildPublicAppUrl({ tab: 'admin', admin_action: action }));
@@ -792,7 +808,7 @@ async function sendDeadlineReminders() {
       AND u.is_alerts_enabled = TRUE
       AND u.telegram_chat_id IS NOT NULL
       AND NOT EXISTS (
-        SELECT 1 FROM telegram_notification_events telegram_event
+        SELECT 1 FROM telegram_events telegram_event
         WHERE telegram_event.job_id = j.id
           AND telegram_event.event_type = 'deadline_reminder'
           AND telegram_event.event_date = CURDATE()
@@ -815,9 +831,14 @@ async function sendDeadlineReminders() {
       });
       if (!notification) continue;
       await db.execute(
-        `INSERT IGNORE INTO telegram_notification_events (job_id, event_type, event_date)
-         VALUES (?, 'deadline_reminder', CURDATE())`,
-        [job.id],
+        `INSERT IGNORE INTO telegram_events
+          (event_type, event_key, job_id, event_date)
+         VALUES (
+           'deadline_reminder',
+           CONCAT('job:', ?, ':deadline:', DATE_FORMAT(CURDATE(), '%Y-%m-%d')),
+           ?, CURDATE()
+         )`,
+        [job.id, job.id],
       );
       sentCount += 1;
     } catch (error) {

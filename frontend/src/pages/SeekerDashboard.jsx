@@ -407,7 +407,14 @@ export default function SeekerDashboard() {
         </main>
       </div>
 
-      {logoutOpen && <LogoutFlowModals user={logoutSession?.user} token={logoutSession?.token} logout={logout} setSession={setSession} navigate={navigate} onClose={() => setLogoutOpen(false)} />}
+      {logoutOpen && <LogoutFlowModals
+        user={logoutSession?.user}
+        token={logoutSession?.token}
+        logout={logout}
+        setSession={setSession}
+        navigate={navigate}
+        onClose={() => setLogoutOpen(false)}
+      />}
     </div>
   );
 }

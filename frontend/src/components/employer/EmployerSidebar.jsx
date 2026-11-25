@@ -52,7 +52,7 @@ export default function EmployerSidebar({ active, onSelect, onReportIssue, appli
 
   return <>
     {isOpen && <button type="button" aria-label="Close employer navigation" onClick={onClose} className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" />}
-    <aside className={`employer-sidebar fixed left-0 top-20 z-40 flex h-[calc(100vh-5rem)] w-64 max-w-[85vw] flex-col border-r border-slate-200/90 bg-white p-4 pb-6 shadow-xl transition-transform sm:top-24 sm:h-[calc(100vh-6rem)] lg:static lg:z-auto lg:h-auto lg:min-h-[calc(100dvh-11rem)] lg:w-64 lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+    <aside className={`employer-sidebar fixed inset-y-0 left-0 z-50 flex h-dvh w-64 max-w-[85vw] flex-col border-r border-slate-200/90 bg-white p-4 pb-6 shadow-xl transition-transform lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:min-h-screen lg:w-64 lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:shadow-none ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}>
       <button type="button" aria-label="Close employer navigation" onClick={onClose} className="absolute right-4 top-5 text-slate-500 lg:hidden"><X className="h-5 w-5" /></button>
 
       <div className="mb-5 flex shrink-0 items-center gap-3 border-b border-slate-100 pb-4">
