@@ -24,7 +24,7 @@ const CvCheck = () => {
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 ">
                 <th className="p-4">Candidate Name</th>
                 <th className="p-4">Applied Position</th>
                 <th className="p-4">AI Score</th>

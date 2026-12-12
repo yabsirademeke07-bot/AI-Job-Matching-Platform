@@ -36,6 +36,7 @@ const { sendDailyAdminStatsOnce } = require("./services/telegramNotifier");
 const { migrateLegacyTelegramTables } = require("./database/telegramSchema");
 const { migrateLegacyNotificationTables } = require("./database/notificationSchema");
 const { migrateLegacyCompanyTables } = require("./database/companyProfileSchema");
+const { getOnboardingState } = require("./services/onboardingStateService");
 require("./config/passport");
 
 const app = express();
@@ -718,6 +719,46 @@ const authenticateUser = (req, res, next) => {
   }
 };
 
+app.get('/api/auth/me', authenticateUser, async (req, res) => {
+  try {
+    const [users] = await db.execute(
+      `SELECT id, full_name, email, phone, role, is_verified, auth_provider,
+              avatar_url, profile_picture_url, google_id, is_active, last_active_role
+       FROM users WHERE id = ? LIMIT 1`,
+      [req.user.id],
+    );
+    const user = users[0];
+    if (!user || [false, 0, '0'].includes(user.is_active)) {
+      return res.status(401).json({ success: false, message: 'Your sign-in session is no longer valid.' });
+    }
+
+    const onboardingState = await getOnboardingState(db, user.id);
+    const role = resolveEffectiveRole(user.role, user.email);
+    return res.json({
+      success: true,
+      onboardingState,
+      user: {
+        ...user,
+        fullName: user.full_name,
+        role,
+        is_verified: Boolean(user.is_verified),
+        isEmailVerified: Boolean(user.is_verified),
+        isVerified: Boolean(user.is_verified),
+        auth_provider: user.auth_provider || 'password',
+        onboarding_step: onboardingState.step,
+        has_cv: onboardingState.cvCompleted,
+        onboardingRoleSelected: onboardingState.roleSelected,
+        onboardingCvUploaded: onboardingState.cvCompleted,
+        onboardingProfileCompleted: onboardingState.profileCompleted,
+        onboardingState,
+      },
+    });
+  } catch (error) {
+    console.error('Authenticated user refresh failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to refresh your account state.' });
+  }
+});
+
 const requireAdmin = async (req, res, next) => {
   if (req.adminAuthorized) return next();
   const userId = req.user?.id || req.user?.userId || req.user?.user_id || req.user?.sub;
@@ -801,28 +842,24 @@ app.get('/api/seeker/profile-status', authenticateUser, async (req, res) => {
 
   try {
     const [rows] = await db.query(
-      `SELECT cv_url, cv_status, cv_skipped, onboarding_step, onboarding_step_completed, profile_completed, is_profile_complete
-       FROM job_seeker_profiles
-       WHERE user_id = ? LIMIT 1`,
-      [userId]
+      'SELECT cv_url, cv_status FROM job_seeker_profiles WHERE user_id = ? LIMIT 1',
+      [userId],
     );
-
     const profile = rows[0] || {};
-    const cvStatus = ['uploaded', 'skipped', 'none'].includes(profile.cv_status)
-      ? profile.cv_status
-      : (profile.cv_url ? 'uploaded' : (Boolean(Number(profile.cv_skipped)) ? 'skipped' : 'none'));
-    const cvSkipped = cvStatus === 'skipped';
-    const onboardingStep = String(profile.onboarding_step || 'cv_upload').trim();
-    const profileCompleted = Boolean(profile.is_profile_complete || profile.profile_completed || Number(profile.is_profile_complete) === 1 || Number(profile.profile_completed) === 1);
+    const onboardingState = await getOnboardingState(db, userId);
+    const cvStatus = onboardingState.cvSkipped ? 'skipped' : onboardingState.cvCompleted ? 'uploaded' : 'none';
 
     return res.json({
       success: true,
       cv_url: profile.cv_url || null,
       cv_status: cvStatus,
-      cv_skipped: cvSkipped,
-      onboarding_step: onboardingStep,
-      onboarding_step_completed: profile.onboarding_step_completed || (profileCompleted ? 'completed' : (cvSkipped ? 'manual_profile' : 'cv_upload')),
-      profile_completed: profileCompleted,
+      cv_skipped: onboardingState.cvSkipped,
+      onboarding_step: onboardingState.step,
+      onboarding_step_completed: onboardingState.profileCompleted
+        ? 'completed'
+        : onboardingState.step === 'cv_upload' ? 'cv_upload' : 'manual_profile',
+      profile_completed: onboardingState.profileCompleted,
+      onboardingState,
     });
   } catch (error) {
     console.error('Seeker profile status fetch error:', error);
@@ -836,29 +873,45 @@ app.get('/api/seeker/profile-status', authenticateUser, async (req, res) => {
 app.put('/api/seeker/onboarding-step', authenticateUser, async (req, res) => {
   const userId = req.user.id;
   const payload = req.body || {};
-  const onboardingStep = String(payload.onboarding_step || 'personal_info').trim();
   const cvSkipped = payload.cv_skipped === true || payload.cv_skipped === 'true' || payload.cv_skipped === 1 || payload.cv_skipped === '1';
-  const cvStatus = cvSkipped ? 'skipped' : (payload.cv_status === 'uploaded' ? 'uploaded' : 'none');
-  const onboardingStepCompleted = cvSkipped ? 'manual_profile' : (payload.onboarding_step_completed || (onboardingStep === 'completed' ? 'completed' : 'cv_upload'));
+  const cvStatus = cvSkipped ? 'skipped' : 'none';
+  const onboardingStep = cvSkipped ? 'personal_info' : 'cv_upload';
+  const onboardingStepCompleted = cvSkipped ? 'manual_profile' : 'cv_upload';
 
   try {
     await db.query(
       `INSERT INTO job_seeker_profiles (user_id, cv_status, cv_skipped, onboarding_step, onboarding_step_completed)
        VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE cv_status = VALUES(cv_status), cv_skipped = VALUES(cv_skipped), onboarding_step = VALUES(onboarding_step), onboarding_step_completed = VALUES(onboarding_step_completed)`,
+       ON DUPLICATE KEY UPDATE
+         cv_status = IF(VALUES(cv_status) = 'skipped', 'skipped', cv_status),
+         cv_skipped = IF(VALUES(cv_status) = 'skipped', TRUE, cv_skipped),
+         onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, VALUES(onboarding_step)),
+         onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', VALUES(onboarding_step_completed))`,
       [userId, cvStatus, cvSkipped ? 1 : 0, onboardingStep, onboardingStepCompleted]
     );
+    const onboardingState = await getOnboardingState(db, userId);
     await db.query(
-      `UPDATE users SET cv_status = ?, onboarding_step_completed = ?, onboarding_step = ? WHERE id = ?`,
-      [cvStatus, onboardingStepCompleted, onboardingStep, userId]
+      `UPDATE users
+       SET cv_status = ?, onboarding_step_completed = ?, onboarding_step = ?,
+           onboarding_completed = ?, seeker_onboarded = ?
+       WHERE id = ?`,
+      [
+        cvStatus,
+        onboardingState.isComplete ? 'completed' : onboardingStepCompleted,
+        onboardingState.databaseStep,
+        onboardingState.isComplete,
+        onboardingState.isComplete,
+        userId,
+      ],
     );
 
     return res.json({
       success: true,
       cv_status: cvStatus,
       cv_skipped: cvSkipped,
-      onboarding_step: onboardingStep,
-      onboarding_step_completed: onboardingStepCompleted,
+      onboarding_step: onboardingState.step,
+      onboarding_step_completed: onboardingState.isComplete ? 'completed' : onboardingStepCompleted,
+      onboardingState,
       message: 'Onboarding step saved.',
     });
   } catch (error) {
@@ -874,6 +927,22 @@ app.put('/api/seeker/profile', authenticateUser, async (req, res) => {
   const userId = req.user.id;
   const profile = req.body || {};
   const completion = Math.max(0, Math.min(100, Number(profile.completionPercentage) || 0));
+  const skills = Array.isArray(profile.skills) ? profile.skills : [];
+  const subSectors = Array.isArray(profile.subSectors) ? profile.subSectors : [];
+  const profileFieldsComplete = Boolean(
+    String(profile.fullName || profile.full_name || '').trim()
+    && String(profile.email || '').trim()
+    && String(profile.phone || '').trim()
+    && String(profile.city || profile.preferredCity || '').trim()
+    && String(profile.preferredJob || profile.desiredPosition || profile.jobPreference || '').trim()
+    && skills.filter((skill) => String(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name || '').trim()).length >= 2
+    && String(profile.jobCategory || '').trim()
+    && subSectors.length > 0
+    && String(profile.experienceLevel || '').trim()
+    && String(profile.preferredWorkSetup || profile.workSetup || '').trim()
+    && String(profile.jobType || profile.employmentType || '').trim()
+  );
+  const persistedCompletion = profileFieldsComplete ? 100 : Math.min(completion, 99);
   const salaryRange = String(profile.salaryExpectation || '')
     .replace(/,/g, '')
     .match(/(\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)/i);
@@ -939,10 +1008,10 @@ app.put('/api/seeker/profile', authenticateUser, async (req, res) => {
         salaryMinimum,
         salaryMaximum,
         salaryMinimum,
-        completion,
-        completion === 100,
-        completion === 100,
-        completion === 100 ? 'completed' : 'manual_profile',
+        persistedCompletion,
+        profileFieldsComplete,
+        profileFieldsComplete,
+        profileFieldsComplete ? 'completed' : 'manual_profile',
         profile.jobCategory || null,
         profile.experienceLevel || null,
         profile.jobType || profile.employmentType || null,
@@ -959,23 +1028,40 @@ app.put('/api/seeker/profile', authenticateUser, async (req, res) => {
            email = COALESCE(NULLIF(?, ''), email),
            phone = COALESCE(NULLIF(?, ''), phone),
            is_profile_complete = ?, onboarding_step_completed = ?,
-           onboarding_step = ?, onboarding_completed = TRUE,
-           seeker_onboarded = (seeker_onboarded OR ?)
+           onboarding_step = ?, onboarding_completed = FALSE,
+           seeker_onboarded = FALSE
        WHERE id = ?`,
       [
         String(profile.fullName || profile.full_name || '').trim(),
         String(profile.email || '').trim(),
         String(profile.phone || '').trim(),
-        completion === 100,
-        completion === 100 ? 'completed' : 'manual_profile',
+        profileFieldsComplete,
+        profileFieldsComplete ? 'completed' : 'manual_profile',
         'personal_info',
-        completion === 100,
         userId,
       ]
     );
+    const onboardingState = await getOnboardingState(connection, userId);
+    await connection.execute(
+      `UPDATE users
+       SET onboarding_step = ?, onboarding_completed = ?, is_profile_complete = ?,
+           seeker_onboarded = ?
+       WHERE id = ?`,
+      [
+        onboardingState.databaseStep,
+        onboardingState.isComplete,
+        onboardingState.profileCompleted,
+        onboardingState.isComplete,
+        userId,
+      ],
+    );
     await connection.commit();
     transactionStarted = false;
-    return res.json({ success: true, profileCompletionPercentage: completion });
+    return res.json({
+      success: true,
+      profileCompletionPercentage: persistedCompletion,
+      onboardingState,
+    });
   } catch (error) {
     if (connection && transactionStarted) {
       try {
@@ -1010,11 +1096,18 @@ app.post(['/api/cvs', '/api/seeker/upload-cv'], authenticateUser, upload.single(
     await db.query(
       `INSERT INTO job_seeker_profiles (user_id, cv_url, cv_status, cv_skipped, onboarding_step, onboarding_step_completed)
        VALUES (?, ?, 'uploaded', FALSE, 'personal_info', 'manual_profile')
-       ON DUPLICATE KEY UPDATE cv_url = VALUES(cv_url), cv_status = 'uploaded', cv_skipped = FALSE, onboarding_step = 'personal_info', onboarding_step_completed = 'manual_profile'`,
+       ON DUPLICATE KEY UPDATE
+         cv_url = VALUES(cv_url), cv_status = 'uploaded', cv_skipped = FALSE,
+         onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, 'personal_info'),
+         onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', 'manual_profile')`,
       [req.user.id, fileUrl]
     );
     await db.query(
-      `UPDATE users SET cv_url = ?, cv_status = 'uploaded', onboarding_step = 'personal_info', onboarding_step_completed = 'manual_profile' WHERE id = ?`,
+      `UPDATE users
+       SET cv_url = ?, cv_status = 'uploaded',
+           onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, 'personal_info'),
+           onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', 'manual_profile')
+       WHERE id = ?`,
       [fileUrl, req.user.id]
     );
 
@@ -1172,33 +1265,22 @@ app.post('/api/register', validateSignUp, async (req, res) => {
   }
 
   try {
-    const [existingUsers] = await db.query('SELECT id, is_verified FROM users WHERE email = ? LIMIT 1', [normalizedEmail]);
-    const hashedPassword = await bcrypt.hash(password, 10);
-    let userId;
-
+    const [existingUsers] = await db.query('SELECT id FROM users WHERE email = ? LIMIT 1', [normalizedEmail]);
     if (existingUsers.length > 0) {
-      const existingUser = existingUsers[0];
-      if (existingUser.is_verified === 1 || existingUser.is_verified === true) {
-        return res.status(409).json({
-          success: false,
-          isAlreadyVerified: true,
-          message: 'ይህ ኢሜይል አስቀድሞ ተመዝግቧል። እባክዎ በቀጥታ ይግቡ (Email is already registered. Please login).'
-        });
-      }
-
-      await db.query(
-        "UPDATE users SET full_name = ?, phone = ?, password = ?, role = ?, is_verified = FALSE, auth_status = 'pending_verification', is_active = TRUE WHERE id = ?",
-        [userFullName, userPhone || null, hashedPassword, selectedRole, existingUser.id]
-      );
-      userId = existingUser.id;
-    } else {
-      const [insertResult] = await db.query(
-        `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
-         VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
-        [userFullName, normalizedEmail, userPhone || null, hashedPassword, selectedRole]
-      );
-      userId = insertResult.insertId;
+      return res.status(409).json({
+        success: false,
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'You are already registered with this email. Please log in to continue.',
+      });
     }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const [insertResult] = await db.query(
+      `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
+       VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
+      [userFullName, normalizedEmail, userPhone || null, hashedPassword, selectedRole]
+    );
+    const userId = insertResult.insertId;
 
     await issueOtp({ dbClient: db, email: normalizedEmail, purpose: 'registration' });
 

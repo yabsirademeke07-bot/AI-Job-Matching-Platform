@@ -19,10 +19,10 @@ function Footer() {
                 className="h-14 w-14 shrink-0 rounded-full border-2 border-blue-200 bg-white object-cover object-[20%_center] p-0.5 shadow-lg shadow-blue-950/30"
               />
               <span className="flex flex-col gap-0.5">
-                <span className="text-base font-black uppercase tracking-tight text-white sm:text-lg">
+                <span className="text-base font-black  tracking-tight text-white sm:text-lg">
                   Job <span className="text-blue-300">Matching</span>
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-blue-100/80 sm:text-[11px]">
+                <span className="text-[10px] font-bold  tracking-[0.15em] text-blue-100/80 sm:text-[11px]">
                   Smart Career Platform
                 </span>
               </span>
@@ -47,7 +47,7 @@ function Footer() {
 
           {/* Quick Links */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-300">Quick Links</h4>
+            <h4 className="text-xs font-bold  tracking-wider text-blue-300">Quick Links</h4>
             <ul className="space-y-2.5 text-xs md:text-sm">
               <li>
                 <Link to="/" className="transition hover:text-blue-200">Home</Link>
@@ -75,7 +75,7 @@ function Footer() {
 
           {/* Contact Info */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-300">Get in Touch</h4>
+            <h4 className="text-xs font-bold  tracking-wider text-blue-300">Get in Touch</h4>
             <ul className="space-y-2.5 text-xs">
               <li className="flex items-center gap-2.5">
                 <MapPin className="h-4 w-4 shrink-0 text-blue-300" />

@@ -31,7 +31,7 @@ export default function FeaturedJobs() {
       {/* Section Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-10 gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-blue-600 font-semibold text-xs uppercase tracking-wider">
+          <div className="flex items-center gap-2 text-blue-600 font-semibold text-xs  tracking-wider">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Open Opportunities</span>
           </div>

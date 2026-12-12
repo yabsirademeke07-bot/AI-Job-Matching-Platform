@@ -475,9 +475,9 @@ exports.updateCompanyProfile = async (req, res) => {
         work_email, phone, tin_number, tin_certificate_url, tin_certificate_name, company_registration_number, trade_license_number, trade_license_url,
         trade_license_name, trade_license_size_bytes, trade_license_uploaded_at, trade_license_official_document, industry,
         company_size, website, description, company_summary, location, social_media_urls,
-        hiring_volume, linkedin, onboarding_completed, verification_status,
+        hiring_volume, linkedin, onboarding_completed, onboarding_step, verification_status,
         mission, vision, services, culture, benefits, legal_business_name, phone_operator
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, 'pending', ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, 'company_profile', 'pending', ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         company_name = VALUES(company_name), representative_name = VALUES(representative_name),
         representative_title = VALUES(representative_title), employer_type = VALUES(employer_type),
@@ -491,7 +491,7 @@ exports.updateCompanyProfile = async (req, res) => {
         industry = VALUES(industry), company_size = VALUES(company_size), website = VALUES(website),
         description = VALUES(description), company_summary = VALUES(company_summary), location = VALUES(location),
         social_media_urls = VALUES(social_media_urls), hiring_volume = VALUES(hiring_volume),
-        linkedin = VALUES(linkedin), onboarding_completed = TRUE,
+        linkedin = VALUES(linkedin), onboarding_completed = TRUE, onboarding_step = 'company_profile',
         mission = VALUES(mission), vision = VALUES(vision), services = VALUES(services),
         culture = VALUES(culture), benefits = VALUES(benefits),
         legal_business_name = VALUES(legal_business_name), phone_operator = VALUES(phone_operator),
@@ -505,7 +505,13 @@ exports.updateCompanyProfile = async (req, res) => {
         nullable(data.hiringVolume || data.hiring_volume), nullable(data.linkedin),
         mission, vision, services, culture, benefits, legalBusinessName, phoneOperator]
     );
-    await db.execute('UPDATE users SET phone = ?, employer_onboarded = TRUE WHERE id = ?', [companyPhone, userId]);
+    await db.execute(
+      `UPDATE users
+       SET phone = ?, employer_onboarded = TRUE, onboarding_completed = TRUE,
+           onboarding_step = 'company_profile', onboarding_step_completed = 'completed'
+       WHERE id = ?`,
+      [companyPhone, userId],
+    );
     await db.execute("INSERT INTO user_activity_log (user_id, activity_type) VALUES (?, 'profile-update')", [req.user.id]).catch(() => {});
     const companyValues = { company_name: companyName, representative_name: fullName, phone: companyPhone, industry, location: headquarters, website, description: aboutCompany };
     const changedCompanyFields = Object.keys(companyValues).filter((key) => String(previousCompany[key] ?? '') !== String(companyValues[key] ?? ''));

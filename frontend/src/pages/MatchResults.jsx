@@ -24,7 +24,7 @@ const AiMatchResultsPage = ({ jobs = [], candidateProfile = {} }) => {
   const tierMeta = [
     {
       title: 'Best Career Match',
-      badge: '#1 BEST CAREER MATCH',
+      badge: '#1 Best Career Match',
       badgeClass: 'bg-emerald-600 text-white',
       scoreClass: 'text-emerald-700 bg-emerald-50 border-emerald-200',
       containerClass: 'border-emerald-300 ring-2 ring-emerald-500/10 shadow-md',
@@ -32,7 +32,7 @@ const AiMatchResultsPage = ({ jobs = [], candidateProfile = {} }) => {
     },
     {
       title: 'Strong Match',
-      badge: '#2 STRONG MATCH',
+      badge: '#2 Strong Match',
       badgeClass: 'bg-blue-600 text-white',
       scoreClass: 'text-blue-700 bg-blue-50 border-blue-200',
       containerClass: 'border-slate-200 shadow-sm',
@@ -40,7 +40,7 @@ const AiMatchResultsPage = ({ jobs = [], candidateProfile = {} }) => {
     },
     {
       title: 'High Potential Fit',
-      badge: '#3 HIGH POTENTIAL FIT',
+      badge: '#3 High Potential Fit',
       badgeClass: 'bg-amber-600 text-white',
       scoreClass: 'text-amber-700 bg-amber-50 border-amber-200',
       containerClass: 'border-slate-200 shadow-sm',
@@ -71,7 +71,7 @@ const AiMatchResultsPage = ({ jobs = [], candidateProfile = {} }) => {
             return (
               <section key={job.id || index} className="w-full space-y-3">
                 <div className="flex items-center gap-2 pl-2">
-                  <span className="text-xs font-black uppercase tracking-wider text-slate-400">
+                  <span className="text-xs font-black  tracking-wider text-slate-400">
                     Tier {index + 1} •
                   </span>
                   <h2 className="text-xl font-black tracking-tight text-slate-900">
@@ -81,7 +81,7 @@ const AiMatchResultsPage = ({ jobs = [], candidateProfile = {} }) => {
 
                 <div className={`w-full rounded-3xl border bg-white p-6 transition-all hover:shadow-lg sm:p-8 ${meta.containerClass}`}>
                   <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                    <span className={`rounded-full px-4 py-1 text-xs font-black uppercase tracking-wider ${meta.badgeClass}`}>
+                    <span className={`rounded-full px-4 py-1 text-xs font-black  tracking-wider ${meta.badgeClass}`}>
                       {meta.badge}
                     </span>
                     <span className={`rounded-full border px-3.5 py-1 text-sm font-black ${meta.scoreClass}`}>

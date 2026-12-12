@@ -109,7 +109,7 @@ export default function ApplicationSubmit() {
       <div className="w-full max-w-2xl rounded-3xl border border-slate-200 bg-white p-6 shadow-lg dark:border-slate-800 dark:bg-slate-900 sm:p-9">
         <div className="flex items-start gap-4">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-[var(--brand-deep)]"><FileText className="h-6 w-6" /></div>
-          <div><p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[var(--brand-deep)]">Final step</p><h1 className="mt-1 text-2xl font-black text-slate-900">Submit your application</h1><p className="mt-2 text-sm text-slate-600">{job?.title || `Application for job ${id}`} {job?.company ? `at ${job.company}` : ''}</p></div>
+          <div><p className="text-xs font-extrabold  tracking-[0.18em] text-[var(--brand-deep)]">Final step</p><h1 className="mt-1 text-2xl font-black text-slate-900">Submit your application</h1><p className="mt-2 text-sm text-slate-600">{job?.title || `Application for job ${id}`} {job?.company ? `at ${job.company}` : ''}</p></div>
         </div>
         <form onSubmit={handleSubmit} className="mt-8 space-y-5">
           {error && <div role="alert" className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span className="flex-1">{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss error" className="text-red-500 hover:text-red-800"><X className="h-4 w-4" /></button></div>}

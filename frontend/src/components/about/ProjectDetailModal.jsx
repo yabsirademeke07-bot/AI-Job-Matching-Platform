@@ -9,7 +9,7 @@ export default function ProjectDetailModal({
       <div className="glass w-full max-w-3xl overflow-hidden rounded-[32px]">
         <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between">
           <div>
-            <p className="text-[10px] uppercase tracking-[0.22em] text-slate-400">
+            <p className="text-[10px]  tracking-[0.22em] text-slate-400">
               {language === "en" ? "Featured project" : "ተለይቶ የሚታየው ፕሮጀክት"}
             </p>
             <h3 className="mt-2 text-xl font-semibold text-white">{project.title || "Project"}</h3>
@@ -40,15 +40,15 @@ export default function ProjectDetailModal({
 
           <div className="mt-6 grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Role</p>
+              <p className="text-xs  tracking-[0.18em] text-slate-400">Role</p>
               <p className="mt-2 text-white">Design + product lead</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Timeline</p>
+              <p className="text-xs  tracking-[0.18em] text-slate-400">Timeline</p>
               <p className="mt-2 text-white">4 months</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Outcome</p>
+              <p className="text-xs  tracking-[0.18em] text-slate-400">Outcome</p>
               <p className="mt-2 text-white">3.8x engagement lift</p>
             </div>
           </div>

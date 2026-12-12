@@ -154,16 +154,13 @@ export function getNextOnboardingStep() {
   const role = String(user.role || user.userType || '').toLowerCase().replace(/[\s-]+/g, '_');
   const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
 
+  if (user.onboardingState?.route) return user.onboardingState.route;
+  if (['admin', 'super_admin'].includes(role)) return '/admin/dashboard';
   if (!user.otpVerified && !user.is_verified && !user.isVerified) return '/verify-otp';
   if (!role || role === 'pending') return '/select-role';
-  if (!seekerRoles.includes(role)) return '/';
-  if (user.seeker_onboarded === true || user.has_cv === true || user.onboardingCvUploaded === true) return '/dashboard';
-  if (user.onboardingRoleSelected === false && (!user.role || user.role === 'pending')) return '/select-role';
-  if (user.cv_status === 'skipped') return user.onboarding_step_completed === 'completed' ? '/dashboard' : '/seeker/personal-info';
-  if (user.has_cv === false || user.cv_status === 'none' || user.onboarding_step === 'cv_upload' || user.onboardingCvUploaded === false || (!user.onboardingCvUploaded && !hasSatisfiedCvPreference())) return '/seeker/upload-cv';
-  if (user.onboardingProfileCompleted === false || (!user.onboardingProfileCompleted && !hasCompletedProfile())) return '/seeker/personal-info';
-  if (!hasCompletedProfile()) return '/seeker/personal-info';
-  return '/dashboard';
+  if (seekerRoles.includes(role)) return '/seeker/cv-upload';
+  if (['employer', 'company', 'recruiter'].includes(role)) return '/employer/onboarding';
+  return '/select-role';
 }
 
 export function continueApplicationFlow(navigate, details = {}) {

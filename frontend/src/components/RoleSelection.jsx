@@ -75,16 +75,12 @@ const RoleSelection = () => {
         isEmailVerified: true,
       };
       setSession({ token: data.token, user: updatedUser });
-      if (
-        normalizedRole === "job_seeker" &&
-        (data.user.seeker_onboarded === true || data.user.has_cv === true)
-      ) {
-        console.log("[Smart Routing] Returning Job Seeker detected. Skipping onboarding!");
-        navigate("/dashboard", { replace: true });
-        return;
-      }
-      console.log("[Smart Routing] New Job Seeker detected. Proceeding to onboarding.");
-      navigate(data.redirect_to || (normalizedRole === "employer" ? "/onboarding/employer" : "/onboarding/seeker"), { replace: true });
+      navigate(
+        data.onboardingState?.route
+          || data.redirect_to
+          || (normalizedRole === "employer" ? "/employer/onboarding" : "/seeker/cv-upload"),
+        { replace: true },
+      );
     } catch (submitError) {
       console.error("Role selection failed:", submitError);
       setError(submitError.response?.data?.message || submitError.message || "Unable to save your account type. Please try again.");

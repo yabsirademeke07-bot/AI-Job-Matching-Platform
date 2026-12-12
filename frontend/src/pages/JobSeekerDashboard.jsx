@@ -12,6 +12,7 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   Clock3,
+  LogOut,
   Settings,
   X,
   Sparkles,
@@ -31,6 +32,8 @@ import {
 import RecentApplications from "../components/dashboard/RecentApplications";
 import { metricCardIconClassName } from "../components/dashboard/metricCardStyles";
 import { beginApplication } from "../utils/applicationFlow";
+import LogoutFlowModals from "../components/LogoutFlowModals";
+import logoImage from "./images/logo1.png";
 
 function useResource(loader) {
   const [state, setState] = useState({
@@ -58,9 +61,11 @@ function useResource(loader) {
 
 export default function JobSeekerDashboard() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, token, setSession, logout } = useAuth();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutSession, setLogoutSession] = useState(null);
   const summary = useResource(useCallback(() => getDashboardSummary(), []));
   const applications = useResource(
     useCallback(() => getRecentApplications(user?.id), [user?.id]),
@@ -78,7 +83,10 @@ export default function JobSeekerDashboard() {
     .trim()
     .toLowerCase();
   const displayName = user?.name || user?.full_name || user?.email || profile.name || "User";
-  const avatarUrl = user?.avatarUrl || user?.avatar_url || profile.avatarUrl;
+  const handleLogout = () => {
+    setLogoutSession({ token, user });
+    setLogoutOpen(true);
+  };
   const applicationItems = applications.data || [];
   const normalizedApplicationStatuses = applicationItems.map((item) =>
     String(item.status || "").trim().toLowerCase().replace(/[_-]+/g, " "),
@@ -152,19 +160,20 @@ export default function JobSeekerDashboard() {
     ["Notifications", "/notifications", Bell],
   ];
   return (
-    <div className="information-page dashboard-canvas min-h-screen overflow-x-hidden bg-[#f8fafc] lg:flex">
+    <div className="information-page dashboard-canvas min-h-screen overflow-x-hidden bg-[#f8fafc] lg:flex lg:h-screen lg:overflow-hidden">
       {sidebarOpen && <button type="button" aria-label="Close seeker navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" />}
-      <aside className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 border-r border-slate-200/90 bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex h-dvh flex-col p-5 lg:sticky lg:top-0 lg:h-screen">
+      <aside className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-64 shrink-0 flex-col overflow-hidden border-r border-slate-200/90 bg-white transition-transform duration-200 lg:h-screen lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex min-h-0 flex-1 flex-col p-5">
           <div className="mb-7 shrink-0 border-b border-slate-100 px-2 pb-6 pt-2">
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-lg font-black lowercase tracking-tight text-slate-900">
-                  job <span className="text-[var(--brand-deep)]">matching</span>
-                </p>
-                <p className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
-                  AI Platform
-                </p>
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-sky-200 bg-white shadow-sm ring-2 ring-sky-100">
+                  <img src={logoImage} alt="AI Job Matching" className="h-full w-full object-cover" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-black text-slate-900">Job Seeker Workspace</p>
+                  <p className="mt-0.5 text-[10px] font-bold tracking-[0.18em] text-slate-400">AI Platform</p>
+                </div>
               </div>
               <button type="button" aria-label="Close seeker navigation" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden">
                 <X className="h-5 w-5" />
@@ -172,7 +181,7 @@ export default function JobSeekerDashboard() {
             </div>
           </div>
           <nav
-            className="seeker-sidebar-scroll min-h-0 flex-1 space-y-1 overflow-y-auto"
+            className="seeker-sidebar-scroll min-h-0 flex-1 space-y-1 overflow-y-scroll"
             aria-label="Seeker dashboard navigation"
           >
             {navItems.map(([label, path, Icon]) => (
@@ -181,9 +190,10 @@ export default function JobSeekerDashboard() {
                 type="button"
                 onClick={() => { navigate(path); setSidebarOpen(false); }}
                 aria-current={location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? "page" : undefined}
-                className={`relative flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs transition-all ${location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? path === "/dashboard" ? "bg-blue-600 font-bold text-white shadow-md shadow-blue-500/25" : "border border-sky-100 bg-sky-50 font-bold text-sky-700 shadow-xs" : "font-semibold text-slate-700 hover:bg-blue-50/60 hover:text-blue-600"}`}
+                className={`relative flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[15px] font-bold transition-all ${location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? path === "/dashboard" ? "bg-blue-600 text-white shadow-md shadow-blue-500/25" : "border border-sky-100 bg-sky-50 text-sky-700 shadow-xs" : "text-slate-700 hover:bg-blue-50/60 hover:text-blue-600"}`}
               >
-                <Icon className="h-4 w-4" strokeWidth={1.8} /> {label}
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+                <span className="whitespace-nowrap">{label}</span>
                 {path === "/applications" && applicationSummary.total > 0 && (
                   <span className={`ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold ${location.pathname === path ? "bg-white/20 text-white" : "bg-sky-100 text-sky-700"}`}>
                     {applicationSummary.total}
@@ -194,29 +204,24 @@ export default function JobSeekerDashboard() {
             <button
               type="button"
               onClick={() => { navigate("/settings"); setSidebarOpen(false); }}
-              className="mt-1 flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-600 transition-all hover:bg-slate-100/80 hover:text-slate-900"
+              className="mt-1 flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] font-bold text-slate-600 transition-all hover:bg-slate-100/80 hover:text-slate-900"
             >
               <Settings className="h-4 w-4" strokeWidth={1.8} /> Settings
             </button>
-            <div className="mt-4 flex items-center gap-3 rounded-xl border border-slate-200/60 bg-slate-50 p-3">
-              {avatarUrl ? (
-                <img src={avatarUrl} alt={displayName} className="h-9 w-9 rounded-full object-cover" />
-              ) : (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-bold text-sky-700">
-                  {displayName.charAt(0).toUpperCase()}
-                </div>
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-bold text-slate-800">{displayName}</span>
-                <span className="mt-0.5 block truncate text-[10px] font-medium capitalize text-slate-500">
-                  {String(user?.role || user?.userType || "Job Seeker").replace(/[_-]+/g, " ")}
-                </span>
-              </span>
-            </div>
           </nav>
         </div>
+        <div className="shrink-0 border-t border-slate-100 px-5 pb-5 pt-3">
+          <button
+            type="button"
+            onClick={() => { setSidebarOpen(false); handleLogout(); }}
+            className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[15px] font-bold text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            Logout
+          </button>
+        </div>
       </aside>
-      <main className="seeker-dashboard-main min-w-0 flex-1 bg-[#f8fafc] px-4 py-6 sm:px-6 lg:px-8">
+      <main className="seeker-dashboard-main min-h-0 min-w-0 flex-1 bg-[#f8fafc] px-4 py-6 sm:px-6 lg:ml-64 lg:overflow-y-auto lg:scroll-smooth lg:px-8">
         <div className="mx-auto w-full max-w-7xl space-y-8">
           <section
             className="dashboard-header-enter rounded-3xl border border-blue-100/80 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-6 shadow-sm sm:p-8"
@@ -469,6 +474,14 @@ export default function JobSeekerDashboard() {
           />
         </div>
       </main>
+      {logoutOpen && <LogoutFlowModals
+        user={logoutSession?.user}
+        token={logoutSession?.token}
+        logout={logout}
+        setSession={setSession}
+        navigate={navigate}
+        onClose={() => setLogoutOpen(false)}
+      />}
     </div>
   );
 }

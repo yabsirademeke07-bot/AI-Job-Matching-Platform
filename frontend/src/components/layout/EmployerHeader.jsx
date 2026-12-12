@@ -141,7 +141,7 @@ export const EmployerHeader = ({
           {avatarUrl ? (
             <img src={avatarUrl} alt="" className="h-9 w-9 rounded-full border border-slate-200 object-cover" />
           ) : (
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold uppercase text-white">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold  text-white">
               {getInitials(displayName)}
             </span>
           )}

@@ -13,7 +13,7 @@ export default function ResumeModal({ open = false, onClose = () => {} }) {
               <FileText className="h-5 w-5" />
             </div>
             <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-400">
+              <p className="text-xs  tracking-[0.2em] text-slate-400">
                 Resume
               </p>
               <h3 className="text-xl font-bold text-white">Download Portfolio Resume</h3>

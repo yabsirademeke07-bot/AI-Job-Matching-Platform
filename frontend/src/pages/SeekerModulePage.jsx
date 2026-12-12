@@ -47,49 +47,49 @@ import { buildApplicationSubmissionPayload } from "../utils/applicationFlow";
 const modules = {
   matches: {
     title: "AI Job Matches",
-    eyebrow: "PERSONALIZED FOR YOU",
+    eyebrow: "Personalized for You",
     icon: Target,
     description:
       "Ranked opportunities based on your CV, skills, preferences, and career goals.",
   },
   saved: {
     title: "Saved Jobs",
-    eyebrow: "YOUR SHORTLIST",
+    eyebrow: "Your Shortlist",
     icon: Bookmark,
     description:
       "Keep promising opportunities in one place and apply before deadlines.",
   },
   applications: {
     title: "My Applications",
-    eyebrow: "APPLICATION TRACKER",
+    eyebrow: "Application Tracker",
     icon: FileText,
     description:
       "Follow every application from submission to interview and offer.",
   },
   skillgap: {
     title: "Skill Gap Analysis",
-    eyebrow: "AI CAREER INSIGHT",
+    eyebrow: "AI Career Insight",
     icon: TrendingUp,
     description:
       "See the skills that can increase your match score and plan your next move.",
   },
   interview: {
     title: "AI Interview Prep",
-    eyebrow: "PRACTICE WITH AI",
+    eyebrow: "Practice with AI",
     icon: Mic2,
     description:
       "Prepare with role-specific questions and receive instant feedback.",
   },
   notifications: {
     title: "Notifications",
-    eyebrow: "YOUR UPDATES",
+    eyebrow: "Your Updates",
     icon: Bell,
     description:
       "Stay on top of job alerts, application updates, and interview invitations.",
   },
   settings: {
     title: "Settings",
-    eyebrow: "ACCOUNT CONTROL",
+    eyebrow: "Account Control",
     icon: Settings,
     description:
       "Manage preferences, notifications, privacy, and account security.",
@@ -360,7 +360,7 @@ function MatchCard({ job, featured = false, onViewDetails, onApply, applied }) {
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-black uppercase tracking-wider text-[var(--brand-deep)]">
+          <p className="text-xs font-black  tracking-wider text-[var(--brand-deep)]">
             {featured ? "Best Match" : "Recommended"}
           </p>
           <h2 className="mt-2 text-lg font-black text-slate-900">
@@ -974,7 +974,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
       <div className="mx-auto min-w-0 max-w-7xl">
         <div className="mb-6 flex min-w-0 flex-col gap-4 md:flex-row md:items-end md:justify-between md:gap-5">
           <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-brand">
+            <div className="mb-3 flex items-center gap-2 text-xs font-bold  tracking-[0.18em] text-brand">
               <Sparkles className="h-4 w-4" /> {current.eyebrow}
             </div>
             <h1 className="text-3xl font-black tracking-tight sm:text-4xl">
@@ -1149,7 +1149,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
         {module === "saved" && !moduleDataLoading && !moduleDataError && (
           <div className="space-y-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <p className="text-xs font-bold  tracking-wider text-slate-500">
                 Saved Jobs
               </p>
               <p className="mt-1 text-2xl font-black text-slate-900">
@@ -1362,7 +1362,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div>
-                      <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">
+                      <p className="text-xs font-black  tracking-[0.16em] text-brand">
                         Application detail
                       </p>
                       <h2 className="mt-2 text-2xl font-black text-slate-900">
@@ -1381,7 +1381,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                     </button>
                   </div>
                   <div className="mt-6 rounded-2xl bg-brand-soft p-4">
-                    <p className="text-xs font-black uppercase tracking-wider text-brand">
+                    <p className="text-xs font-black  tracking-wider text-brand">
                       Current status
                     </p>
                     <p className="mt-1 text-lg font-black text-slate-900">
@@ -1486,7 +1486,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                      <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">
+                      <p className="text-xs font-black  tracking-[0.16em] text-brand">
                         AI learning plan
                       </p>
                       <h2 className="mt-1 text-2xl font-black text-slate-900">
@@ -1651,7 +1651,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                   )}
                 </div>
                 <div className="mt-5 rounded-2xl bg-brand-soft p-4">
-                  <p className="text-xs font-black uppercase tracking-wider text-brand">
+                  <p className="text-xs font-black  tracking-wider text-brand">
                     {currentQuestion.type} question
                   </p>
                   <p className="mt-2 text-lg font-bold leading-8 text-slate-900">
@@ -1690,7 +1690,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                       </span>
                     </div>
                     <div>
-                      <h3 className="text-xs font-black uppercase tracking-wider text-emerald-700">
+                      <h3 className="text-xs font-black  tracking-wider text-emerald-700">
                         Strengths
                       </h3>
                       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
@@ -1700,7 +1700,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                       </ul>
                     </div>
                     <div>
-                      <h3 className="text-xs font-black uppercase tracking-wider text-amber-700">
+                      <h3 className="text-xs font-black  tracking-wider text-amber-700">
                         Improve next
                       </h3>
                       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
@@ -1950,7 +1950,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                     { key: "location", label: "Location", Icon: MapPin, placeholder: "Addis Ababa, Ethiopia" },
                   ].map(({ key, label, Icon, placeholder, verified }) => (
                     <label key={key} htmlFor={`account-${key}`} className="block min-w-0">
-                      <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">{label}</span>
+                      <span className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-700">{label}</span>
                       <span className="relative block">
                         <Icon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                         <input
@@ -2008,7 +2008,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                       { id: "confirm", label: "Confirm New Password", autocomplete: "new-password", placeholder: "Re-enter your new password" },
                     ].map((field) => (
                       <label key={field.id} htmlFor={`security-${field.id}`} className="block">
-                        <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">{field.label}</span>
+                        <span className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-700">{field.label}</span>
                         <span className="relative block">
                           <input
                             id={`security-${field.id}`}
@@ -2128,7 +2128,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                       <ShieldCheck className="h-5 w-5" />
                     </span>
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-wide text-sky-800">Account security</p>
+                      <p className="text-xs font-bold  tracking-wide text-sky-800">Account security</p>
                       <h2 className="mt-1 text-base font-bold text-slate-900">Review recommended</h2>
                       <p className="mt-1 text-sm leading-6 text-slate-600">
                         Use a strong, unique password. Two-factor authentication and remote session management are not yet available, so an account security score cannot be calculated reliably.
@@ -2285,7 +2285,10 @@ export default function SeekerModulePage({ module: moduleProp }) {
                             </div>
                             <p className="mt-2 text-sm text-slate-700">{communication.messageBody}</p>
                             <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${getSmsStatusClasses(communication.deliveryStatus)}`}>
-                              {communication.deliveryStatus || "STATUS UNKNOWN"}
+                              {String(communication.deliveryStatus || "Status Unknown")
+                                .replace(/[_-]+/g, " ")
+                                .toLowerCase()
+                                .replace(/\b\w/g, (letter) => letter.toUpperCase())}
                             </span>
                             {isEmployerSms && /interview invitation|invite you to interview/i.test(communication.messageBody) && (
                               <div className="mt-3 flex flex-wrap gap-2">
@@ -2363,7 +2366,7 @@ export default function SeekerModulePage({ module: moduleProp }) {
                 </div>
 
                 <fieldset className="mt-7">
-                  <legend className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-700">Profile discovery</legend>
+                  <legend className="mb-3 text-xs font-bold  tracking-wide text-slate-700">Profile discovery</legend>
                   <div className="grid gap-3 sm:grid-cols-2">
                     {[
                       { id: "public", title: "Public to Employers", description: "Allow employers to discover your profile.", Icon: Globe },

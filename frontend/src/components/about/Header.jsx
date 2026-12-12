@@ -136,7 +136,7 @@ export function OverviewView({ onNavigate }) {
         <div className="rounded-[28px] border border-slate-800 bg-slate-900/90 p-6 shadow-2xl shadow-slate-950/60">
           <div className="grid gap-8 lg:grid-cols-[1.35fr_0.75fr]">
             <div className="space-y-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.24em] text-slate-300">
+              <div className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-medium  tracking-[0.24em] text-slate-300">
                 <Sparkles className="h-3.5 w-3.5 text-indigo-300" />
                 Overview
               </div>
@@ -183,7 +183,7 @@ export function OverviewView({ onNavigate }) {
             </div>
 
             <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-5">
-              <p className="text-xs uppercase tracking-[0.22em] text-slate-400">
+              <p className="text-xs  tracking-[0.22em] text-slate-400">
                 Current Focus
               </p>
 
@@ -211,7 +211,7 @@ export function OverviewView({ onNavigate }) {
               </div>
 
               <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-                <p className="text-xs uppercase tracking-[0.22em] text-slate-400">
+                <p className="text-xs  tracking-[0.22em] text-slate-400">
                   Availability
                 </p>
                 <p className="mt-2 text-sm leading-6 text-slate-300">
@@ -241,7 +241,7 @@ export function OverviewView({ onNavigate }) {
         <div className="mt-8">
           <div className="mb-5 flex items-center gap-3">
             <div className="h-px flex-1 bg-slate-800" />
-            <p className="text-xs uppercase tracking-[0.24em] text-slate-500">
+            <p className="text-xs  tracking-[0.24em] text-slate-500">
               Core Competencies
             </p>
             <div className="h-px flex-1 bg-slate-800" />

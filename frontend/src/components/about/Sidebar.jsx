@@ -76,7 +76,7 @@ export default function Sidebar({
         </div>
 
         <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">
+          <p className="text-[10px] font-semibold  tracking-[0.2em] text-slate-500">
             Status
           </p>
           <p className="mt-2 text-sm font-semibold text-emerald-600">

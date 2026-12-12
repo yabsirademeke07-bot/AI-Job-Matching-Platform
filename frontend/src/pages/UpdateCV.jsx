@@ -164,7 +164,7 @@ export default function UpdateCV() {
           <div className="space-y-6">
             {hasExistingCv && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-slate-500">
+                <p className="text-[11px] font-extrabold  tracking-[0.2em] text-slate-500">
                   Current CV
                 </p>
                 <div className="mt-3 flex items-center gap-3">
@@ -261,7 +261,7 @@ export default function UpdateCV() {
 
             <form onSubmit={handleManualSave} className="mt-6 space-y-4">
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+                <label className="block text-xs font-bold  tracking-[0.18em] text-slate-500">
                   Full name
                 </label>
                 <input
@@ -273,7 +273,7 @@ export default function UpdateCV() {
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+                <label className="block text-xs font-bold  tracking-[0.18em] text-slate-500">
                   Email
                 </label>
                 <input
@@ -285,7 +285,7 @@ export default function UpdateCV() {
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+                <label className="block text-xs font-bold  tracking-[0.18em] text-slate-500">
                   Phone
                 </label>
                 <input
@@ -297,7 +297,7 @@ export default function UpdateCV() {
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+                <label className="block text-xs font-bold  tracking-[0.18em] text-slate-500">
                   Location
                 </label>
                 <input
@@ -309,7 +309,7 @@ export default function UpdateCV() {
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+                <label className="block text-xs font-bold  tracking-[0.18em] text-slate-500">
                   Headline
                 </label>
                 <input
@@ -321,7 +321,7 @@ export default function UpdateCV() {
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+                <label className="block text-xs font-bold  tracking-[0.18em] text-slate-500">
                   Summary
                 </label>
                 <textarea

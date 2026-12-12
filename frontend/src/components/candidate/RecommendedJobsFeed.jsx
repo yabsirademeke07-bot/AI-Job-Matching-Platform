@@ -44,7 +44,7 @@ export default function RecommendedJobsFeed({ onViewDetails }) {
   };
 
   return <section aria-labelledby="ai-recommended-jobs-heading" className="space-y-4">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.25em] text-blue-600"><Sparkles className="h-4 w-4" /> Reverse matching</p><h2 id="ai-recommended-jobs-heading" className="mt-1 text-2xl font-black text-slate-900">AI Recommended Jobs for You</h2><p className="mt-1 text-sm text-slate-500">Current openings ranked against your saved profile.</p></div></div>
+    <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="flex items-center gap-2 text-xs font-black  tracking-[0.25em] text-blue-600"><Sparkles className="h-4 w-4" /> Reverse matching</p><h2 id="ai-recommended-jobs-heading" className="mt-1 text-2xl font-black text-slate-900">AI Recommended Jobs for You</h2><p className="mt-1 text-sm text-slate-500">Current openings ranked against your saved profile.</p></div></div>
     {message && <p className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700"><CheckCircle2 className="h-4 w-4" />{message}</p>}
     {error && <div role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}<button type="button" onClick={loadJobs} className="ml-3 font-bold underline">Retry</button></div>}
     {loading ? <p className="rounded-xl bg-white p-6 text-center text-sm text-slate-500">Loading recommended jobs...</p> : !error && jobs.length === 0 ? <p className="rounded-xl bg-white p-6 text-center text-sm text-slate-500">No matching jobs are available right now.</p> : null}

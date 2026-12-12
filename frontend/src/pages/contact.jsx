@@ -153,8 +153,8 @@ export default function Contact() {
         />
         <div className="mx-auto w-full max-w-[1320px] md:px-4 lg:px-8">
           <div className="max-w-xl text-left text-white">
-            <div className="mb-5 inline-flex items-center rounded-full border border-sky-300/40 bg-sky-400/15 px-4 py-2 text-xs font-black uppercase tracking-[0.22em] text-sky-200 shadow-sm backdrop-blur-md">
-            CONTACT US
+            <div className="mb-5 inline-flex items-center rounded-full border border-sky-300/40 bg-sky-400/15 px-4 py-2 text-xs font-black  tracking-[0.22em] text-sky-200 shadow-sm backdrop-blur-md">
+            Contact Us
             </div>
 
             <h1 className="text-3xl font-black leading-tight tracking-[-0.02em] sm:text-4xl lg:text-5xl">
@@ -214,7 +214,7 @@ export default function Contact() {
         <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1.1fr_0.9fr]">
           <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
             <div className="mb-7">
-              <p className="text-xs font-black uppercase tracking-[0.18em] brand-text">Contact Us</p>
+              <p className="text-xs font-black  tracking-[0.18em] brand-text">Contact Us</p>
               <h2 className="mt-2 text-2xl font-black text-slate-950 sm:text-3xl">Send Us a Message</h2>
             </div>
 
@@ -299,7 +299,7 @@ export default function Contact() {
 
           <aside className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-200 bg-[#dfeef9] p-5">
-              <p className="text-xs font-black uppercase tracking-[0.18em] text-sky-700">Location</p>
+              <p className="text-xs font-black  tracking-[0.18em] text-sky-700">Location</p>
               <h3 className="mt-2 text-2xl font-black text-slate-900">Addis Ababa, Ethiopia</h3>
             </div>
 
@@ -340,7 +340,7 @@ export default function Contact() {
       <section className="border-y border-slate-200 bg-white px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl">
           <div className="text-center">
-            <p className="text-xs font-black uppercase tracking-[0.18em] brand-text">Need a quick answer?</p>
+            <p className="text-xs font-black  tracking-[0.18em] brand-text">Need a quick answer?</p>
             <h2 className="mt-3 text-3xl font-black text-slate-950">Frequently Asked Questions</h2>
           </div>
 

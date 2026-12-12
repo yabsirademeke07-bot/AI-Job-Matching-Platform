@@ -51,7 +51,7 @@ export default function DashboardOverview() {
       <div className="mx-auto w-full max-w-7xl">
       <div className="mb-8 flex flex-col justify-between gap-4 rounded-3xl border border-blue-100 bg-blue-50/70 p-6 sm:flex-row sm:items-center">
         <div>
-          <p className="text-sm font-bold uppercase tracking-[0.18em] text-blue-600">Employer dashboard</p>
+          <p className="text-sm font-bold  tracking-[0.18em] text-blue-600">Employer dashboard</p>
           <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-900">Dashboard Overview</h1>
           <p className="mt-2 text-sm text-slate-600">Monitor your recruitment pipeline and move faster on great candidates.</p>
         </div>

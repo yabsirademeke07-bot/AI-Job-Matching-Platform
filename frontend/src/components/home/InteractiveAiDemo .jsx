@@ -39,7 +39,7 @@ export default function InteractiveAiDemo() {
 
           {/* Input Field */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1">
+            <label className="text-xs font-bold text-slate-700  tracking-wider flex items-center gap-1">
               <Zap className="w-3.5 h-3.5 text-amber-500" />
               Your Skills Matrix
             </label>

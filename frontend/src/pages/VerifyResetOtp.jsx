@@ -244,7 +244,7 @@ const VerifyResetOtp = () => {
             <button
               type="submit"
               disabled={isLoading || otpTimer === 0}
-              className="w-full rounded-xl bg-[var(--brand-primary)] px-6 py-3.5 text-sm font-extrabold uppercase tracking-wider text-white shadow-lg shadow-blue-500/25 transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-70"
+              className="w-full rounded-xl bg-[var(--brand-primary)] px-6 py-3.5 text-sm font-extrabold  tracking-wider text-white shadow-lg shadow-blue-500/25 transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-70"
             >
               {isLoading ? 'Verifying...' : 'Verify OTP'}
             </button>

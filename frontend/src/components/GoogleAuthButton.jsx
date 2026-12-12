@@ -1,16 +1,13 @@
 import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import API from '../services/api';
+import { getGoogleAuthUrl } from '../utils/googleAuth';
 
-export const GoogleAuthButton = ({ label = 'Continue with Google' }) => {
+const GoogleAuthButton = ({ label = 'Continue with Google', loginHint = '', className = '' }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   const handleGoogleAuth = () => {
     setIsLoading(true);
-    const apiBaseURL = String(API.defaults.baseURL || '/api').replace(/\/+$/, '');
-    window.location.href = apiBaseURL.endsWith('/api')
-      ? `${apiBaseURL}/auth/google`
-      : `${apiBaseURL}/api/auth/google`;
+    window.location.href = getGoogleAuthUrl(loginHint);
   };
 
   return (
@@ -18,7 +15,7 @@ export const GoogleAuthButton = ({ label = 'Continue with Google' }) => {
       type="button"
       disabled={isLoading}
       onClick={handleGoogleAuth}
-      className="w-full h-12 bg-white hover:bg-[#f8f9fa] active:bg-[#f1f3f4] border border-[#dadce0] rounded-lg text-[#3c4043] text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 select-none"
+      className={`w-full h-12 bg-white hover:bg-[#f8f9fa] active:bg-[#f1f3f4] border border-[#dadce0] rounded-lg text-[#3c4043] text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 select-none ${className}`}
     >
       {isLoading ? (
         <Loader2 className="w-5 h-5 animate-spin text-blue-600" />

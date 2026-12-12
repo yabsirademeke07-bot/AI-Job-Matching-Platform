@@ -247,7 +247,7 @@ const CvUploader = ({
           <div className="space-y-6">
             {hasExistingCv && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">Your Current Resume</p>
+                <p className="text-xs font-bold  tracking-[0.2em] text-slate-500">Your Current Resume</p>
                 <div className="mt-3 flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand-deep)]">
                     <FileText className="h-5 w-5" />

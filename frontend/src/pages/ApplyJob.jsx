@@ -163,7 +163,7 @@ export default function ApplyJob() {
               <FileText className="h-6 w-6" />
             </div>
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-700">Application</p>
+              <p className="text-xs font-bold  tracking-[0.14em] text-blue-700">Application</p>
               <h1 className="mt-1 text-3xl font-black text-slate-900">Apply for {job?.title || 'Position'}</h1>
               <p className="mt-2 text-sm text-slate-600">at {job?.company || job?.companyName || 'Company'} • {job?.location || 'Location not specified'}</p>
             </div>

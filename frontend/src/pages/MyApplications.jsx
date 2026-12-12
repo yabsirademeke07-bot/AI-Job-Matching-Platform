@@ -121,7 +121,7 @@ function StatusMetricCard({ tab, selected, count, onSelect }) {
       className={getMetricCardClassName(selected)}
     >
       <span className="flex items-center justify-between gap-3">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-500 sm:text-sm">
+        <span className="text-xs font-bold  tracking-wider text-slate-500 sm:text-sm">
           {tab.label}
         </span>
         <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${metricCardIconClassName} ${tab.tone}`}>

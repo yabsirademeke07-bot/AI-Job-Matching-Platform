@@ -124,7 +124,7 @@ export default function FindJobs() {
         {loadError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{loadError}</p>}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-600">Find jobs</p>
+            <p className="text-xs font-bold  tracking-[0.14em] text-blue-600">Find jobs</p>
             <h1 className="mt-1 text-3xl font-black text-slate-900">Explore opportunities</h1>
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">

@@ -491,11 +491,29 @@ const Profile = ({ userData = {}, onContinue }) => {
       completionPercentage
     };
     
-    const persistLocally = () => {
+    const persistLocally = (onboardingState) => {
       localStorage.setItem('userProfile', JSON.stringify(fullProfile));
       localStorage.setItem('activeSeekerProfile', JSON.stringify(fullProfile));
       const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
-      const updatedUser = { ...currentUser, ...user, full_name: fullProfile.fullName, email: fullProfile.email, phone: fullProfile.phone, onboardingProfileCompleted: true, profileComplete: true, profileCompleted: true, is_profile_complete: true, onboardingCvUploaded: currentUser.cv_status === 'uploaded', cv_status: currentUser.cv_status || 'uploaded', cvSkipped: currentUser.cv_status === 'skipped', onboarding_step: 'completed', onboarding_step_completed: 'completed' };
+        const cvStatus = onboardingState?.cvSkipped ? 'skipped' : onboardingState?.cvCompleted ? 'uploaded' : 'none';
+        const profileCompleted = Boolean(onboardingState?.profileCompleted);
+        const updatedUser = {
+          ...currentUser,
+          ...user,
+          full_name: fullProfile.fullName,
+          email: fullProfile.email,
+          phone: fullProfile.phone,
+          onboardingProfileCompleted: profileCompleted,
+          profileComplete: profileCompleted,
+          profileCompleted,
+          is_profile_complete: profileCompleted,
+          onboardingCvUploaded: Boolean(onboardingState?.cvCompleted),
+          cv_status: cvStatus,
+          cvSkipped: Boolean(onboardingState?.cvSkipped),
+          onboarding_step: onboardingState?.step || 'personal_info',
+          onboarding_step_completed: profileCompleted ? 'completed' : 'manual_profile',
+          onboardingState,
+        };
       localStorage.setItem('user', JSON.stringify(updatedUser));
       const token = localStorage.getItem('token');
       if (user || token) setSession({ token, user: updatedUser });
@@ -517,13 +535,12 @@ const Profile = ({ userData = {}, onContinue }) => {
         apiError.code = result.code;
         throw apiError;
       }
-      persistLocally();
+      persistLocally(result.onboardingState);
       setIsSaved(true);
       showSuccess('✓ Your profile has been saved successfully!');
       scrollToFeedback('top');
       scrollToSuccess();
     } catch (error) {
-      persistLocally();
       const errorMessage = error.message && error.message !== 'Profile API unavailable'
         ? error.message
         : 'Unable to save personal information. Please try again.';

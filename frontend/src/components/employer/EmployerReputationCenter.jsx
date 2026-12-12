@@ -242,7 +242,7 @@ export default function EmployerReputationCenter({ companyId }) {
 
       <section className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-[0.85fr_1.15fr] sm:p-6">
         <div className="flex flex-col justify-center border-b border-slate-100 pb-5 lg:border-b-0 lg:border-r lg:pb-0 lg:pr-6">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Overall rating</p>
+          <p className="text-xs font-bold  tracking-wider text-slate-500">Overall rating</p>
           <div className="mt-2 flex items-end gap-2">
             <span className="text-4xl font-black tracking-tight text-slate-900">{reputation?.overallRating == null ? '—' : Number(reputation.overallRating).toFixed(1)}</span>
             <span className="pb-1 text-sm text-slate-400">/ 5.0</span>

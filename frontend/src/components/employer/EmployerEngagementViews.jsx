@@ -780,7 +780,7 @@ export function EmployerSettings() {
             <button type="button" onClick={() => setInviteModalOpen(true)} disabled={usedSeats >= seatLimit} className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"><UserPlus className="h-4 w-4" /> Invite New Team Member</button>
           </div>
           <div className="overflow-hidden rounded-2xl border border-slate-200">
-            <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(90px,0.7fr)] gap-3 bg-slate-50 px-4 py-2.5 text-[10px] font-bold uppercase tracking-wide text-slate-500"><span>Name</span><span>Work email</span><span>Role</span></div>
+            <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(90px,0.7fr)] gap-3 bg-slate-50 px-4 py-2.5 text-[10px] font-bold  tracking-wide text-slate-500"><span>Name</span><span>Work email</span><span>Role</span></div>
             {activeMembers.map((member) => (
               <div key={member.email || member.name} className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(90px,0.7fr)] items-center gap-3 border-t border-slate-100 px-4 py-3 text-xs">
                 <span className="truncate font-bold text-slate-800">{member.name}</span><span className="truncate text-slate-600">{member.email}</span><span className="font-semibold text-sky-700">{member.role}</span>

@@ -192,7 +192,7 @@ export default function SeekerDashboard() {
                   return (
                     <button key={idx} onClick={() => navigate(stat.path)} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between text-left hover:border-blue-300 hover:shadow-md transition">
                       <div>
-                        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{stat.title}</p>
+                        <p className="text-xs font-semibold text-slate-500  tracking-wider">{stat.title}</p>
                         <p className="text-2xl font-black text-slate-900 mt-1">{stat.count}</p>
                         <p className="text-xs text-slate-400 mt-1">{stat.detail}</p>
                       </div>

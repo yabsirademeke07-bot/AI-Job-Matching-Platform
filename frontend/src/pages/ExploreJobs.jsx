@@ -411,7 +411,7 @@ function AuthModal({
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === "signup" && (
             <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-900">
+              <label className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-900">
                 Full Name
               </label>
               <div className="relative">
@@ -429,7 +429,7 @@ function AuthModal({
           )}
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-900">
+            <label className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-900">
               Email Address
             </label>
             <div className="relative">
@@ -446,7 +446,7 @@ function AuthModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-900">
+            <label className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-900">
               Password
             </label>
             <div className="relative">
@@ -714,7 +714,7 @@ function JobDetailModal({
           <div className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-xs space-y-8">
             <div className="p-6 rounded-2xl bg-[#F0F7FC] border border-[#D0E5F5] space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-black text-[#2B73A4] uppercase tracking-wider flex items-center gap-2">
+                <span className="text-sm font-black text-[#2B73A4]  tracking-wider flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-[#56A2D8]" />
                   CV Skill Match
                 </span>
@@ -810,7 +810,7 @@ function JobDetailModal({
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div className="bg-[#F0F7FC] rounded-2xl p-6 border border-[#D0E5F5] space-y-2 text-left">
-                  <span className="block text-xs font-bold uppercase tracking-wider text-slate-700 sm:text-sm">
+                  <span className="block text-xs font-bold  tracking-wider text-slate-700 sm:text-sm">
                     Offered Compensation
                   </span>
                   <span className="text-2xl sm:text-3xl font-black text-slate-900 flex items-center gap-1">
@@ -822,7 +822,7 @@ function JobDetailModal({
                 </div>
 
                 <div className="bg-slate-50 rounded-2xl p-6 border border-slate-200 space-y-3.5 text-left">
-                  <span className="block border-b border-slate-200 pb-2 text-xs font-bold uppercase tracking-wider text-slate-700 sm:text-sm">
+                  <span className="block border-b border-slate-200 pb-2 text-xs font-bold  tracking-wider text-slate-700 sm:text-sm">
                     Employer Specifications
                   </span>
                   <div className="space-y-2.5 text-sm sm:text-base">
@@ -1051,7 +1051,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-slate-700  mb-1">
                   Job Title
                 </label>
                 <input
@@ -1064,7 +1064,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-slate-700  mb-1">
                   Company
                 </label>
                 <input
@@ -1077,7 +1077,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-slate-700  mb-1">
                   Sector
                 </label>
                 <select
@@ -1093,7 +1093,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-slate-700  mb-1">
                   Location
                 </label>
                 <select
@@ -1111,7 +1111,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                 </select>
               </div>
               <div>
-                <label htmlFor="job-deadline" className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label htmlFor="job-deadline" className="block text-xs font-bold text-slate-700  mb-1">
                   Application Deadline
                 </label>
                 <input
@@ -1132,7 +1132,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                 />
               </div>
               <div>
-                <label htmlFor="job-salary-type" className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                <label htmlFor="job-salary-type" className="block text-xs font-bold text-slate-700  mb-1">
                   Salary Type
                 </label>
                 <select
@@ -1159,7 +1159,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               Job Description
             </h3>
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+              <label className="block text-xs font-bold text-slate-700  mb-1">
                 Summary
               </label>
               <textarea
@@ -1171,7 +1171,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+              <label className="block text-xs font-bold text-slate-700  mb-1">
                 Skills (Comma-separated)
               </label>
               <input
@@ -1290,7 +1290,7 @@ function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
                 <h2 className="text-lg sm:text-xl font-black text-white">
                   Google AI Assistant
                 </h2>
-                <span className="px-2 py-0.5 rounded-md bg-blue-500/30 text-[10px] font-extrabold uppercase text-sky-200">
+                <span className="px-2 py-0.5 rounded-md bg-blue-500/30 text-[10px] font-extrabold  text-sky-200">
                   Gemini 3.7
                 </span>
               </div>

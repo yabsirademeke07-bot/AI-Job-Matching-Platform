@@ -2243,7 +2243,7 @@ export default function EmployerWorkspace() {
 
         <div className="overflow-x-auto lg:overflow-visible">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="border-y border-blue-100/80 bg-blue-50/80 text-xs font-bold uppercase tracking-wider text-slate-700">
+            <thead className="border-y border-blue-100/80 bg-blue-50/80 text-xs font-bold  tracking-wider text-slate-700">
               <tr>
                 <th className="px-6 py-4">
                   <input
@@ -2628,7 +2628,7 @@ export default function EmployerWorkspace() {
               <span>Sandbox delivery is used when SMS credentials are not configured.</span>
             </div>
             <div className="mt-4 max-h-40 space-y-2 overflow-y-auto rounded-xl border border-slate-100 p-3">
-              <h3 className="text-xs font-black uppercase tracking-wide text-slate-600">Communication history</h3>
+              <h3 className="text-xs font-black  tracking-wide text-slate-600">Communication history</h3>
               {smsHistoryLoading ? (
                 <p className="text-xs text-slate-500">Loading history…</p>
               ) : smsHistory.length === 0 ? (
@@ -2638,7 +2638,12 @@ export default function EmployerWorkspace() {
                   <p className="text-xs text-slate-700">{item.messageBody}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${String(item.deliveryStatus).toUpperCase() === "DELIVERED" ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>
-                      {item.communicationType === "seeker_reply" ? "CANDIDATE RESPONSE" : item.deliveryStatus}
+                      {item.communicationType === "seeker_reply"
+                        ? "Candidate Response"
+                        : String(item.deliveryStatus || "Status Unknown")
+                          .replace(/[_-]+/g, " ")
+                          .toLowerCase()
+                          .replace(/\b\w/g, (letter) => letter.toUpperCase())}
                     </span>
                     <span className="text-[11px] text-slate-500">{item.sentAt ? new Date(item.sentAt).toLocaleString() : ""}</span>
                   </div>
@@ -2721,7 +2726,7 @@ export default function EmployerWorkspace() {
               stages={stages}
             />
           )}
-          <main className={`min-w-0 max-w-full flex-1 bg-[#f8fafc] ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "p-3 sm:p-6 lg:p-8"}`}>
+          <main className={`min-w-0 max-w-full flex-1 bg-[#f8fafc] ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "p-3 sm:p-6 lg:p-8 lg:ml-64 lg:h-screen lg:overflow-y-auto lg:scroll-smooth"}`}>
             <div className="mx-auto max-w-7xl">
               {!standalonePostJob && (
                 <div className="mb-5 flex min-h-11 items-center justify-between gap-3">
@@ -2814,14 +2819,14 @@ export default function EmployerWorkspace() {
 
                   <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     {[
-                      { label: "ACTIVE JOBS", value: stats.activeJobs, badge: "Active now", filter: "ACTIVE_JOBS", icon: BriefcaseBusiness, color: "text-blue-600", bg: "bg-blue-50", badgeColor: "bg-blue-50 text-blue-700" },
-                      { label: "TOTAL APPLICANTS", value: stats.totalApplicants, badge: "All candidates", filter: "ALL", icon: Users, color: "text-blue-600", bg: "bg-blue-50", badgeColor: "bg-blue-50 text-blue-700" },
-                      { label: "PENDING (NEW)", value: stats.pending, badge: "Unreviewed", filter: "Pending", icon: Clock3, color: "text-amber-600", bg: "bg-amber-50", badgeColor: "bg-amber-50 text-amber-700" },
-                      { label: "IN REVIEW", value: stats.review, badge: "Screening", filter: "InReview", icon: SearchCheck, color: "text-indigo-600", bg: "bg-indigo-50", badgeColor: "bg-indigo-50 text-indigo-700" },
-                      { label: "HIGH AI MATCHES (≥80%)", value: stats.highMatch, badge: "Top talent", filter: "HIGH_AI", icon: Sparkles, color: "text-purple-600", bg: "bg-purple-50", badgeColor: "bg-purple-50 text-purple-700" },
-                      { label: "SHORTLISTED", value: stats.shortlisted, badge: "Candidate pool", filter: "Shortlisted", icon: Star, color: "text-blue-600", bg: "bg-blue-50", badgeColor: "bg-blue-50 text-blue-700" },
-                      { label: "INTERVIEWS SCHEDULED", value: stats.interviews, badge: "Upcoming", filter: "Interview", icon: CalendarDays, color: "text-emerald-600", bg: "bg-emerald-50", badgeColor: "bg-emerald-50 text-emerald-700" },
-                      { label: "HIRED", value: stats.hired, badge: "Accepted", filter: "Hired", icon: Trophy, color: "text-green-700", bg: "bg-green-100", badgeColor: "bg-green-100 text-green-800" },
+                      { label: "Active Jobs", value: stats.activeJobs, badge: "Active now", filter: "ACTIVE_JOBS", icon: BriefcaseBusiness, color: "text-blue-600", bg: "bg-blue-50", badgeColor: "bg-blue-50 text-blue-700" },
+                      { label: "Total Applicants", value: stats.totalApplicants, badge: "All candidates", filter: "ALL", icon: Users, color: "text-blue-600", bg: "bg-blue-50", badgeColor: "bg-blue-50 text-blue-700" },
+                      { label: "Pending (New)", value: stats.pending, badge: "Unreviewed", filter: "Pending", icon: Clock3, color: "text-amber-600", bg: "bg-amber-50", badgeColor: "bg-amber-50 text-amber-700" },
+                      { label: "In Review", value: stats.review, badge: "Screening", filter: "InReview", icon: SearchCheck, color: "text-indigo-600", bg: "bg-indigo-50", badgeColor: "bg-indigo-50 text-indigo-700" },
+                      { label: "High AI Matches (≥80%)", value: stats.highMatch, badge: "Top talent", filter: "HIGH_AI", icon: Sparkles, color: "text-purple-600", bg: "bg-purple-50", badgeColor: "bg-purple-50 text-purple-700" },
+                      { label: "Shortlisted", value: stats.shortlisted, badge: "Candidate pool", filter: "Shortlisted", icon: Star, color: "text-blue-600", bg: "bg-blue-50", badgeColor: "bg-blue-50 text-blue-700" },
+                      { label: "Interviews Scheduled", value: stats.interviews, badge: "Upcoming", filter: "Interview", icon: CalendarDays, color: "text-emerald-600", bg: "bg-emerald-50", badgeColor: "bg-emerald-50 text-emerald-700" },
+                      { label: "Hired", value: stats.hired, badge: "Accepted", filter: "Hired", icon: Trophy, color: "text-green-700", bg: "bg-green-100", badgeColor: "bg-green-100 text-green-800" },
                     ].map((stat) => (
                       <button
                         key={stat.label}
@@ -3476,7 +3481,7 @@ export default function EmployerWorkspace() {
                           <Field label="Required Skills" modern>
                             <div className="space-y-3">
                               <div>
-                                <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2 block">
+                                <p className="text-xs font-semibold text-slate-600  tracking-wide mb-2 block">
                                   Click to add:
                                 </p>
                                 <div className="flex flex-wrap gap-2">
@@ -3708,7 +3713,7 @@ export default function EmployerWorkspace() {
                           className={getMetricCardClassName(selectedFilter)}
                         >
                           <span className="flex items-center justify-between gap-3">
-                            <span className="text-xs font-bold uppercase tracking-wider text-slate-600 sm:text-sm">
+                            <span className="text-xs font-bold  tracking-wider text-slate-600 sm:text-sm">
                               {filter.label}
                             </span>
                             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${metricCardIconClassName} ${filter.tone}`}>
@@ -4070,7 +4075,7 @@ export default function EmployerWorkspace() {
                         : (selected.name || "Candidate").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold uppercase tracking-widest text-blue-600">Candidate profile</p>
+                      <p className="text-xs font-bold  tracking-widest text-blue-600">Candidate profile</p>
                       <h2 className="mt-1 truncate text-2xl font-black text-slate-900">{selected.name || "Candidate"}</h2>
                       <p className="mt-1 text-sm leading-5 text-slate-600">
                         Applied for {selected.jobTitle || "Open role"} <span className="text-slate-400">·</span> {formatApplicationDate(selected.appliedAt || selected.applied_at)}
@@ -4121,7 +4126,7 @@ export default function EmployerWorkspace() {
                       <section className="rounded-2xl border border-slate-200 bg-white p-5">
                         <div className="flex flex-wrap items-start justify-between gap-4">
                           <div>
-                            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Overall match</p>
+                            <p className="text-xs font-bold  tracking-wider text-slate-500">Overall match</p>
                             <p className="mt-1 text-3xl font-black tracking-tight text-slate-900">{matchDetails.overall === null ? "Not evaluated" : `${Math.round(matchDetails.overall)}%`}</p>
                             <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${matchDetails.overall !== null && matchDetails.overall >= 80 ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700"}`}>
                               {matchDetails.overall === null ? "Score unavailable" : matchDetails.estimatedOverall ? "Evidence-based estimate" : "AI Match"}
@@ -4136,7 +4141,7 @@ export default function EmployerWorkspace() {
                           <CandidateScoreProgress label="Education Match" score={matchDetails.education} description={selected.requiredEducation ? `Required: ${selected.requiredEducation}` : "No education match score recorded"} />
                         </div>
                         <div className="mt-5 rounded-xl bg-slate-50 p-4">
-                          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Match reasoning</p>
+                          <p className="text-xs font-bold  tracking-wide text-slate-500">Match reasoning</p>
                           <p className="mt-2 text-sm leading-6 text-slate-700">{reasoning}</p>
                         </div>
                       </section>

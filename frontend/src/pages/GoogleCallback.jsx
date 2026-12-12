@@ -11,15 +11,11 @@ export default function GoogleCallback() {
   useEffect(() => {
     const token = searchParams.get('token');
     const encodedUser = searchParams.get('user');
-    const step = searchParams.get('step');
 
     if (!token) {
       navigate('/login?error=auth_failed', { replace: true });
       return;
     }
-
-    localStorage.setItem('token', token);
-    localStorage.setItem('authToken', token);
 
     let normalizedUser = null;
 
@@ -28,7 +24,7 @@ export default function GoogleCallback() {
         const parsedUser = JSON.parse(encodedUser);
         normalizedUser = normalizePermanentAdmin({
           ...parsedUser,
-          role: parsedUser.role || 'job_seeker',
+          role: parsedUser.role,
           onboardingRoleSelected: parsedUser.onboardingRoleSelected ?? false,
           onboardingCvUploaded: parsedUser.onboardingCvUploaded ?? false,
           onboardingProfileCompleted: parsedUser.onboardingProfileCompleted ?? false,
@@ -42,29 +38,13 @@ export default function GoogleCallback() {
       }
     }
 
-    const stepMap = {
-      'admin/dashboard': '/admin/dashboard',
-      select_role: '/select-role',
-      'seeker/cv-upload': '/seeker/cv-upload',
-      'seeker/personal-info': '/seeker/personal-info',
-      'employer/onboarding': '/employer/onboarding',
-      'employer/dashboard': '/employer/dashboard',
-      dashboard: '/dashboard',
-      'seeker/dashboard': '/seeker/dashboard',
-    };
-
-    if (step && stepMap[step]) {
-      navigate(stepMap[step], { replace: true });
-      return;
-    }
-
     if (normalizedUser) {
       const destination = getUserDestination(normalizedUser);
       navigate(destination || '/select-role', { replace: true });
       return;
     }
 
-    navigate('/select-role', { replace: true });
+    navigate('/login?error=invalid_auth_response', { replace: true });
   }, [navigate, searchParams, setSession]);
 
   return (

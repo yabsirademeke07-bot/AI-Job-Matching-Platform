@@ -15,7 +15,7 @@ export default function CompanyCommunity() {
 				<header className="rounded-3xl bg-blue-600 p-8 text-white shadow-lg shadow-blue-600/15">
 					<div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
 						<div>
-							<p className="text-sm font-bold uppercase tracking-widest text-blue-100">Company profile</p>
+							<p className="text-sm font-bold  tracking-widest text-blue-100">Company profile</p>
 							<h1 className="mt-2 text-3xl font-black">Community Feedback</h1>
 							<p className="mt-2 max-w-xl text-blue-100">Read employee reviews and ask the employer questions.</p>
 						</div>

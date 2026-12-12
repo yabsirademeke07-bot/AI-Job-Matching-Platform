@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { NotificationContext } from './notificationContext.js';
 
 const NOTIFICATION_DURATION_MS = 10000;
@@ -9,6 +9,7 @@ export function NotificationProvider({ children }) {
 
   const showSuccess = useCallback((message) => setNotification({ type: 'success', message }), []);
   const showError = useCallback((message) => setNotification({ type: 'error', message }), []);
+  const showInfo = useCallback((message) => setNotification({ type: 'info', message }), []);
   const dismiss = useCallback(() => setNotification(null), []);
 
   useEffect(() => {
@@ -18,11 +19,16 @@ export function NotificationProvider({ children }) {
   }, [dismiss, notification]);
 
   const notificationContextValue = useMemo(
-    () => ({ showSuccess, showError, dismiss }),
-    [dismiss, showError, showSuccess],
+    () => ({ showSuccess, showError, showInfo, dismiss }),
+    [dismiss, showError, showInfo, showSuccess],
   );
 
-  const toastType = notification?.type === 'success' ? 'success' : 'error';
+  const toastType = notification?.type || 'error';
+  const toastStyle = toastType === 'success'
+    ? 'border-emerald-500 bg-emerald-600'
+    : toastType === 'info'
+      ? 'border-sky-500 bg-sky-600'
+      : 'border-red-500 bg-red-600';
 
   return (
     <NotificationContext.Provider value={notificationContextValue}>
@@ -31,10 +37,10 @@ export function NotificationProvider({ children }) {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed top-6 right-6 z-[9999] min-w-[320px] max-w-md overflow-hidden rounded-2xl shadow-2xl transition-all duration-300 ${toastType === 'success' ? 'border border-emerald-500 bg-emerald-600 text-white' : 'border border-red-500 bg-red-600 text-white'}`}
+          className={`redirect-toast-enter fixed top-6 right-6 z-[9999] min-w-[320px] max-w-md overflow-hidden rounded-2xl border text-white shadow-2xl transition-all duration-300 ${toastStyle}`}
         >
           <div className="flex items-center gap-3 px-5 py-4">
-            <span className="text-xl">{toastType === 'success' ? <CheckCircle2 className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}</span>
+            <span className="text-xl">{toastType === 'success' ? <CheckCircle2 className="h-5 w-5" /> : toastType === 'info' ? <Info className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}</span>
             <p className="flex-1 text-sm font-semibold leading-snug">{notification.message}</p>
             <button type="button" onClick={dismiss} className="ml-2 text-white/80 hover:text-white" aria-label="Close notification">
               <X className="h-4 w-4" />

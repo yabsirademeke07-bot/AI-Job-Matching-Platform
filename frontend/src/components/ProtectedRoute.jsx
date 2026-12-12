@@ -1,73 +1,101 @@
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { normalizeRole, resolveUserRole } from '../utils/authSession';
 
-const ProtectedRoute = ({ 
-  children, 
-  allowedRoles = [], 
-  fallbackPath = '/login', 
+const isDashboardPath = (pathname) => [
+  '/dashboard',
+  '/seeker-dashboard',
+  '/seekerDashboard',
+  '/seeker/dashboard',
+  '/employer-dashboard',
+  '/employer/dashboard',
+  '/employer/dashboard/overview',
+].includes(pathname);
+
+const CheckingAccount = () => (
+  <div className="flex min-h-[50vh] items-center justify-center text-sm font-medium text-slate-600">
+    Checking your account…
+  </div>
+);
+
+const ProtectedRoute = ({
+  children,
+  allowedRoles = [],
+  fallbackPath = '/login',
   unauthorizedPath = '/',
   allowUnassigned = false,
 }) => {
   const location = useLocation();
-
-  // 1. Safe localStorage Retrieval (Token እና User)
-  const getAuthData = () => {
-    try {
-      const token = localStorage.getItem('token');
-      const userItem = localStorage.getItem('user');
-      const user = userItem ? JSON.parse(userItem) : null;
-      return { token, user };
-    } catch (error) {
-      console.error('Failed to parse auth data from localStorage:', error);
-      return { token: null, user: null };
-    }
-  };
-
-  const { token, user } = getAuthData();
-  const rawUserRole = user?.role || user?.userType || '';
+  const { token, user, isAuthenticated, loading, authError, refreshUser } = useAuth();
+  const [validatedPath, setValidatedPath] = useState('');
+  const validatingPath = useRef('');
   const userRole = resolveUserRole(user);
-  const isPermanentAdmin = userRole === 'admin' && (
-    String(user?.email || '').trim().toLowerCase() === 'yabsirademeke07@gmail.com'
-    || String(user?.email || '').trim().toLowerCase() === 'tekebaaweke32@gmail.com'
-  );
-  const isEmailVerified = user?.isEmailVerified === true || user?.is_verified === true || user?.isVerified === true || isPermanentAdmin;
+  const onboardingState = user?.onboardingState;
+  const hasOnboardingState = Boolean(onboardingState);
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname === '/admin-dashboard';
+  const dashboardPath = isDashboardPath(location.pathname);
 
-  // 2. ተጠቃሚው ካልገባ ወይም Token/User ከሌለ ወደ Login ይመለስ
-  if (!token || !user) {
+  useEffect(() => {
+    if (!token || (!dashboardPath && hasOnboardingState)) return;
+    if (validatedPath === location.pathname || validatingPath.current === location.pathname) return undefined;
+
+    const path = location.pathname;
+    validatingPath.current = path;
+    refreshUser()
+      .catch(() => {})
+      .finally(() => {
+        validatingPath.current = '';
+        setValidatedPath(path);
+      });
+  }, [dashboardPath, hasOnboardingState, location.pathname, refreshUser, token, validatedPath]);
+
+  if (loading || (token && (!onboardingState || (dashboardPath && validatedPath !== location.pathname)))) {
+    return <CheckingAccount />;
+  }
+
+  if (authError) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-5 text-center">
+        <p className="text-sm font-semibold text-slate-700">We couldn’t verify your account status.</p>
+        <p className="text-xs text-slate-500">{authError.message || 'Please try again.'}</p>
+        <button type="button" onClick={() => refreshUser().catch(() => {})} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated || !user) {
     return <Navigate to={fallbackPath} state={{ from: location }} replace />;
   }
 
-  // Admins always enter the restricted workspace; other roles cannot enter it.
-  if (userRole === 'admin' || userRole === 'super_admin' || isPermanentAdmin) {
+  if (userRole === 'admin' || userRole === 'super_admin') {
     if (!isAdminRoute) return <Navigate to="/admin/dashboard" replace />;
   } else if (isAdminRoute) {
     return <Navigate to="/" replace />;
   }
 
-  if (!isEmailVerified) {
+  if (!['admin', 'super_admin'].includes(userRole) && !onboardingState?.isVerified) {
     return <Navigate to="/verify-otp" state={{ email: user.email, from: location }} replace />;
   }
 
-  // 3. ተጠቃሚው ገብቷል ነገር ግን Role ገና ካልመረጠ ወደ /select-role ይሂድ
-  if (!allowUnassigned && !user.role && !user.userType) {
+  if (!onboardingState.roleSelected && !allowUnassigned) {
     return <Navigate to="/select-role" state={{ from: location }} replace />;
   }
 
-  // Route guard forcing the user away from personal-info based on a generic
-  // CV prerequisite assumption has been removed. The CV-skip flag and the
-  // backend profile-status route now drive the navigation decision directly.
+  if (location.pathname === '/select-role' && onboardingState.roleSelected) {
+    return <Navigate to={onboardingState.route || onboardingState.dashboardRoute} replace />;
+  }
 
-  // 4. allowedRoles ከተሰጠ የነሱን ፍቃድ ማረጋገጥ
-  if (allowedRoles && allowedRoles.length > 0) {
-    const isAllowed = allowedRoles.some((role) => {
-      const normalizedAllowed = normalizeRole(role);
-      return normalizedAllowed === userRole;
-    });
+  if (dashboardPath && !onboardingState.isComplete) {
+    return <Navigate to={onboardingState.route} state={{ from: location }} replace />;
+  }
 
-    // ፍቃድ ከሌለው ወደ unauthorizedPath ይመራል
+  if (allowedRoles.length > 0) {
+    const isAllowed = allowedRoles.some((role) => normalizeRole(role) === userRole);
     if (!isAllowed) {
-      console.warn(`Access Denied: User role "${rawUserRole}" (normalized: "${userRole}") is not allowed.`);
+      console.warn(`Access denied for role "${userRole}" on ${location.pathname}.`);
       return <Navigate to={unauthorizedPath} replace />;
     }
   }

@@ -51,18 +51,18 @@ async function syncExtractedProfile(connection, userId, extracted, parsedText, f
         onboarding_step_completed)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded', FALSE, 'personal_info', 'manual_profile')
      ON DUPLICATE KEY UPDATE
-       headline = COALESCE(NULLIF(VALUES(headline), ''), headline),
-       location = COALESCE(NULLIF(VALUES(location), ''), location),
-       education = VALUES(education),
-       skills = VALUES(skills),
-       languages = VALUES(languages),
+       headline = IF(onboarding_step_completed = 'completed', headline, COALESCE(NULLIF(VALUES(headline), ''), headline)),
+       location = IF(onboarding_step_completed = 'completed', location, COALESCE(NULLIF(VALUES(location), ''), location)),
+       education = IF(onboarding_step_completed = 'completed', education, VALUES(education)),
+       skills = IF(onboarding_step_completed = 'completed', skills, VALUES(skills)),
+       languages = IF(onboarding_step_completed = 'completed', languages, VALUES(languages)),
        raw_cv_text = VALUES(raw_cv_text),
-       parsed_json_payload = VALUES(parsed_json_payload),
+       parsed_json_payload = IF(onboarding_step_completed = 'completed', parsed_json_payload, VALUES(parsed_json_payload)),
        cv_url = VALUES(cv_url),
        cv_status = 'uploaded',
        cv_skipped = FALSE,
-       onboarding_step = 'personal_info',
-       onboarding_step_completed = 'manual_profile',
+       onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, 'personal_info'),
+       onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', 'manual_profile'),
        updated_at = CURRENT_TIMESTAMP`,
     [
       userId,
@@ -82,7 +82,8 @@ async function syncExtractedProfile(connection, userId, extracted, parsedText, f
          phone = COALESCE(NULLIF(?, ''), phone),
          cv_url = ?,
          cv_status = 'uploaded',
-         onboarding_step_completed = 'manual_profile'
+         onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, 'personal_info'),
+         onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', 'manual_profile')
      WHERE id = ?`,
     [fullName, extracted.phone || '', fileUrl, userId]
   );

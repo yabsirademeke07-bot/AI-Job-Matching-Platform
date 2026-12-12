@@ -26,7 +26,7 @@ export default function Testimonials() {
         
         {/* Section Header */}
         <div className="text-center max-w-xl mx-auto space-y-2">
-          <span className="text-xs font-bold text-blue-600 uppercase tracking-widest bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
+          <span className="text-xs font-bold text-blue-600  tracking-widest bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
             Success Stories
           </span>
           <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">

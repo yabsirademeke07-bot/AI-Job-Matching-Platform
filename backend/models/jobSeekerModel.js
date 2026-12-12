@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { calculateMatchScore } = require('../services/matchScoreService');
+const { getOnboardingState } = require('../services/onboardingStateService');
 
 const textValue = (value) => {
   if (value === null || value === undefined) return '';
@@ -66,6 +67,22 @@ async function getProfile(userId) {
 
 async function upsertProfile(userId, profile) {
   const connection = await db.getConnection();
+  const skills = Array.isArray(profile.skills) ? profile.skills : [];
+  const subSectors = Array.isArray(profile.subSectors) ? profile.subSectors : [];
+  const profileFieldsComplete = Boolean(
+    String(profile.fullName || profile.full_name || '').trim()
+    && String(profile.email || '').trim()
+    && String(profile.phone || '').trim()
+    && String(profile.city || profile.location || '').trim()
+    && String(profile.preferredJob || profile.desiredPosition || profile.headline || '').trim()
+    && skills.filter((skill) => String(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name || '').trim()).length >= 2
+    && String(profile.jobCategory || '').trim()
+    && subSectors.length > 0
+    && String(profile.experienceLevel || '').trim()
+    && String(profile.preferredWorkSetup || profile.workSetup || '').trim()
+    && String(profile.jobType || profile.employmentType || '').trim()
+  );
+  const persistedCompletion = profileFieldsComplete ? 100 : Math.min(99, Math.max(0, Number(profile.completionPercentage) || 0));
   const workMode = {
     'on-site': 'on-site', onsite: 'on-site',
     remote: 'remote', hybrid: 'hybrid', any: 'any', 'any / flexible': 'any', others: 'others',
@@ -115,14 +132,14 @@ async function upsertProfile(userId, profile) {
       profile.expectedSalary || null,
       profile.expectedSalaryMax || null,
       'ETB',
-      profile.completionPercentage === 100,
-      profile.completionPercentage === 100,
-      profile.completionPercentage,
+      profileFieldsComplete,
+      profileFieldsComplete,
+      persistedCompletion,
       profile.cvUrl || null,
       profile.cvStatus || 'none',
       profile.cvStatus === 'skipped',
-      profile.onboardingStep || 'personal_info',
-      profile.onboardingStepCompleted || (profile.completionPercentage === 100 ? 'completed' : 'manual_profile'),
+      'personal_info',
+      profileFieldsComplete ? 'completed' : 'manual_profile',
       true,
       true,
     ];
@@ -139,13 +156,27 @@ async function upsertProfile(userId, profile) {
          bio = VALUES(bio), preferred_job_type = VALUES(preferred_job_type), preferred_work_mode = VALUES(preferred_work_mode),
          salary_expectation_min = VALUES(salary_expectation_min), salary_expectation_max = VALUES(salary_expectation_max),
          profile_completed = VALUES(profile_completed), is_profile_complete = VALUES(is_profile_complete), profile_completion_percentage = VALUES(profile_completion_percentage),
-         cv_url = COALESCE(NULLIF(VALUES(cv_url), ''), cv_url), cv_status = IF(VALUES(cv_status) = 'none', cv_status, VALUES(cv_status)), cv_skipped = VALUES(cv_skipped), onboarding_step = VALUES(onboarding_step), onboarding_step_completed = VALUES(onboarding_step_completed),
+         cv_url = COALESCE(NULLIF(VALUES(cv_url), ''), cv_url), cv_status = IF(VALUES(cv_status) = 'none', cv_status, VALUES(cv_status)), cv_skipped = IF(VALUES(cv_status) = 'none', cv_skipped, VALUES(cv_skipped)), onboarding_step = VALUES(onboarding_step), onboarding_step_completed = VALUES(onboarding_step_completed),
          updated_at = CURRENT_TIMESTAMP`,
       values,
     );
     await connection.execute(
-      'UPDATE users SET full_name = COALESCE(NULLIF(?, \'\'), full_name), email = COALESCE(NULLIF(?, \'\'), email), phone = COALESCE(NULLIF(?, \'\'), phone), onboarding_completed = TRUE, seeker_onboarded = (seeker_onboarded OR ?) WHERE id = ?',
-      [profile.fullName || '', profile.email || '', profile.phone || '', profile.completionPercentage === 100, userId]
+      'UPDATE users SET full_name = COALESCE(NULLIF(?, \'\'), full_name), email = COALESCE(NULLIF(?, \'\'), email), phone = COALESCE(NULLIF(?, \'\'), phone) WHERE id = ?',
+      [profile.fullName || profile.full_name || '', profile.email || '', profile.phone || '', userId],
+    );
+    const onboardingState = await getOnboardingState(connection, userId);
+    await connection.execute(
+      `UPDATE users
+       SET onboarding_step = ?, onboarding_completed = ?, is_profile_complete = ?,
+           seeker_onboarded = ?
+       WHERE id = ?`,
+      [
+        onboardingState.databaseStep,
+        onboardingState.isComplete,
+        onboardingState.profileCompleted,
+        onboardingState.isComplete,
+        userId,
+      ],
     );
     await connection.commit();
     const [rows] = await connection.execute('SELECT * FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [userId]);

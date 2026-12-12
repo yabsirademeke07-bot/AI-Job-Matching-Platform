@@ -14,15 +14,13 @@ import {
 
 import { useAuth } from '../context/AuthContext';
 import LogoutFlowModals from './LogoutFlowModals';
-import { getNextOnboardingStep } from '../utils/applicationFlow';
-import { resolveUserRole } from '../utils/authSession';
-import API from '../services/api';
+import { getUserDestination, getUserInitials, resolveUserRole } from '../utils/authSession';
 import logoImage from '../pages/images/logo1.png';
 
 export default function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, token, isAuthenticated, setSession, logout } = useAuth();
+  const { user, token, isAuthenticated, loading: authLoading, setSession, logout, refreshUser } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutSession, setLogoutSession] = useState(null);
@@ -39,15 +37,20 @@ export default function Navbar() {
   const isAdmin = ['admin', 'super_admin'].includes(resolveUserRole(user));
   const isEmployer = ['employer', 'company', 'recruiter'].includes(role);
   const isSeeker = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(role);
-  const isSeekerDashboardPage = ['/dashboard', '/seeker-dashboard', '/seekerDashboard'].includes(location.pathname);
-  const isVerified = isAdmin || user?.isEmailVerified === true || user?.is_verified === true || user?.isVerified === true;
-  const dashboardReturn = isAuthenticated && isVerified
+  const isSeekerDashboardPage = ['/dashboard', '/seeker-dashboard', '/seekerDashboard', '/seeker/dashboard'].includes(location.pathname);
+  const onboardingState = user?.onboardingState;
+  const isVerified = isAdmin || onboardingState?.isVerified === true;
+  const showAuthenticatedUi = isAuthenticated && isVerified;
+  const isOnboardingComplete = isAdmin || onboardingState?.isComplete === true;
+  const showContinueSetup = showAuthenticatedUi && !isOnboardingComplete;
+  const showGuestActions = !authLoading && (!isAuthenticated || !isVerified);
+  const dashboardReturn = showAuthenticatedUi && isOnboardingComplete
     ? isAdmin
       ? { label: 'Admin Dashboard', path: '/admin/dashboard' }
       : isEmployer
         ? { label: 'Employer Dashboard', path: '/employer/dashboard' }
         : isSeeker
-          ? { label: 'Seeker Dashboard', path: '/dashboard' }
+          ? { label: 'Seeker Dashboard', path: '/seeker/dashboard' }
           : null
     : null;
   const isPublicNavigationPage = ['/', '/jobs', '/explore-jobs', '/how-it-works', '/about', '/contact'].includes(location.pathname)
@@ -60,16 +63,25 @@ export default function Navbar() {
     || location.pathname === '/employer/dashboard'
     || location.pathname.startsWith('/employer/dashboard/');
 
-  const displayName = user?.name || user?.full_name || user?.email || 'User';
-  const avatarUrl = user?.avatarUrl || user?.avatar_url;
+  const accountName = user?.full_name || user?.fullName || user?.name || '';
+  const accountNameParts = String(accountName).trim().split(/\s+/).filter(Boolean);
+  const profileName = (() => {
+    try {
+      const profile = JSON.parse(localStorage.getItem('userProfile') || '{}');
+      return [
+        profile.firstName || profile.first_name || user?.firstName || user?.first_name,
+        profile.lastName || profile.last_name || user?.lastName || user?.last_name,
+      ].filter(Boolean).join(' ').trim() || profile.fullName || profile.full_name || '';
+    } catch {
+      return '';
+    }
+  })();
+  const displayName = (accountNameParts.length > 1 ? accountName : profileName || accountName)
+    || user?.email
+    || 'User';
+  const avatarUrl = user?.avatarUrl || user?.avatar_url || user?.profile_picture_url;
   const [failedAvatarUrl, setFailedAvatarUrl] = useState('');
   const hasAvatarImage = Boolean(avatarUrl) && failedAvatarUrl !== avatarUrl;
-  const getInitials = (name) => {
-    if (!name) return 'SD';
-    const parts = String(name).trim().split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return String(name).slice(0, 2).toUpperCase();
-  };
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement) {
@@ -84,34 +96,6 @@ export default function Navbar() {
     }
   };
 
-  const getStoredUser = () => {
-    try {
-      return JSON.parse(localStorage.getItem('user') || '{}');
-    } catch {
-      return {};
-    }
-  };
-
-  const isOnboardingInProgress = () => {
-    const storedUser = getStoredUser();
-    const role = String(storedUser.role || user?.role || 'job_seeker').toLowerCase();
-    const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-    const employerRoles = ['employer', 'company', 'recruiter'];
-
-    if (seekerRoles.includes(role)) {
-      if (storedUser.seeker_onboarded === true || storedUser.has_cv === true || storedUser.onboardingCvUploaded === true) return false;
-      const hasUploadedCv = Boolean(localStorage.getItem('pending_cv_data') || storedUser.onboardingCvUploaded || storedUser.has_cv || storedUser.cvFileName);
-      const isProfileComplete = Boolean(storedUser.profileCompleted || storedUser.onboardingProfileCompleted || storedUser.profileComplete);
-      return !isProfileComplete || !hasUploadedCv;
-    }
-
-    if (employerRoles.includes(role)) {
-      return !(storedUser.companyVerified || storedUser.companyProfileComplete);
-    }
-
-    return false;
-  };
-
   const getRoleLabel = (roleName) => {
     const normalized = String(roleName || '').toLowerCase().replace(/[\s-]+/g, '_');
     if (['admin', 'super_admin'].includes(normalized)) return 'Account';
@@ -121,63 +105,17 @@ export default function Navbar() {
   };
 
   const handleResumeProgress = async () => {
-    const storedUser = getStoredUser();
-    const activeRole = String(storedUser.role || localStorage.getItem('activeRole') || user?.role || 'job_seeker').toLowerCase().replace(/[\s-]+/g, '_');
-    const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-    const employerRoles = ['employer', 'company', 'recruiter'];
-
     setProfileMenuOpen(false);
-
-    if (seekerRoles.includes(activeRole)) {
-      if (storedUser.seeker_onboarded === true || storedUser.has_cv === true || storedUser.onboardingCvUploaded === true) {
-        navigate('/dashboard', { replace: true });
+    try {
+      const currentUser = await refreshUser();
+      if (!currentUser) {
+        navigate('/login', { replace: true });
         return;
       }
-      try {
-        const { data } = await API.get('/seeker/profile-status');
-        const step = String(data?.onboarding_step || 'cv_upload');
-        const cvSkipped = Boolean(data?.cv_skipped);
-        const profileCompleted = Boolean(data?.profile_completed);
-
-        if (profileCompleted || step === 'completed') {
-          navigate('/seeker-dashboard', { replace: true });
-        } else if (step === 'personal_info' || cvSkipped) {
-          console.log('Navigating from Continue button to personal-info');
-          navigate('/seeker/personal-info', { replace: true });
-        } else {
-          navigate('/seeker/cv-upload', { replace: true });
-        }
-        return;
-      } catch (error) {
-        console.warn('Profile status fallback used:', error?.message || error);
-      }
-
-      const localStep = String(localStorage.getItem('onboarding_step') || '').trim().toLowerCase();
-      const isCvSkipped = String(localStorage.getItem('cv_skipped') || '').toLowerCase() === 'true';
-      const localProfileComplete = Boolean(storedUser.profileCompleted || storedUser.onboardingProfileCompleted || storedUser.profileComplete || localStorage.getItem('userProfile'));
-
-      if (localProfileComplete || localStep === 'completed') {
-        navigate('/seeker-dashboard', { replace: true });
-      } else if (localStep === 'personal_info' || isCvSkipped) {
-        console.log('Navigating from Continue button to personal-info');
-        navigate('/seeker/personal-info', { replace: true });
-      } else {
-        navigate('/seeker/cv-upload', { replace: true });
-      }
-      return;
+      navigate(getUserDestination(currentUser), { replace: true });
+    } catch (error) {
+      console.error('Unable to refresh onboarding progress:', error);
     }
-
-    if (employerRoles.includes(activeRole)) {
-      const isCompanyVerified = Boolean(storedUser.companyVerified || storedUser.companyProfileComplete);
-      if (isCompanyVerified) {
-        navigate('/employer-dashboard', { replace: true });
-      } else {
-        navigate('/employer/onboarding', { replace: true });
-      }
-      return;
-    }
-
-    navigate(getNextOnboardingStep(), { replace: true });
   };
 
   const toggleProfileMenu = () => {
@@ -213,7 +151,7 @@ export default function Navbar() {
   }, []);
 
   return (
-    <header className={`navbar fixed left-0 top-0 z-50 w-full transition-all duration-300 ${isTransparentHome ? 'border-transparent bg-transparent text-white shadow-none' : 'border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-md backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95'} ${isAuthenticated ? 'role-portal-typography' : ''}`}>
+    <header className={`navbar fixed left-0 top-0 z-50 w-full transition-all duration-300 ${isTransparentHome ? 'border-transparent bg-transparent text-white shadow-none' : 'border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-md backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95'} ${showAuthenticatedUi ? 'role-portal-typography' : ''}`}>
       {/* Container: px-4 sm:px-6 lg:px-8 በመጠቀም ወደ ግራ እና ቀኝ ዳር እንዲጠጋ ተደርጓል */}
       <div className="navbar-main-grid w-full px-3 sm:px-6 lg:px-8 h-20 sm:h-24 grid grid-cols-[minmax(0,1fr)_auto_auto] xl:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:gap-4">
 
@@ -287,20 +225,10 @@ export default function Navbar() {
             <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/contact') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
-          {dashboardReturn && isPublicNavigationPage && (
-            <Link
-              to={dashboardReturn.path}
-              className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-            >
-              <Globe2 className="h-4 w-4" />
-              {dashboardReturn.label}
-            </Link>
-          )}
-
         </nav>
 
         <div className="ml-auto flex min-w-0 items-center justify-end gap-1 sm:gap-2">
-          {isAuthenticated && isEmployer && isEmployerDashboardRoute && (
+          {showAuthenticatedUi && isEmployer && isEmployerDashboardRoute && (
             <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
@@ -314,7 +242,26 @@ export default function Navbar() {
             </div>
           )}
           <div className="hidden shrink-0 items-center justify-end gap-3 xl:flex">
-          {isAuthenticated && (
+          {dashboardReturn && (
+            <Link
+              to={dashboardReturn.path}
+              className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Globe2 className="h-4 w-4" />
+              {dashboardReturn.label}
+            </Link>
+          )}
+          {showContinueSetup && (
+            <button
+              type="button"
+              onClick={handleResumeProgress}
+              className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Play className="h-4 w-4" />
+              Continue Setup
+            </button>
+          )}
+          {showAuthenticatedUi && (
             <div ref={profileMenuRef} className="relative">
               <button
                 id="user-avatar-circle"
@@ -327,30 +274,31 @@ export default function Navbar() {
               >
                 {hasAvatarImage
                   ? <img src={avatarUrl} alt="" onError={() => setFailedAvatarUrl(avatarUrl)} className="h-10 w-10 rounded-full object-cover shadow-sm ring-2 ring-white" />
-                  : <span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-700 shadow-sm">{getInitials(user?.name || user?.full_name)}</span>}
-                <span className={`max-w-40 truncate text-base font-bold ${isTransparentHome ? 'text-white' : 'text-slate-800'}`}>{displayName}</span>
+                  : <span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-700 shadow-sm">{getUserInitials(displayName)}</span>}
                 <ChevronDown className={`h-5 w-5 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
               </button>
               {profileMenuOpen && (
                 <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl" role="menu">
                   <div className="flex items-center justify-between border-b border-slate-100 px-3 py-3">
                     <div className="flex flex-col">
-                      <span className="text-sm font-bold text-slate-800">{displayName}</span>
+                      <span className="max-w-64 truncate text-sm font-bold text-slate-800">{displayName}</span>
                       <span className="mt-1 inline-flex w-fit items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-black text-slate-700">{getRoleLabel(role)}</span>
                     </div>
                   </div>
                   {dashboardReturn && (
-                    <button type="button" onClick={() => { setProfileMenuOpen(false); navigate(dashboardReturn.path); }} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-blue-700 transition hover:bg-blue-50" role="menuitem">
+                    <Link to={dashboardReturn.path} onClick={() => setProfileMenuOpen(false)} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-blue-700 transition hover:bg-blue-50" role="menuitem">
                       <Globe2 className="h-4 w-4" />
                       <span>{dashboardReturn.label}</span>
+                    </Link>
+                  )}
+                  {showContinueSetup && (
+                    <button type="button" onClick={() => { setProfileMenuOpen(false); handleResumeProgress(); }} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700" role="menuitem">
+                      <Play className="h-4 w-4" />
+                      <span>Continue Setup</span>
                     </button>
                   )}
                   {!isAdmin && (
                     <>
-                      <button type="button" onClick={() => { setProfileMenuOpen(false); handleResumeProgress(); }} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700" role="menuitem">
-                        <Play className="h-4 w-4" />
-                        <span>Continue Setup</span>
-                      </button>
                       <button type="button" onClick={handleSwitchRole} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-slate-100" role="menuitem">
                         <Repeat className="h-4 w-4" />
                         <span>Switch Role</span>
@@ -365,7 +313,7 @@ export default function Navbar() {
               )}
             </div>
           )}
-          {!isAuthenticated && !isSeekerDashboardPage && (
+          {showGuestActions && !isSeekerDashboardPage && (
             <>
               <Link to="/login" className="brand-button h-12 min-w-[150px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Log In</span></Link>
               <Link to="/register" className="brand-button h-12 min-w-[160px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Sign Up</span></Link>
@@ -453,21 +401,32 @@ export default function Navbar() {
                 {dashboardReturn.label}
               </Link>
             )}
+            {showContinueSetup && isPublicNavigationPage && (
+              <button
+                type="button"
+                onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700"
+              >
+                <Play className="h-4 w-4" />
+                Continue Setup
+              </button>
+            )}
 
-            {isAuthenticated && (
+            {showAuthenticatedUi && (
               <div ref={profileMenuRef} className="relative pt-3 mt-2 border-t border-slate-100">
                 <button type="button" onClick={toggleProfileMenu} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-2 text-left text-sm font-bold text-slate-700 hover:bg-slate-50" aria-expanded={profileMenuOpen} aria-haspopup="menu" aria-label="Open account menu">
-                  {hasAvatarImage ? <img src={avatarUrl} alt="" onError={() => setFailedAvatarUrl(avatarUrl)} className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-700 shadow-sm">{getInitials(user?.name || user?.full_name)}</div>}
-                  <span className="flex-1 truncate text-base font-bold text-slate-800">{displayName}</span><ChevronDown className={`h-5 w-5 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
+                  {hasAvatarImage ? <img src={avatarUrl} alt="" onError={() => setFailedAvatarUrl(avatarUrl)} className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-700 shadow-sm">{getUserInitials(displayName)}</div>}
+                  <span className="flex-1 truncate text-base font-bold text-slate-800">{displayName}</span>
+                  <ChevronDown className={`h-5 w-5 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {profileMenuOpen && <div className="mt-1 space-y-1 px-1">
                   {dashboardReturn && <button type="button" onClick={() => { setProfileMenuOpen(false); navigate(dashboardReturn.path); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50"><Globe2 className="w-5 h-5" /><span>{dashboardReturn.label}</span></button>}
-                  {isOnboardingInProgress() && <button type="button" onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700"><Play className="w-5 h-5" /><span>Continue Setup</span></button>}
+                  {showContinueSetup && <button type="button" onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700"><Play className="w-5 h-5" /><span>Continue Setup</span></button>}
                   <button type="button" onClick={() => { handleLogout(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-red-600 hover:bg-red-50"><LogOut className="w-5 h-5" /><span>Log Out</span></button>
                 </div>}
               </div>
             )}
-            {!isAuthenticated && !isSeekerDashboardPage && (
+            {showGuestActions && !isSeekerDashboardPage && (
               <div className="pt-3 mt-2 border-t border-slate-100 flex flex-col gap-2.5">
                 <Link to="/login" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Log In</span></Link>
                 <Link to="/register" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Sign Up</span></Link>

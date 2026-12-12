@@ -9,6 +9,7 @@ const { getJwtSecret } = require('../config/jwt');
 const { issueOtp, verifyOtp } = require('../services/otpService');
 const { notifyAdminEvent } = require('../services/telegramNotifier');
 const { isGoogleOAuthConfigured } = require('../config/googleOAuth');
+const { getOnboardingState } = require('../services/onboardingStateService');
 
 const router = express.Router();
 const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
@@ -26,7 +27,6 @@ const resolveEffectiveRole = (role, email) => {
   if (value === 'superadmin') return 'super_admin';
   return ['super_admin', 'admin', 'employer', 'job_seeker'].includes(value) ? value : 'job_seeker';
 };
-const isDatabaseTrue = (value) => value === true || Number(value) === 1;
 const logOtpRequest = (req) => {
   console.log('🚀 [OTP DEBUG] Received request:', {
     path: req.originalUrl,
@@ -37,30 +37,28 @@ const logOtpRequest = (req) => {
 
 const findLoginUser = async (email) => {
   const [rows] = await db.query(
-    'SELECT id, full_name, email, password, role, is_verified, phone, is_active, seeker_onboarded, employer_onboarded, last_active_role, last_active_page, last_state_payload FROM users WHERE email = ? LIMIT 1',
+    'SELECT id, full_name, email, password, role, is_verified, phone, is_active, auth_provider, google_id, seeker_onboarded, employer_onboarded, last_active_role, last_active_page, last_state_payload FROM users WHERE email = ? LIMIT 1',
     [email]
   );
   return rows[0] || null;
 };
 
 const getLoginUserDetails = async (user) => {
-  const [cvRows] = await db.query(
-    'SELECT id FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1',
-    [user.id]
-  );
-  const hasCv = cvRows.length > 0;
+  const onboardingState = await getOnboardingState(db, user.id);
   const { password: ignoredPassword, is_active: ignoredActive, ...safeUser } = user;
   const role = resolveEffectiveRole(user.role, user.email);
   return {
     ...safeUser,
     role,
+    auth_provider: user.auth_provider || 'password',
     isAdmin: role === 'admin' || role === 'super_admin',
     isSuperAdmin: ADMIN_EMAILS.has(String(user.email || '').trim().toLowerCase()),
-    has_cv: hasCv,
-    seeker_onboarded: isDatabaseTrue(user.seeker_onboarded),
-    employer_onboarded: isDatabaseTrue(user.employer_onboarded),
+    has_cv: onboardingState.cvCompleted,
+    seeker_onboarded: role === 'job_seeker' && onboardingState.isComplete,
+    employer_onboarded: role === 'employer' && onboardingState.isComplete,
     last_active_role: user.last_active_role || 'seeker',
-    onboarding_step: user.role === 'job_seeker' && !hasCv ? 'cv_upload' : null,
+    onboarding_step: onboardingState.step,
+    onboardingState,
   };
 };
 
@@ -72,21 +70,30 @@ const initiateLoginOtp = async (req, res) => {
 
   try {
     const user = await findLoginUser(cleanEmail);
-    if (!user || !user.is_active) return res.status(404).json({ success: false, message: 'No account found with this email.' });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        code: 'ACCOUNT_NOT_FOUND',
+        message: 'No account is registered with this email yet. Please sign up first.',
+      });
+    }
+    if (!user.is_active) return res.status(403).json({ success: false, message: 'This account is currently unavailable. Please contact support.' });
     if (!user.password || !(await bcrypt.compare(String(req.body.password), user.password))) {
-      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+      return res.status(401).json({ success: false, message: 'Incorrect password. Please try again.' });
     }
     const effectiveRole = resolveEffectiveRole(user.role, user.email);
     if (effectiveRole !== user.role) {
       await db.query('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
       user.role = effectiveRole;
     }
+    const onboardingState = await getOnboardingState(db, user.id);
     if (!user.is_verified) {
       await issueOtp({ dbClient: db, email: cleanEmail, purpose: 'registration' });
       return res.status(403).json({
         success: false,
         requires_verification: true,
         email: cleanEmail,
+        onboardingState,
         emailDelivered: true,
         message: 'Your account is not verified. A new verification code has been sent to your email.',
       });
@@ -97,6 +104,7 @@ const initiateLoginOtp = async (req, res) => {
       success: true,
       requires_otp: true,
       email: cleanEmail,
+      onboardingState,
       emailDelivered: true,
       message: 'OTP verification code sent to your email.',
     });
@@ -112,11 +120,14 @@ const initiateLoginOtp = async (req, res) => {
         );
         if (activeOtps.length > 0 && new Date(activeOtps[0].expires_at).getTime() > Date.now()) {
           const expiresAt = new Date(activeOtps[0].expires_at).getTime();
+          const loginUser = await findLoginUser(cleanEmail);
+          const onboardingState = loginUser ? await getOnboardingState(db, loginUser.id) : null;
           return res.status(200).json({
             success: true,
             requires_otp: true,
             active_code: true,
             email: cleanEmail,
+            onboardingState,
             retry_after_seconds: Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)),
             message: 'A valid login code is already active. Enter that code to continue.',
           });
@@ -187,6 +198,7 @@ router.post('/telegram-sso/exchange', async (req, res) => {
     }
     await connection.commit();
 
+    const onboardingState = await getOnboardingState(db, user.id);
     const safeUser = {
       id: user.id,
       full_name: user.full_name,
@@ -199,13 +211,14 @@ router.post('/telegram-sso/exchange', async (req, res) => {
       isEmailVerified: true,
       isVerified: true,
       auth_provider: 'telegram',
+      onboardingState,
     };
     const sessionToken = jwt.sign(
       { id: user.id, email: user.email, role: 'admin', isAdmin: true },
       getJwtSecret(),
       { expiresIn: '7d' },
     );
-    return res.json({ success: true, token: sessionToken, user: safeUser, redirect_to: '/admin/dashboard' });
+    return res.json({ success: true, token: sessionToken, user: safeUser, redirect_to: onboardingState.route });
   } catch (error) {
     if (connection) await connection.rollback();
     console.error('Telegram admin SSO exchange failed:', error);
@@ -252,9 +265,9 @@ router.post('/verify-login-otp', async (req, res) => {
       success: true,
       token,
       user: safeUser,
-      requiresRoleSelection: !isAdmin,
-      onboarding_step: isAdmin ? null : 'role_selection',
-      redirect_to: isAdmin ? '/admin/dashboard' : '/select-role',
+      requiresRoleSelection: !isAdmin && !safeUser.onboardingState.roleSelected,
+      onboarding_step: safeUser.onboardingState.step,
+      redirect_to: safeUser.onboardingState.route,
     });
   } catch (error) {
     console.error('❌ [LOGIN OTP VERIFY ERROR]:', error);
@@ -270,7 +283,7 @@ router.post('/verify-login-otp', async (req, res) => {
 // ==========================================
 // 1. የ Nodemailer Email Transporter ማዘጋጀት
 // ==========================================
-router.post('/signup', validateSignUp, async (req, res) => {
+router.post(['/signup', '/register'], validateSignUp, async (req, res) => {
   const { fullName, email, password, phone, role } = req.body;
   const selectedRole = ADMIN_EMAILS.has(String(email || '').trim().toLowerCase())
     ? 'admin'
@@ -288,49 +301,26 @@ router.post('/signup', validateSignUp, async (req, res) => {
     await connection.beginTransaction();
 
     const [existingUsers] = await connection.execute(
-      'SELECT id, email, is_verified FROM users WHERE email = ? FOR UPDATE',
+      'SELECT id FROM users WHERE email = ? FOR UPDATE',
       [cleanEmail]
     );
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-    let targetUserId = null;
-
     if (existingUsers.length > 0) {
-      const existingUser = existingUsers[0];
-
-      if (existingUser.is_verified === 1 || existingUser.is_verified === true) {
-        await connection.rollback();
-        return res.status(409).json({
-          success: false,
-          isAlreadyVerified: true,
-          message: 'ይህ ኢሜይል አስቀድሞ ተመዝግቧል። እባክዎ በቀጥታ ይግቡ (Email is already registered. Please login).'
-        });
-      }
-
-      targetUserId = existingUser.id;
-      await connection.execute(
-        `UPDATE users
-         SET full_name = ?, phone = ?, password = ?, role = ?, is_verified = FALSE, auth_status = 'pending_verification', is_active = TRUE
-         WHERE id = ?`,
-        [cleanName, phone || null, hashedPassword, selectedRole, targetUserId]
-      );
-
-      await connection.execute(
-        'UPDATE otps SET is_used = TRUE WHERE email = ? AND is_used = FALSE',
-        [cleanEmail]
-      );
-
-      console.log(`🔄 [UNVERIFIED USER UPDATED]: Re-initiating registration for ${cleanEmail} (ID: ${targetUserId})`);
-    } else {
-      const [result] = await connection.execute(
-        `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
-         VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
-        [cleanName, cleanEmail, phone || null, hashedPassword, selectedRole]
-      );
-
-      targetUserId = result.insertId;
-      console.log(`✨ [NEW USER INSERTED]: Created unverified user ${cleanEmail} (ID: ${targetUserId})`);
+      await connection.rollback();
+      return res.status(409).json({
+        success: false,
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'You are already registered with this email. Please log in to continue.',
+      });
     }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const [result] = await connection.execute(
+      `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
+       VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
+      [cleanName, cleanEmail, phone || null, hashedPassword, selectedRole]
+    );
+    const targetUserId = result.insertId;
 
     await connection.commit();
     await issueOtp({
@@ -338,6 +328,7 @@ router.post('/signup', validateSignUp, async (req, res) => {
       email: cleanEmail,
       purpose: 'registration',
     });
+    const onboardingState = await getOnboardingState(db, targetUserId);
 
     return res.status(201).json({
       success: true,
@@ -345,6 +336,7 @@ router.post('/signup', validateSignUp, async (req, res) => {
       requires_otp: true,
       email: cleanEmail,
       userId: targetUserId,
+      onboardingState,
       emailDelivered: true,
       message: 'Account created. A verification code has been sent to your email.',
     });
@@ -367,9 +359,11 @@ router.post('/signup', validateSignUp, async (req, res) => {
 // ==========================================
 router.get('/google', requireGoogleOAuth, (req, res, next) => {
   const role = req.query.role || 'pending';
+  const loginHint = String(req.query.login_hint || '').trim();
   passport.authenticate('google', { 
     scope: ['profile', 'email'],
-    state: role
+    state: role,
+    ...(loginHint ? { loginHint } : {}),
   })(req, res, next);
 });
 
@@ -396,45 +390,11 @@ router.get(
         await db.query('UPDATE users SET role = ? WHERE id = ?', [normalizedRole, user.id]);
         user.role = normalizedRole;
       }
-      const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-      const employerRoles = ['employer', 'company', 'recruiter'];
-
-      const [cvRows] = await db.query('SELECT id FROM cvs WHERE user_id = ? LIMIT 1', [user.id]);
-      const [profileRows] = await db.query('SELECT id, profile_completion_percentage, headline, bio, location, city FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [user.id]);
-      const [companyRows] = await db.query(
-        'SELECT id, company_name, industry, location, description FROM company_profiles WHERE employer_id = ? LIMIT 1',
-        [user.id],
-      );
-      const hasCv = cvRows.length > 0 || Boolean(user.cvFileName || user.resumeName);
-      const seekerProfile = profileRows[0];
-      const companyProfile = companyRows[0];
       const isPermanentAdmin = ADMIN_EMAILS.has(String(user.email).trim().toLowerCase());
       const isAdmin = ['admin', 'super_admin'].includes(normalizedRole);
-      const roleWasSelected = isAdmin || Boolean(user.googleNewUser === false || seekerProfile || companyProfile);
-      const hasProfile = Boolean(
-        user.onboardingProfileCompleted ||
-        user.profileComplete ||
-        (seekerProfile && (Number(seekerProfile.profile_completion_percentage) >= 80 || (seekerProfile.headline && seekerProfile.bio && (seekerProfile.location || seekerProfile.city)))) ||
-        (companyProfile && companyProfile.company_name && companyProfile.industry && companyProfile.location && companyProfile.description)
-      );
-
-      let redirectStep = isAdmin ? 'admin/dashboard' : 'select_role';
-
-      if (isAdmin) {
-        redirectStep = 'admin/dashboard';
-      } else if (!roleWasSelected) {
-        redirectStep = 'select_role';
-      } else if (employerRoles.includes(normalizedRole)) {
-        redirectStep = hasProfile ? 'employer/dashboard' : 'employer/onboarding';
-      } else if (seekerRoles.includes(normalizedRole)) {
-        if (!hasCv) {
-          redirectStep = 'seeker/cv-upload';
-        } else if (!hasProfile) {
-          redirectStep = 'seeker/personal-info';
-        } else {
-          redirectStep = 'seeker/dashboard';
-        }
-      }
+      const onboardingState = await getOnboardingState(db, user.id);
+      const hasProfile = onboardingState.profileCompleted;
+      const hasCv = onboardingState.cvCompleted;
 
       const token = jwt.sign(
         { id: user.id, email: user.email, role: isAdmin ? 'admin' : normalizedRole, isAdmin },
@@ -452,15 +412,17 @@ router.get(
         isVerified: true,
         is_verified: true,
         avatar_url: user.avatar_url || user.profile_picture_url || null,
-        onboardingRoleSelected: roleWasSelected,
+        onboardingRoleSelected: onboardingState.roleSelected,
         onboardingCvUploaded: hasCv,
         onboardingProfileCompleted: hasProfile,
         auth_provider: user.auth_provider || 'google',
         googleNewUser: Boolean(user.googleNewUser),
+        onboarding_step: onboardingState.step,
+        onboardingState,
       }));
 
       return res.redirect(
-        `${clientUrl}/auth/callback?token=${token}&user=${serializedUser}&step=${redirectStep}`
+        `${clientUrl}/auth/callback?token=${token}&user=${serializedUser}`
       );
     } catch (error) {
       console.error('OAuth Callback Error:', error);
@@ -491,6 +453,7 @@ router.post('/verify-otp', async (req, res) => {
 
     const [userRows] = await db.query(
       `SELECT id, full_name, email, role, is_active, is_verified, phone,
+              auth_provider, avatar_url, profile_picture_url,
               seeker_onboarded, employer_onboarded, last_active_role,
               last_active_page, last_state_payload
        FROM users WHERE email = ? LIMIT 1`,
@@ -532,17 +495,16 @@ router.post('/verify-otp', async (req, res) => {
       }
     }
 
-    const [cvRows] = await db.query(
-      'SELECT id, is_active FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1',
-      [user.id]
-    );
+    const onboardingState = await getOnboardingState(db, user.id);
 
     const hydratedUser = {
       ...user,
       role: finalRole,
-      has_cv: cvRows.length > 0,
-      seeker_onboarded: isDatabaseTrue(user.seeker_onboarded),
-      employer_onboarded: isDatabaseTrue(user.employer_onboarded),
+      auth_provider: user.auth_provider || 'password',
+      avatar_url: user.avatar_url || user.profile_picture_url || null,
+      has_cv: onboardingState.cvCompleted,
+      seeker_onboarded: finalRole === 'job_seeker' && onboardingState.isComplete,
+      employer_onboarded: finalRole === 'employer' && onboardingState.isComplete,
       last_active_role: user.last_active_role || (
         ['admin', 'super_admin'].includes(finalRole) ? 'admin' : finalRole === 'employer' ? 'employer' : 'seeker'
       ),
@@ -550,7 +512,8 @@ router.post('/verify-otp', async (req, res) => {
       isEmailVerified: true,
       isAdmin: finalRole === 'admin' || finalRole === 'super_admin',
       isSuperAdmin: ADMIN_EMAILS.has(String(user.email).trim().toLowerCase()),
-      onboarding_step: finalRole === 'job_seeker' && cvRows.length === 0 ? 'cv_upload' : null,
+      onboarding_step: onboardingState.step,
+      onboardingState,
     };
 
     const token = jwt.sign(
@@ -569,9 +532,10 @@ router.post('/verify-otp', async (req, res) => {
       message: 'OTP verified successfully!',
       token,
       user: hydratedUser,
-      requiresRoleSelection: !['admin', 'super_admin'].includes(finalRole) && (!finalRole || finalRole === 'pending'),
-      onboarding_step: ['admin', 'super_admin'].includes(finalRole) ? null : hydratedUser.onboarding_step,
-      redirect_to: ['admin', 'super_admin'].includes(finalRole) ? '/admin/dashboard' : null,
+      requiresRoleSelection: !['admin', 'super_admin'].includes(finalRole) && !onboardingState.roleSelected,
+      onboarding_step: onboardingState.step,
+      onboardingState,
+      redirect_to: onboardingState.route,
     });
   } catch (error) {
     console.error('❌ [OTP VERIFY ERROR]:', error);
@@ -772,7 +736,7 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [users] = await connection.execute(
-      userId ? 'SELECT id, full_name, email, phone, role, is_verified, seeker_onboarded, employer_onboarded, last_active_role FROM users WHERE id = ? FOR UPDATE' : 'SELECT id, full_name, email, phone, role, is_verified, seeker_onboarded, employer_onboarded, last_active_role FROM users WHERE email = ? FOR UPDATE',
+      userId ? 'SELECT id, full_name, email, phone, role, is_verified, auth_provider, avatar_url, profile_picture_url, seeker_onboarded, employer_onboarded, last_active_role FROM users WHERE id = ? FOR UPDATE' : 'SELECT id, full_name, email, phone, role, is_verified, auth_provider, avatar_url, profile_picture_url, seeker_onboarded, employer_onboarded, last_active_role FROM users WHERE email = ? FOR UPDATE',
       [userId || String(email).trim().toLowerCase()]
     );
     if (users.length === 0) {
@@ -815,63 +779,47 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
       VALUES (?, 'role_selected', ?, ?, ?, ?)
     `, [targetUser.id, `User selected ${role.replaceAll('_', ' ')} role`, JSON.stringify({ recordId: targetUser.id, oldValues: { role: targetUser.role }, newValues: { role }, ipAddress: req.ip, userAgent: req.get('user-agent') }), req.ip, req.get('user-agent')]).catch((error) => console.warn('Role selection audit log skipped:', error.message));
 
-    let redirect_to = role === 'admin' || role === 'super_admin' ? '/admin/dashboard' : null;
-    let onboarding_step = null;
-    let seekerOnboarded = isDatabaseTrue(targetUser.seeker_onboarded);
-    let employerOnboarded = isDatabaseTrue(targetUser.employer_onboarded);
-    let hasCv = false;
+    const onboardingState = await getOnboardingState(connection, targetUser.id);
     if (role === 'job_seeker') {
-      const [cvRows] = await connection.execute('SELECT id FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1', [targetUser.id]);
-      hasCv = cvRows.length > 0;
-      const [profileRows] = await connection.execute('SELECT id, headline, bio, location, city, is_profile_complete, profile_completed, profile_completion_percentage, onboarding_step_completed FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [targetUser.id]);
-      seekerOnboarded = seekerOnboarded || hasCv || Boolean(
-        profileRows[0] && (
-          isDatabaseTrue(profileRows[0].is_profile_complete)
-          || isDatabaseTrue(profileRows[0].profile_completed)
-          || Number(profileRows[0].profile_completion_percentage) >= 100
-          || profileRows[0].onboarding_step_completed === 'completed'
-        )
-      ) || Boolean(
-        cvRows.length
-        && profileRows[0]?.headline
-        && profileRows[0]?.bio
-        && profileRows[0]?.location
-        && profileRows[0]?.city
+      await connection.execute(
+        `UPDATE job_seeker_profiles
+         SET onboarding_step = ?, onboarding_step_completed = ?
+         WHERE user_id = ?`,
+        [
+          onboardingState.databaseStep,
+          onboardingState.profileCompleted
+            ? 'completed'
+            : onboardingState.step === 'cv_upload' ? 'cv_upload' : 'manual_profile',
+          targetUser.id,
+        ],
       );
-      if (seekerOnboarded && !isDatabaseTrue(targetUser.seeker_onboarded)) {
-        await connection.execute('UPDATE users SET seeker_onboarded = TRUE WHERE id = ?', [targetUser.id]);
-      }
-      if (seekerOnboarded) {
-        redirect_to = '/seeker/dashboard';
-        onboarding_step = null;
-      } else {
-        redirect_to = '/onboarding/seeker';
-        onboarding_step = cvRows.length ? 'personal_info' : 'cv_upload';
-      }
     } else if (role === 'employer') {
-      const [companyProfileRows] = await connection.execute(
-        `SELECT id, company_name, industry, location, tin_number, trade_license_url,
-                onboarding_completed
-         FROM company_profiles WHERE employer_id = ? LIMIT 1`,
-        [targetUser.id],
+      await connection.execute(
+        'UPDATE company_profiles SET onboarding_step = ? WHERE employer_id = ?',
+        [onboardingState.databaseStep, targetUser.id],
       );
-      const employerProfile = companyProfileRows[0];
-      const hasCompanyDetails = Boolean(
-        (employerProfile?.company_name && employerProfile?.industry && employerProfile?.location)
-        || isDatabaseTrue(companyProfileRows[0]?.onboarding_completed),
-      );
-      employerOnboarded = employerOnboarded || hasCompanyDetails;
-      if (employerOnboarded && !isDatabaseTrue(targetUser.employer_onboarded)) {
-        await connection.execute('UPDATE users SET employer_onboarded = TRUE WHERE id = ?', [targetUser.id]);
-      }
-      if (employerOnboarded) {
-        redirect_to = '/employer/dashboard';
-        onboarding_step = null;
-      } else {
-        redirect_to = '/onboarding/employer';
-        onboarding_step = 'company_legal';
-      }
     }
+    await connection.execute(
+      `UPDATE users
+       SET onboarding_step = ?, onboarding_completed = ?, is_profile_complete = ?,
+           onboarding_step_completed = ?,
+           seeker_onboarded = ?, employer_onboarded = ?
+       WHERE id = ?`,
+      [
+        onboardingState.databaseStep,
+        onboardingState.isComplete,
+        role === 'job_seeker' && onboardingState.profileCompleted,
+        onboardingState.profileCompleted
+          ? 'completed'
+          : onboardingState.step === 'cv_upload' ? 'cv_upload' : 'manual_profile',
+        role === 'job_seeker' && onboardingState.isComplete,
+        role === 'employer' && onboardingState.isComplete,
+        targetUser.id,
+      ],
+    );
+    const hasCv = onboardingState.cvCompleted;
+    const seekerOnboarded = role === 'job_seeker' && onboardingState.isComplete;
+    const employerOnboarded = role === 'employer' && onboardingState.isComplete;
 
     await connection.commit();
 
@@ -897,16 +845,21 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
         role,
         is_verified: Boolean(targetUser.is_verified),
         phone: targetUser.phone || null,
+        auth_provider: targetUser.auth_provider || 'password',
+        avatar_url: targetUser.avatar_url || targetUser.profile_picture_url || null,
         has_cv: hasCv,
         seeker_onboarded: seekerOnboarded,
         employer_onboarded: employerOnboarded,
+        onboarding_step: onboardingState.step,
+        onboardingState,
         last_active_role: role === 'employer' ? 'employer' : role === 'job_seeker' ? 'seeker' : 'admin',
         isAdmin: role === 'admin' || role === 'super_admin',
         isSuperAdmin: ADMIN_EMAILS.has(String(targetUser.email).trim().toLowerCase()),
       },
       token,
-      redirect_to,
-      onboarding_step,
+      redirect_to: onboardingState.route,
+      onboarding_step: onboardingState.step,
+      onboardingState,
     });
 
   } catch (error) {

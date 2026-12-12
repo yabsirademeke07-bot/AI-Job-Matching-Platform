@@ -75,15 +75,15 @@ function AuditDetailModal({ log, onClose }) {
         </header>
         <div className="space-y-5 p-5">
           <dl className="grid gap-4 sm:grid-cols-2">
-            <div><dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Actor</dt><dd className="mt-1 text-sm font-semibold text-slate-800">{log.full_name || 'Unknown user'}{log.email ? <span className="block break-all text-xs font-normal text-slate-500">{log.email}</span> : null}</dd></div>
-            <div><dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Event</dt><dd className="mt-1 text-sm font-semibold text-slate-800">{eventFor(log).label} <span className="ml-1 font-mono text-xs font-normal text-slate-500">{log.action}</span></dd></div>
-            <div><dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Record ID</dt><dd className="mt-1 font-mono text-sm text-slate-800">{recordId}</dd></div>
-            <div><dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Occurred</dt><dd className="mt-1 text-sm text-slate-800">{absoluteTime(log.created_at)}</dd></div>
-            <div><dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">IP address</dt><dd className="mt-1 font-mono text-sm text-slate-700">{ipAddress || 'Not recorded'}</dd></div>
-            <div><dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Browser / user agent</dt><dd className="mt-1 break-all text-xs leading-5 text-slate-700">{device || 'Not recorded'}</dd></div>
+            <div><dt className="text-[10px] font-bold  tracking-wider text-slate-400">Actor</dt><dd className="mt-1 text-sm font-semibold text-slate-800">{log.full_name || 'Unknown user'}{log.email ? <span className="block break-all text-xs font-normal text-slate-500">{log.email}</span> : null}</dd></div>
+            <div><dt className="text-[10px] font-bold  tracking-wider text-slate-400">Event</dt><dd className="mt-1 text-sm font-semibold text-slate-800">{eventFor(log).label} <span className="ml-1 font-mono text-xs font-normal text-slate-500">{log.action}</span></dd></div>
+            <div><dt className="text-[10px] font-bold  tracking-wider text-slate-400">Record ID</dt><dd className="mt-1 font-mono text-sm text-slate-800">{recordId}</dd></div>
+            <div><dt className="text-[10px] font-bold  tracking-wider text-slate-400">Occurred</dt><dd className="mt-1 text-sm text-slate-800">{absoluteTime(log.created_at)}</dd></div>
+            <div><dt className="text-[10px] font-bold  tracking-wider text-slate-400">IP address</dt><dd className="mt-1 font-mono text-sm text-slate-700">{ipAddress || 'Not recorded'}</dd></div>
+            <div><dt className="text-[10px] font-bold  tracking-wider text-slate-400">Browser / user agent</dt><dd className="mt-1 break-all text-xs leading-5 text-slate-700">{device || 'Not recorded'}</dd></div>
           </dl>
-          <section className="border-t border-slate-100 pt-4"><h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">Old values</h3><div className="mt-2 rounded-lg bg-slate-50 p-3"><MetadataValue value={details.oldValues ?? details.old_values} /></div></section>
-          <section><h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">New values</h3><div className="mt-2 rounded-lg bg-slate-50 p-3"><MetadataValue value={details.newValues ?? details.new_values} /></div></section>
+          <section className="border-t border-slate-100 pt-4"><h3 className="text-xs font-bold  tracking-wider text-slate-600">Old values</h3><div className="mt-2 rounded-lg bg-slate-50 p-3"><MetadataValue value={details.oldValues ?? details.old_values} /></div></section>
+          <section><h3 className="text-xs font-bold  tracking-wider text-slate-600">New values</h3><div className="mt-2 rounded-lg bg-slate-50 p-3"><MetadataValue value={details.newValues ?? details.new_values} /></div></section>
           <details className="rounded-lg border border-slate-200">
             <summary className="cursor-pointer px-3 py-2.5 text-xs font-bold text-slate-700">View complete metadata JSON</summary>
             <pre className="max-h-64 overflow-auto border-t border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700">{JSON.stringify(details, null, 2)}</pre>
@@ -140,7 +140,7 @@ export default function AdminActivityLog() {
   return (
     <section className="mt-6 pb-6">
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-700">Governance</p><h1 className="mt-1 text-2xl font-black tracking-tight text-slate-950">Audit log</h1><p className="mt-1 text-sm text-slate-500">Review account, application, profile, and administrative events.</p></div>
+        <div><p className="text-xs font-bold  tracking-[0.14em] text-blue-700">Governance</p><h1 className="mt-1 text-2xl font-black tracking-tight text-slate-950">Audit log</h1><p className="mt-1 text-sm text-slate-500">Review account, application, profile, and administrative events.</p></div>
         <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600"><ClipboardList className="h-4 w-4 text-blue-700" />{pagination.total.toLocaleString()} events</span>
       </header>
 
@@ -155,7 +155,7 @@ export default function AdminActivityLog() {
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[850px] text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-3.5">Actor / user</th><th className="px-4 py-3.5">Event / action</th><th className="px-4 py-3.5">Description</th><th className="px-4 py-3.5">Timestamp</th><th className="px-4 py-3.5 text-right"> </th></tr></thead>
+            <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold  tracking-wider text-slate-500"><tr><th className="px-4 py-3.5">Actor / user</th><th className="px-4 py-3.5">Event / action</th><th className="px-4 py-3.5">Description</th><th className="px-4 py-3.5">Timestamp</th><th className="px-4 py-3.5 text-right"> </th></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? Array.from({ length: 6 }, (_, index) => <tr key={`loading-${index}`} className="animate-pulse"><td colSpan={5} className="px-4 py-4"><div className="h-4 rounded bg-slate-100" /></td></tr>) : logs.length ? logs.map((log) => {
                 const event = eventFor(log);

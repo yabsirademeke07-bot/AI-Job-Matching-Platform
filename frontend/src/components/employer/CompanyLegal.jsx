@@ -246,7 +246,7 @@ export default function CompanyLegal({ company, onSaveSuccess }) {
     <div className="space-y-5">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-sky-600">Company &amp; Legal</p>
+            <p className="text-xs font-bold  tracking-wider text-sky-600">Company &amp; Legal</p>
             <h2 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Business Profile</h2>
             <p className="mt-1 text-xs text-slate-500 sm:text-sm">Keep your company and verification details up to date.</p>
           </div>

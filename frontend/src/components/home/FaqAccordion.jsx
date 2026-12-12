@@ -25,7 +25,7 @@ export default function FaqAccordion() {
         
         {/* Section Header */}
         <div className="text-center space-y-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 uppercase tracking-widest bg-blue-50 px-3.5 py-1.5 rounded-full border border-blue-200">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600  tracking-widest bg-blue-50 px-3.5 py-1.5 rounded-full border border-blue-200">
             <HelpCircle className="w-3.5 h-3.5" />
             Support & FAQs
           </span>

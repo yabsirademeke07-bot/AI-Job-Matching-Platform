@@ -25,10 +25,10 @@ import { normalizePipelineStatus } from "../../utils/pipelineStatus";
 const EMPTY_LIST = [];
 
 const jobFilters = [
-  { id: "all", label: "All", title: "TOTAL POSTINGS", badge: "All jobs", icon: BriefcaseBusiness, iconTone: "bg-blue-50 text-blue-600" },
-  { id: "active", label: "Live", title: "LIVE ON SITE", badge: "Accepting applicants", icon: Globe2, iconTone: "bg-emerald-50 text-emerald-600" },
-  { id: "pending", label: "Pending", title: "PENDING REVIEW", badge: "Under admin review", icon: Clock3, iconTone: "bg-amber-50 text-amber-600" },
-  { id: "closed", label: "Closed", title: "CLOSED & DRAFTS", badge: "Hiring finished", icon: Archive, iconTone: "bg-slate-100 text-slate-600" },
+  { id: "all", label: "All", title: "Total Postings", badge: "All jobs", icon: BriefcaseBusiness, iconTone: "bg-blue-50 text-blue-600" },
+  { id: "active", label: "Live", title: "Live on Site", badge: "Accepting applicants", icon: Globe2, iconTone: "bg-emerald-50 text-emerald-600" },
+  { id: "pending", label: "Pending", title: "Pending Review", badge: "Under admin review", icon: Clock3, iconTone: "bg-amber-50 text-amber-600" },
+  { id: "closed", label: "Closed", title: "Closed & Drafts", badge: "Hiring finished", icon: Archive, iconTone: "bg-slate-100 text-slate-600" },
 ];
 
 const PENDING_STATUSES = new Set(["pending", "pending_approval", "pending_review", "under_review", "in_review", "review"]);

@@ -241,8 +241,8 @@ export default function Home() {
       <section id="how-it-works" className="scroll-mt-20 w-full bg-slate-100 py-16 sm:py-24">
         <div className="mx-auto w-full max-w-[1550px] px-4 sm:px-6 lg:px-12 xl:px-16">
           <div className="mx-auto max-w-3xl text-center">
-            <div className="mb-2 inline-flex items-center justify-center rounded-full border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-bold uppercase tracking-widest text-blue-600 shadow-sm">
-              HOW IT WORKS
+            <div className="mb-2 inline-flex items-center justify-center rounded-full border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-bold  tracking-widest text-blue-600 shadow-sm">
+              How It Works
             </div>
             <h2 className="mb-3 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">
               A clearer path from profile to opportunity
@@ -259,7 +259,7 @@ export default function Home() {
       <section id="ai-matching" className="scroll-mt-20 w-full bg-white py-24 sm:py-32">
         <div className="mx-auto w-full max-w-[1550px] px-6 sm:px-10 lg:px-14">
           <div className="mx-auto max-w-3xl text-center">
-            <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-emerald-600">AI JOB MATCHING</p>
+            <p className="mb-2 text-xs font-extrabold tracking-wider text-emerald-600">AI Job Matching</p>
             <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">The right signal, at the right moment</h2>
             <p className="mx-auto mb-16 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
               Go beyond keyword searches. Our platform brings candidate strengths and job requirements into one useful view.
@@ -280,7 +280,7 @@ export default function Home() {
       <section id="explore-jobs" className="scroll-mt-20 w-full border-b border-slate-200/80 bg-slate-50 py-16 sm:py-24">
         <div className="mx-auto w-full max-w-[1550px] px-6 sm:px-10 lg:px-14">
           <div className="mx-auto max-w-3xl text-center">
-            <p className="mb-2 text-xs font-bold uppercase tracking-widest text-blue-600">EXPLORE JOBS</p>
+            <p className="mb-2 text-xs font-bold tracking-widest text-blue-600">Explore Jobs</p>
             <h2 className="mb-3 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">Opportunities worth opening</h2>
             <p className="mx-auto mb-10 max-w-2xl text-sm leading-relaxed text-slate-600 sm:mb-12 sm:text-base">Search the details that shape your next move, then open the roles that feel like a real fit.</p>
           </div>
@@ -338,7 +338,7 @@ export default function Home() {
       <section id="for-job-seekers" className="scroll-mt-20 w-full border-b border-slate-200/80 bg-slate-50 py-24 sm:py-32">
         <div className="mx-auto grid w-full max-w-[1550px] grid-cols-1 items-center gap-12 px-6 sm:px-10 lg:grid-cols-12 lg:gap-16 lg:px-14">
           <div className="lg:col-span-5">
-            <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-blue-600">FOR JOB SEEKERS</p>
+            <p className="mb-2 text-xs font-extrabold tracking-wider text-blue-600">For Job Seekers</p>
             <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">Make your next application count</h2>
             <p className="mb-8 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">Build a stronger profile, understand your fit, and keep every application moving forward from one unified workspace.</p>
             <Link to="/find-jobs" className="inline-flex w-full items-center justify-center rounded-2xl bg-blue-600 px-8 py-3.5 font-bold text-white shadow-md transition-all duration-300 hover:bg-blue-700 hover:shadow-blue-500/25 sm:w-auto">Find Jobs</Link>
@@ -359,7 +359,7 @@ export default function Home() {
       <section id="why-choose-us" className="scroll-mt-20 w-full bg-slate-50 py-24 sm:py-32">
         <div className="mx-auto grid w-full max-w-[1550px] grid-cols-1 items-center gap-12 px-6 sm:px-10 lg:grid-cols-12 lg:gap-16 lg:px-14">
           <div className="lg:col-span-5">
-            <p className="mb-2 text-xs font-extrabold uppercase tracking-wider text-blue-600">WHY CHOOSE OUR PLATFORM</p>
+            <p className="mb-2 text-xs font-extrabold tracking-wider text-blue-600">Why Choose Our Platform</p>
             <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">Less noise. Better next steps.</h2>
             <p className="mb-8 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">A professional hiring experience built around clarity, relevance, and trust for both sides of the market.</p>
             <Link to="/register" className="inline-flex w-full items-center justify-center rounded-2xl bg-blue-600 px-8 py-3.5 font-bold text-white shadow-md transition-all duration-300 hover:bg-blue-700 sm:w-auto">Experience the Difference</Link>

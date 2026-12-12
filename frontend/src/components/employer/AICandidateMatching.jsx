@@ -292,7 +292,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
       <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-blue-700">
+            <p className="flex items-center gap-2 text-xs font-bold  tracking-wide text-blue-700">
               <Sparkles className="h-4 w-4" /> Candidate intelligence
             </p>
             <h1 id="matching-title" className="mt-1 text-2xl font-black tracking-tight text-slate-950">
@@ -304,7 +304,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
 
         <div className="mt-5 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <label className="block min-w-0">
-            <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">Select job vacancy</span>
+            <span className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-500">Select job vacancy</span>
             <span className="relative block">
               <BriefcaseBusiness className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
               <select
@@ -448,7 +448,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
           <section aria-labelledby="ranked-results-title" className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-blue-700">Ranked results</p>
+                <p className="text-xs font-bold  tracking-wide text-blue-700">Ranked results</p>
                 <h2 id="ranked-results-title" className="mt-1 text-xl font-black text-slate-950">Top matched candidates</h2>
                 <p className="mt-1 text-sm text-slate-600">
                   {selectedJob?.title || 'Selected role'} · {rankedCandidates.length} shown
@@ -520,7 +520,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
                           </div>
                           <div className={`flex shrink-0 flex-col items-center rounded-2xl border px-4 py-2 ${getScoreTone(score)}`}>
                             <span className="text-2xl font-black tabular-nums">{Math.round(score)}%</span>
-                            <span className="text-[10px] font-bold uppercase tracking-wide">Match</span>
+                            <span className="text-[10px] font-bold  tracking-wide">Match</span>
                           </div>
                         </div>
 
@@ -531,7 +531,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
                         </div>
 
                         <div className="rounded-xl bg-slate-50 p-4">
-                          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600">
+                          <p className="flex items-center gap-2 text-xs font-bold  tracking-wide text-slate-600">
                             <Sparkles className="h-4 w-4 text-blue-600" /> Why this candidate matches
                           </p>
                           {points.length ? (
@@ -597,7 +597,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
           {currentCandidates.length < 3 && resultsJobId === jobId && recommended.length > 0 && (
             <section className="space-y-3 border-t border-slate-200 pt-6">
               <div>
-                <p className="text-xs font-bold uppercase text-blue-700">Talent pool</p>
+                <p className="text-xs font-bold  text-blue-700">Talent pool</p>
                 <h2 className="text-xl font-black text-slate-950">Recommended from Talent Pool</h2>
                 <p className="mt-1 text-sm text-slate-600">Potential matches who have not applied to this job.</p>
               </div>

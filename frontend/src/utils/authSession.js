@@ -1,6 +1,7 @@
 const ACTIVE_USER_KEY = 'user';
 const ACTIVE_TOKEN_KEY = 'token';
-const ACCOUNTS_KEY = 'frontendAuthAccounts';
+const RECENT_ACCOUNT_KEY = 'frontendRecentLoggedOutAccount';
+const LEGACY_ACCOUNTS_KEY = 'frontendAuthAccounts';
 
 const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
 
@@ -34,6 +35,14 @@ export const resolveUserRole = (user) => {
   return normalizeRole(user?.role || user?.userType);
 };
 
+export const getUserInitials = (name) => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length > 1) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return (parts[0] || 'U').slice(0, 2).toUpperCase();
+};
+
 export const readStoredUser = () => {
   try {
     const user = normalizePermanentAdmin(JSON.parse(localStorage.getItem(ACTIVE_USER_KEY) || 'null'));
@@ -49,66 +58,78 @@ export const readStoredUser = () => {
 
 export const getStoredAccounts = () => {
   try {
-    const accounts = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
-    return Array.isArray(accounts) ? accounts : [];
+    localStorage.removeItem(LEGACY_ACCOUNTS_KEY);
+    const account = JSON.parse(localStorage.getItem(RECENT_ACCOUNT_KEY) || 'null');
+    return account?.email ? [toRecentAccount(account)] : [];
   } catch {
     return [];
   }
 };
 
+export const toRecentAccount = (user) => {
+  const email = String(user?.email || '').trim();
+  const provider = String(user?.authProvider || user?.auth_provider || '').trim().toLowerCase();
+  return {
+    name: String(user?.name || user?.full_name || user?.fullName || email.split('@')[0] || 'Your account').trim(),
+    email,
+    avatar: user?.avatar || user?.avatarUrl || user?.avatar_url || user?.profile_picture_url || null,
+    authProvider: provider === 'google' ? 'google' : ['email', 'password', 'local'].includes(provider) ? 'password' : '',
+  };
+};
+
+export const clearRecentAccount = () => {
+  localStorage.removeItem(RECENT_ACCOUNT_KEY);
+  localStorage.removeItem(LEGACY_ACCOUNTS_KEY);
+};
+
 export const saveAccount = (user) => {
   if (!user?.email) return;
-  const accounts = [user, ...getStoredAccounts().filter((account) => account.email !== user.email)];
-  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  clearRecentAccount();
+  localStorage.setItem(RECENT_ACCOUNT_KEY, JSON.stringify(toRecentAccount(user)));
 };
 
 export const removeStoredAccount = (email) => {
-  const accounts = getStoredAccounts().filter((account) => account.email !== email);
-  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const [account] = getStoredAccounts();
+  if (String(account?.email || '').trim().toLowerCase() === normalizedEmail) clearRecentAccount();
 };
 
 export const clearUserWorkspace = () => {
   [
     'userProfile',
+    'activeSeekerProfile',
     'seekerResume',
     'pending_cv_data',
     'candidateProfile',
+    'cv_skipped',
+    'onboarding_step',
     'cvUploaded',
     'lastAnalyzedCvId',
+    'pending_email',
     'savedJobs',
     'pendingApplication',
     'pendingApplicationJob',
   ].forEach((key) => localStorage.removeItem(key));
+  ['extracted_cv_data', 'candidate_profile'].forEach((key) => sessionStorage.removeItem(key));
 };
 
 export const getUserDestination = (user) => {
+  if (user?.onboardingState?.route) return user.onboardingState.route;
   const role = resolveUserRole(user);
+  if (['admin', 'super_admin'].includes(role)) return '/admin/dashboard';
   if (user?.isEmailVerified !== true && user?.is_verified !== true && user?.isVerified !== true) return '/verify-otp';
+  if (!role) return '/select-role';
+  if (['employer', 'company', 'recruiter'].includes(role)) return '/employer/onboarding';
+  if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(role)) return '/seeker/cv-upload';
+  return '/';
+};
+
+export const getRoleDashboard = (user) => {
+  const role = resolveUserRole(user);
   if (['admin', 'super_admin'].includes(role)) return '/admin/dashboard';
   if (['employer', 'company', 'recruiter'].includes(role)) return '/employer/dashboard';
-  if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(role)) {
-    if (!user?.is_verified && !user?.isVerified && !user?.otpVerified) return '/verify-otp';
-    if (!user?.role && !user?.userType) return '/select-role';
-
-    const userProfile = JSON.parse(localStorage.getItem('userProfile') || 'null') || {};
-    const hasResume = Boolean(user?.cvFileName || user?.resumeName || localStorage.getItem('seekerResume') || userProfile?.resumeUploaded);
-    const hasProfile = Boolean(
-      user?.onboardingProfileCompleted ||
-      user?.profileComplete ||
-      userProfile?.name ||
-      userProfile?.fullName ||
-      localStorage.getItem('userProfile')
-    );
-
-    if (!role || role === 'pending') return '/select-role';
-    if (user?.seeker_onboarded === true || user?.has_cv === true || user?.onboardingCvUploaded === true) return '/dashboard';
-    if (user?.has_cv === false || user?.onboarding_step === 'cv_upload' || user?.onboardingCvUploaded === false || (!user?.onboardingCvUploaded && !hasResume)) return '/seeker/cv-upload';
-    if (user?.onboardingProfileCompleted === false || (!user?.onboardingProfileCompleted && !hasProfile)) return '/seeker/personal-info';
-
-    return '/dashboard';
-  }
-  if (!role) return '/select-role';
-  return '/';
+  if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(role)) return '/seeker/dashboard';
+  return '/select-role';
 };
 
 export const persistSession = ({ token, user }) => {
@@ -117,11 +138,10 @@ export const persistSession = ({ token, user }) => {
     const normalizedUser = normalizePermanentAdmin(user);
     localStorage.setItem(ACTIVE_USER_KEY, JSON.stringify(normalizedUser));
     localStorage.setItem('currentUser', JSON.stringify(normalizedUser));
-    saveAccount(normalizedUser);
   }
 };
 
 export const clearActiveSession = () => {
-  [ACTIVE_TOKEN_KEY, ACTIVE_USER_KEY, 'currentUser', 'job_matching_auth_user', 'hasEnteredDashboard'].forEach((key) => localStorage.removeItem(key));
-  ['token', 'user', 'adminAccessToken'].forEach((key) => sessionStorage.removeItem(key));
+  [ACTIVE_TOKEN_KEY, 'authToken', 'accessToken', 'adminAccessToken', ACTIVE_USER_KEY, 'currentUser', 'job_matching_auth_user', 'hasEnteredDashboard'].forEach((key) => localStorage.removeItem(key));
+  ['token', 'authToken', 'accessToken', 'user', 'adminAccessToken'].forEach((key) => sessionStorage.removeItem(key));
 };

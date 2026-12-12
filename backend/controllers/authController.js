@@ -13,7 +13,13 @@ async function register(req, res) {
   if (!fullName || !email || !password) return res.status(400).json({ success: false, message: 'fullName, email, and password are required.' });
   try {
     const normalizedEmail = email.trim().toLowerCase();
-    if (await userModel.findByEmail(normalizedEmail)) return res.status(409).json({ success: false, message: 'Email is already registered.' });
+    if (await userModel.findByEmail(normalizedEmail)) {
+      return res.status(409).json({
+        success: false,
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'You are already registered with this email. Please log in to continue.',
+      });
+    }
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await userModel.createUser({ fullName: fullName.trim(), email: normalizedEmail, password: passwordHash, role: role === 'employer' ? 'employer' : 'job_seeker' });
     return res.status(201).json({ success: true, user, token: tokenFor(user) });
@@ -27,7 +33,16 @@ async function login(req, res) {
   if (!email || !password) return res.status(400).json({ success: false, message: 'Email and password are required.' });
   try {
     const user = await userModel.findByEmail(email.trim().toLowerCase());
-    if (!user || !user.password || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        code: 'ACCOUNT_NOT_FOUND',
+        message: 'No account is registered with this email yet. Please sign up first.',
+      });
+    }
+    if (!user.password || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({ success: false, message: 'Incorrect password. Please try again.' });
+    }
     if (['admin', 'super_admin'].includes(user.role)) {
       await db.execute("UPDATE users SET last_active_role = 'admin' WHERE id = ?", [user.id]);
       user.last_active_role = 'admin';

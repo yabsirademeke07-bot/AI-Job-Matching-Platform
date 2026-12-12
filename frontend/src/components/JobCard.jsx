@@ -20,7 +20,7 @@ const JobCard = ({ job, isAuthenticated }) => {
           </p>
         </div>
 
-        <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs uppercase tracking-[0.16em] text-slate-700">
+        <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs  tracking-[0.16em] text-slate-700">
           {job.job_type}
         </span>
       </div>

@@ -2,12 +2,9 @@ import { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import './login.css';
 import GoogleAuthButton from '../components/GoogleAuthButton';
-import { continueApplicationFlow, getNextOnboardingStep, getPendingApplication } from '../utils/applicationFlow';
-import { useAuth } from '../context/AuthContext';
 import API from '../services/api';
 import { useToast } from '../hooks/useToast.js';
 import { scrollToFeedback } from '../utils/scrollHelper.js';
-import { resolveUserRole } from '../utils/authSession';
 import {
   Lock,
   ArrowRight, Eye, EyeOff
@@ -19,8 +16,12 @@ import loginImage from './images/images (1).jpg';
 const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { setSession } = useAuth();
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showInfo } = useToast();
+  const [isSmartRedirect] = useState(() => location.state?.smartRedirect === true);
+  const [highlightedPrefill, setHighlightedPrefill] = useState(() => ({
+    email: Boolean(location.state?.smartRedirect && location.state?.prefillEmail),
+    password: Boolean(location.state?.smartRedirect && location.state?.prefillPassword),
+  }));
   const authError = new URLSearchParams(location.search).get('error');
   const authErrorMessage = {
     google_not_configured: 'Google sign-in is unavailable because the server OAuth setup is incomplete. The site administrator must configure the Google OAuth credentials and restart the backend. You can sign in with email in the meantime.',
@@ -53,9 +54,33 @@ const Login = () => {
 
   // Form State
   const [formData, setFormData] = useState({
-    emailOrPhone: '',
-    password: '',
+    emailOrPhone: location.state?.prefillEmail || location.state?.email || '',
+    password: location.state?.prefillPassword || '',
   });
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setHighlightedPrefill({ email: false, password: false }), 2000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  useEffect(() => {
+    const state = location.state;
+    if (!state || (!Object.prototype.hasOwnProperty.call(state, 'prefillEmail')
+      && !Object.prototype.hasOwnProperty.call(state, 'prefillPassword')
+      && !Object.prototype.hasOwnProperty.call(state, 'smartRedirect'))) return;
+
+    const remainingState = Object.fromEntries(
+      Object.entries(state).filter(([key]) => !['prefillEmail', 'prefillPassword', 'smartRedirect'].includes(key)),
+    );
+    navigate({
+      pathname: location.pathname,
+      search: location.search,
+      hash: location.hash,
+    }, {
+      replace: true,
+      state: Object.keys(remainingState).length ? remainingState : null,
+    });
+  }, [location.hash, location.pathname, location.search, location.state, navigate]);
 
   // UI States
   const [showPassword, setShowPassword] = useState(false);
@@ -73,48 +98,6 @@ const Login = () => {
       scrollToFeedback('error');
     }
     return Object.keys(nextErrors).length === 0;
-  };
-
-  const navigateByRole = (role, sessionUser = {}) => {
-    const email = String(sessionUser?.email || formData.emailOrPhone || '').trim().toLowerCase();
-    const normalizedRole = resolveUserRole({ email, role: role || sessionUser?.role || sessionUser?.userType });
-    const pending = getPendingApplication();
-    const pendingJobId = location.state?.jobId || pending?.jobId;
-    if (location.state?.intent === 'post-job') {
-      navigate('/explore-jobs', { replace: true, state: { openPostJob: true } });
-      return;
-    }
-    const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-    const onboardingIncomplete = seekerRoles.includes(normalizedRole) && (
-      sessionUser.onboardingRoleSelected === false ||
-      sessionUser.has_cv === false ||
-      sessionUser.onboardingCvUploaded === false ||
-      sessionUser.onboardingProfileCompleted === false ||
-      (!sessionUser.onboardingCvUploaded && !localStorage.getItem('seekerResume')) ||
-      (!sessionUser.onboardingProfileCompleted && !localStorage.getItem('userProfile'))
-    );
-
-    if (pendingJobId && !onboardingIncomplete) {
-      continueApplicationFlow(navigate, { jobId: pendingJobId });
-      return;
-    }
-    if (!normalizedRole) {
-      if (!sessionUser.is_verified && !sessionUser.isVerified) {
-        navigate('/verify-otp', { state: { email: formData.emailOrPhone.trim() } });
-      } else {
-        navigate(getNextOnboardingStep());
-      }
-      return;
-    }
-    if (['employer', 'company', 'recruiter'].includes(normalizedRole)) {
-      navigate('/employer/dashboard');
-    } else if (['admin', 'super_admin'].includes(normalizedRole)) {
-      navigate('/admin/dashboard');
-    } else if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(normalizedRole)) {
-      navigate('/dashboard');
-    } else {
-      navigate('/');
-    }
   };
 
   // Input Handlers
@@ -139,6 +122,18 @@ const Login = () => {
         validateStatus: () => true,
       });
       const { data } = res;
+
+      if (data.code === 'ACCOUNT_NOT_FOUND') {
+        showInfo(data.message || 'No account is registered with this email yet. Please sign up first.');
+        navigate('/register', {
+          state: {
+            prefillEmail: formData.emailOrPhone.trim().toLowerCase(),
+            prefillPassword: formData.password,
+            smartRedirect: true,
+          },
+        });
+        return;
+      }
 
       if (res.status === 403 && data.requires_verification) {
         navigate('/verify-otp', {
@@ -167,7 +162,10 @@ const Login = () => {
         return;
       }
 
-      if (!res.ok) throw new Error(data.message || data.error || 'Unable to send login OTP.');
+      if (res.status < 200 || res.status >= 300) {
+        showError(data.message || data.error || 'Unable to send login OTP.');
+        return;
+      }
       if (data.requires_otp || data.success) {
         navigate('/verify-otp', {
           state: {
@@ -184,6 +182,7 @@ const Login = () => {
         }
         return;
       }
+      showError(data.message || data.error || 'Unable to send login OTP.');
     } catch (error) {
       showError(error.response
         ? error.response.data?.message || 'Unable to sign in. Please try again.'
@@ -197,7 +196,7 @@ const Login = () => {
     <div className="auth-page-typography min-h-screen w-full bg-brand-soft bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] bg-size-[16px_16px] flex flex-col items-center justify-center gap-8 p-3 sm:p-4 md:p-6 lg:p-8 font-sans overflow-x-hidden">
 
       {/* Responsive Centered Card Container */}
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300">
+      <div className={`w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300 ${isSmartRedirect ? 'smart-redirect-enter' : ''}`}>
 
         {/* LEFT SIDE: Info Section (Hidden on ultra-small landscape or scaled smoothly) */}
         <div className="md:col-span-5 auth-brand-gradient p-4 sm:p-5 md:p-6 lg:p-7 flex flex-col justify-between relative overflow-hidden">
@@ -254,7 +253,7 @@ const Login = () => {
                   value={formData.emailOrPhone}
                   onChange={(value) => handleChange({ target: { name: 'emailOrPhone', value } })}
                   error={errors.emailOrPhone}
-                  inputClassName="w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all"
+                  inputClassName={`w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.email ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''}`}
                 />
               </div>
 
@@ -274,7 +273,7 @@ const Login = () => {
                     onChange={handleChange}
                     spellCheck={false}
                     placeholder="••••••••"
-                    className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
+                    className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                       }`}
                   />
                   <button

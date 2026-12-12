@@ -13,7 +13,6 @@ import {
   Mail,
   Maximize2,
   Settings,
-  ShieldCheck,
   Target,
   UserCircle,
   Users,
@@ -43,6 +42,7 @@ import LogoutFlowModals from "../components/LogoutFlowModals";
 import TelegramConnectCard from "../components/TelegramConnectCard";
 import useNotificationSound from "../hooks/useNotificationSound";
 import { getMetricCardClassName, metricCardIconClassName } from "../components/dashboard/metricCardStyles";
+import logoImage from "./images/logo1.png";
 
 const tabs = [
   ["overview", "/admin/dashboard", "Dashboard", BarChart3],
@@ -356,24 +356,24 @@ function AdminDashboard() {
   return (
     <div className="admin-shell min-h-screen bg-[#f8fafc] text-slate-900 lg:flex">
       {sidebarOpen && <button type="button" aria-label="Close admin navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" />}
-      <aside className={`admin-sidebar fixed inset-y-0 left-0 z-50 h-dvh w-72 max-w-[85vw] shrink-0 overflow-y-auto border-r border-slate-200/90 bg-white text-slate-900 shadow-xl transition-transform lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:min-h-screen lg:w-64 lg:max-w-none lg:translate-x-0 lg:shadow-none ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="p-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-            <div className="rounded-xl border border-sky-100 bg-sky-50 p-2.5 text-sky-700">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-black text-slate-900">Job Matching Platform</p>
-              <p className="text-xs text-slate-500">Admin workspace</p>
-            </div>
+      <aside className={`admin-sidebar fixed inset-y-0 left-0 z-50 flex h-dvh w-72 max-w-[85vw] shrink-0 flex-col overflow-hidden border-r border-slate-200/90 bg-white text-slate-900 shadow-xl transition-transform lg:z-20 lg:h-screen lg:min-h-screen lg:w-64 lg:max-w-none lg:translate-x-0 lg:shadow-none ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        <div className="flex min-h-0 flex-1 flex-col p-5">
+          <div className="flex shrink-0 items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-sky-200 bg-white shadow-sm ring-2 ring-sky-100">
+                <img src={logoImage} alt="AI Job Matching" className="h-full w-full object-cover" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-[15px] font-black text-slate-900">Admin Workspace</p>
+                <p className="text-xs text-slate-500">Job Matching Platform</p>
+              </div>
             </div>
             <button type="button" aria-label="Close admin navigation" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden">
               <X className="h-5 w-5" />
             </button>
           </div>
           <nav
-            className="admin-nav mt-8 grid grid-cols-1 gap-1"
+            className="admin-nav mt-8 min-h-0 flex-1 grid grid-cols-1 content-start gap-1 overflow-y-auto"
             aria-label="Admin sections"
           >
             {tabs.map(([id, path, label, Icon]) => (
@@ -381,10 +381,10 @@ function AdminDashboard() {
                 key={id}
                 type="button"
                 onClick={() => { setSidebarOpen(false); go(path); }}
-                className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-all ${activeTab === id ? "border-sky-100 bg-sky-50 font-bold text-sky-700 shadow-xs" : "border-transparent font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"}`}
+                className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-bold transition-all ${activeTab === id ? "border-sky-100 bg-sky-50 text-sky-700 shadow-xs" : "border-transparent text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"}`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{label}</span>
+                <span className="whitespace-nowrap">{label}</span>
                 {id === "messages" && newContactMessageCount > 0 && (
                   <span className="ml-auto rounded-full bg-sky-700 px-2 py-0.5 text-[10px] font-black text-white">
                     {newContactMessageCount > 99 ? "99+" : newContactMessageCount}
@@ -394,8 +394,19 @@ function AdminDashboard() {
             ))}
           </nav>
         </div>
+        <div className="shrink-0 border-t border-slate-100 p-5 pt-3">
+          <button
+            type="button"
+            aria-label="Logout"
+            onClick={() => { setSidebarOpen(false); handleLogout(); }}
+            className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[15px] font-bold text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            <span>Logout</span>
+          </button>
+        </div>
       </aside>
-      <main className="admin-main min-w-0 grow px-4 pb-8 sm:px-6 lg:px-10">
+      <main className="admin-main min-w-0 grow px-4 pb-8 sm:px-6 lg:ml-64 lg:h-screen lg:overflow-y-auto lg:scroll-smooth lg:px-10">
         <header className="-mx-4 mb-8 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-sm sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
           <div className="flex items-center gap-4">
             <button type="button" aria-label={sidebarOpen ? "Close admin navigation" : "Open admin navigation"} onClick={() => setSidebarOpen((open) => !open)} className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-blue-700 lg:hidden">
@@ -503,7 +514,7 @@ function AdminDashboard() {
         </header>
         {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
           <>
-            <p className="text-xs font-bold uppercase tracking-widest text-blue-600">
+            <p className="text-xs font-bold  tracking-widest text-blue-600">
               {tabs.find(([id]) => id === activeTab)?.[2]}
             </p>
             <h1 className="mt-2 text-3xl font-black tracking-tight">{tabs.find(([id]) => id === activeTab)?.[2]}</h1>
@@ -529,7 +540,7 @@ function AdminDashboard() {
                   onClick={() => go(path)}
                   className="group cursor-pointer rounded-2xl border border-slate-100/90 bg-white p-7 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-lg"
                 >
-                  <p className="text-xs font-bold uppercase tracking-widest text-blue-600">
+                  <p className="text-xs font-bold  tracking-widest text-blue-600">
                     {index}
                   </p>
                   <p className="my-2.5 text-3xl font-black tracking-tight text-slate-900 lg:text-4xl">
@@ -548,7 +559,7 @@ function AdminDashboard() {
               ))}
             </div>
             <section className="mt-10 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-              <p className="text-xs font-bold uppercase tracking-widest text-blue-600">
+              <p className="text-xs font-bold  tracking-widest text-blue-600">
                 Pipeline overview
               </p>
               <h2 className="mt-2 text-2xl font-black">
@@ -598,7 +609,7 @@ function AdminDashboard() {
                 </div>
                 <div className="mt-5 overflow-x-auto">
                   <table className="w-full min-w-[680px] text-left text-sm">
-                    <thead className="border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                    <thead className="border-b border-slate-100 text-[10px] font-bold  tracking-widest text-slate-400">
                       <tr>
                         <th className="py-3">Candidate</th>
                         <th className="py-3">Role &amp; Company</th>
@@ -879,7 +890,7 @@ function AdminOverview({ stats, overview, go, adminName }) {
           <section className={`rounded-2xl border p-5 shadow-sm ${pendingJobs.length ? "border-amber-200 bg-amber-50/70" : "border-emerald-200 bg-emerald-50/60"}`}>
             <div className="flex items-start gap-3">
               <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${pendingJobs.length ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>{pendingJobs.length ? <Clock3 className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}</span>
-              <div className="min-w-0 flex-1"><p className={`text-xs font-bold uppercase tracking-wide ${pendingJobs.length ? "text-amber-800" : "text-emerald-800"}`}>Pending actions</p><h2 className="mt-1 font-black text-slate-900">{pendingJobs.length ? `${pendingJobs.length} job${pendingJobs.length === 1 ? "" : "s"} need review` : "All caught up"}</h2><p className="mt-1 text-sm text-slate-600">{pendingJobs.length ? "Review new listings before they go live." : "No jobs pending review right now."}</p>{pendingJobs.length > 0 && <button type="button" onClick={() => go("/admin/jobs?status=pending")} className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-amber-900 hover:underline">Open review queue <ArrowUpRight className="h-4 w-4" /></button>}</div>
+              <div className="min-w-0 flex-1"><p className={`text-xs font-bold  tracking-wide ${pendingJobs.length ? "text-amber-800" : "text-emerald-800"}`}>Pending actions</p><h2 className="mt-1 font-black text-slate-900">{pendingJobs.length ? `${pendingJobs.length} job${pendingJobs.length === 1 ? "" : "s"} need review` : "All caught up"}</h2><p className="mt-1 text-sm text-slate-600">{pendingJobs.length ? "Review new listings before they go live." : "No jobs pending review right now."}</p>{pendingJobs.length > 0 && <button type="button" onClick={() => go("/admin/jobs?status=pending")} className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-amber-900 hover:underline">Open review queue <ArrowUpRight className="h-4 w-4" /></button>}</div>
             </div>
           </section>
         </div>
@@ -896,7 +907,7 @@ function AdminOverview({ stats, overview, go, adminName }) {
 
         <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex items-center justify-between gap-3 p-5"><div><h2 className="text-base font-black text-slate-900">Latest job listings</h2><p className="mt-1 text-sm text-slate-500">Recently submitted opportunities</p></div><button type="button" onClick={() => go("/admin/jobs")} className="shrink-0 text-xs font-bold text-blue-700 hover:text-blue-900">Manage jobs</button></div>
-          {recentJobs.length ? <div className="overflow-x-auto"><table className="w-full min-w-[610px] text-left text-sm"><thead className="border-y border-slate-100 bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Job</th><th className="px-4 py-3">Location</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right"> </th></tr></thead><tbody className="divide-y divide-slate-100">{recentJobs.map((job) => {
+          {recentJobs.length ? <div className="overflow-x-auto"><table className="w-full min-w-[610px] text-left text-sm"><thead className="border-y border-slate-100 bg-slate-50 text-[10px] font-bold  tracking-wide text-slate-500"><tr><th className="px-4 py-3">Job</th><th className="px-4 py-3">Location</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right"> </th></tr></thead><tbody className="divide-y divide-slate-100">{recentJobs.map((job) => {
             const status = String(job.status || "pending").toLowerCase();
             const isActive = ["active", "published"].includes(status);
             const isPending = isPendingJob(job);
@@ -1122,7 +1133,7 @@ function AdminModule({ tab, overview, go }) {
       )}
       <div className="mt-8 overflow-x-auto rounded-2xl border border-slate-100 bg-white shadow-sm">
       <table className="w-full min-w-[680px] text-left text-sm">
-        <thead className="border-b border-slate-100 bg-slate-50 text-xs font-bold uppercase tracking-widest text-slate-500">
+        <thead className="border-b border-slate-100 bg-slate-50 text-xs font-bold  tracking-widest text-slate-500">
           <tr>
             <th className="p-4">Job Title</th>
             <th className="p-4">Company Name</th>
@@ -1232,7 +1243,7 @@ function AdminModule({ tab, overview, go }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-label="Job details">
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
-              <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">Job details</p><h2 className="mt-1 text-2xl font-black text-slate-900">{selectedJob.title || "Untitled job"}</h2><p className="mt-1 text-sm text-slate-500">{selectedJob.company_name || selectedJob.employer_name || "Employer"} · {selectedJob.location || "Location not provided"}</p></div>
+              <div><p className="text-xs font-bold  tracking-widest text-blue-600">Job details</p><h2 className="mt-1 text-2xl font-black text-slate-900">{selectedJob.title || "Untitled job"}</h2><p className="mt-1 text-sm text-slate-500">{selectedJob.company_name || selectedJob.employer_name || "Employer"} · {selectedJob.location || "Location not provided"}</p></div>
               <button type="button" onClick={() => setSelectedJob(null)} className="rounded-lg px-3 py-1 text-sm font-bold text-slate-500 hover:bg-slate-100">Close</button>
             </div>
             <div className="mt-6 grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Status</p><p className="mt-1 font-bold text-slate-900">{selectedJob.status || "Pending"}</p></div><div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Job type</p><p className="mt-1 font-bold text-slate-900">{selectedJob.job_type || selectedJob.type || "Not provided"}</p></div><div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Created</p><p className="mt-1 font-bold text-slate-900">{formatDate(selectedJob.created_at)}</p></div></div>
@@ -1279,14 +1290,14 @@ function AdminModule({ tab, overview, go }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-label="Employer profile details">
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl sm:p-8">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-5">
-              <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">Employer profile review</p><h2 className="mt-1 text-2xl font-black text-slate-900">{selectedCompany.company_name || "Unnamed employer"}</h2><p className="mt-1 text-sm text-slate-500">{selectedCompany.industry || "Industry not provided"} · {selectedCompany.location || "Location not provided"}</p></div>
+              <div><p className="text-xs font-bold  tracking-widest text-blue-600">Employer profile review</p><h2 className="mt-1 text-2xl font-black text-slate-900">{selectedCompany.company_name || "Unnamed employer"}</h2><p className="mt-1 text-sm text-slate-500">{selectedCompany.industry || "Industry not provided"} · {selectedCompany.location || "Location not provided"}</p></div>
               <button type="button" onClick={() => setSelectedCompany(null)} className="rounded-lg px-3 py-1 text-sm font-bold text-slate-500 hover:bg-slate-100">Close</button>
             </div>
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
-              {[['Representative', selectedCompany.rep_name], ['Email', selectedCompany.rep_email], ['Phone', selectedCompany.rep_phone], ['TIN', selectedCompany.tin_number], ['Trade license / registration number', selectedCompany.trade_license_number], ['License document', selectedCompany.trade_license_url], ['Website', selectedCompany.website], ['Hiring volume', selectedCompany.hiring_volume], ['Verification', selectedCompany.verification_status], ['Submitted', formatDate(selectedCompany.created_at)]].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-4"><p className="text-xs font-bold uppercase tracking-wider text-slate-400">{label}</p><p className="mt-1 break-words text-sm font-semibold text-slate-800">{label === 'License document' && value ? <a href={value} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open license document</a> : value || 'Not provided'}</p></div>)}
+              {[['Representative', selectedCompany.rep_name], ['Email', selectedCompany.rep_email], ['Phone', selectedCompany.rep_phone], ['TIN', selectedCompany.tin_number], ['Trade license / registration number', selectedCompany.trade_license_number], ['License document', selectedCompany.trade_license_url], ['Website', selectedCompany.website], ['Hiring volume', selectedCompany.hiring_volume], ['Verification', selectedCompany.verification_status], ['Submitted', formatDate(selectedCompany.created_at)]].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-4"><p className="text-xs font-bold  tracking-wider text-slate-400">{label}</p><p className="mt-1 break-words text-sm font-semibold text-slate-800">{label === 'License document' && value ? <a href={value} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open license document</a> : value || 'Not provided'}</p></div>)}
             </div>
             {!hasCompanyVerificationDocuments(selectedCompany) && <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Approval is unavailable until a TIN and trade license number or document are submitted.</p>}
-            <div className="mt-5 rounded-xl border border-slate-100 p-4"><p className="text-xs font-bold uppercase tracking-wider text-slate-400">Additional information</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selectedCompany.profile_description || 'No additional information provided.'}</p></div>
+            <div className="mt-5 rounded-xl border border-slate-100 p-4"><p className="text-xs font-bold  tracking-wider text-slate-400">Additional information</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selectedCompany.profile_description || 'No additional information provided.'}</p></div>
           </div>
         </div>
       )}
@@ -1295,7 +1306,7 @@ function AdminModule({ tab, overview, go }) {
           <div className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-widest text-blue-600">Notification details</p>
+                <p className="text-xs font-bold  tracking-widest text-blue-600">Notification details</p>
                 <h2 id="admin-notification-title" className="mt-1 text-xl font-black text-slate-900">{selectedNotification.title || 'Notification'}</h2>
               </div>
               <button type="button" onClick={() => setSelectedNotification(null)} className="rounded-lg px-3 py-1 text-sm font-bold text-slate-500 hover:bg-slate-100">Close</button>
@@ -1309,7 +1320,7 @@ function AdminModule({ tab, overview, go }) {
               {selectedNotification.related_application_id && <div className="rounded-xl bg-slate-50 p-3"><dt className="text-xs text-slate-500">Related application</dt><dd className="mt-1 text-sm font-bold text-slate-800">#{selectedNotification.related_application_id}</dd></div>}
             </dl>
             <div className="mt-4 rounded-xl border border-slate-100 p-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Message</p>
+              <p className="text-xs font-bold  tracking-wider text-slate-500">Message</p>
               <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{selectedNotification.message || 'No message provided.'}</p>
             </div>
           </div>

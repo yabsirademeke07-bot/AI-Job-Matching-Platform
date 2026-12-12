@@ -178,7 +178,7 @@ export default function MyProfile() {
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--brand-deep)]">
+            <p className="text-xs font-bold  tracking-wider text-[var(--brand-deep)]">
               Candidate workspace
             </p>
             <h1 className="mt-1 text-3xl font-black text-slate-900">

@@ -258,19 +258,10 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
   };
 
   const handleSkipAction = async () => {
-    const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
-    const updatedUser = { ...currentUser, onboardingCvUploaded: false, cvSkipped: true, cv_status: 'skipped', onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile', profileCompleted: false };
-    localStorage.setItem('user', JSON.stringify(updatedUser));
-    localStorage.setItem('activeSeekerProfile', JSON.stringify({ ...(JSON.parse(localStorage.getItem('activeSeekerProfile') || '{}')), verified: false, cvStatus: 'skipped', cv_status: 'skipped' }));
-    localStorage.setItem('cv_skipped', 'true');
-    localStorage.setItem('onboarding_step', 'personal_info');
-    localStorage.removeItem('pending_cv_data');
-    localStorage.removeItem('candidateProfile');
-    localStorage.removeItem('cvUploaded');
-
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_BASE_URL}/seeker/onboarding-step`, {
+      if (!token) throw new Error('Please sign in again before continuing.');
+      const response = await fetch(`${API_BASE_URL}/seeker/onboarding-step`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -278,11 +269,37 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
         },
         body: JSON.stringify({ cv_skipped: true, cv_status: 'skipped', onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile' }),
       });
-      const status = await fetch(`${API_BASE_URL}/seeker/profile-status`, { headers: { Authorization: `Bearer ${token}` } });
-      const persisted = await status.json().catch(() => ({}));
-      localStorage.setItem('user', JSON.stringify({ ...updatedUser, ...persisted }));
+      const persisted = await response.json().catch(() => ({}));
+      if (!response.ok || !persisted.success || !persisted.onboardingState) {
+        throw new Error(persisted.message || 'Unable to save your onboarding progress. Please try again.');
+      }
+
+      const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
+      const updatedUser = {
+        ...currentUser,
+        onboardingCvUploaded: persisted.onboardingState.cvCompleted,
+        cvSkipped: persisted.onboardingState.cvSkipped,
+        cv_status: persisted.cv_status,
+        onboarding_step: persisted.onboardingState.step,
+        onboarding_step_completed: persisted.onboardingState.profileCompleted ? 'completed' : 'manual_profile',
+        onboardingState: persisted.onboardingState,
+      };
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      localStorage.setItem('activeSeekerProfile', JSON.stringify({
+        ...(JSON.parse(localStorage.getItem('activeSeekerProfile') || '{}')),
+        verified: false,
+        cvStatus: 'skipped',
+        cv_status: 'skipped',
+      }));
+      localStorage.setItem('cv_skipped', 'true');
+      localStorage.setItem('onboarding_step', persisted.onboardingState.step);
+      localStorage.removeItem('pending_cv_data');
+      localStorage.removeItem('candidateProfile');
+      localStorage.removeItem('cvUploaded');
     } catch (err) {
-      console.error('Failed to sync step to db:', err);
+      setValidationNotice(err.message || 'Unable to save your onboarding progress. Please try again.');
+      scrollCvFeedback('error');
+      return;
     }
 
     if (onSkip) {

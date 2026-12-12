@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast.js';
@@ -14,7 +14,15 @@ const Register = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { setSession, logout } = useAuth();
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showInfo } = useToast();
+  const [isSmartRedirect] = useState(() => location.state?.smartRedirect === true);
+  const [highlightedPrefill, setHighlightedPrefill] = useState(() => ({
+    email: Boolean(location.state?.smartRedirect && location.state?.prefillEmail),
+    password: Boolean(location.state?.smartRedirect && location.state?.prefillPassword),
+  }));
+  const fullNameInputRef = useRef(null);
+  const prefillEmail = location.state?.prefillEmail || location.state?.email || '';
+  const prefillPassword = location.state?.prefillPassword || '';
 
   // Role selection is handled by its own route after email verification.
   const step = 1;
@@ -22,11 +30,41 @@ const Register = () => {
   // Form State (Phone Number Removed)
   const [formData, setFormData] = useState({
     fullName: '',
-    email: location.state?.email || '',
-    password: '',
-    confirmPassword: '',
+    email: prefillEmail,
+    password: prefillPassword,
+    confirmPassword: prefillPassword,
     role: '' // 'jobseeker' or 'employer'
   });
+
+  useEffect(() => {
+    if (location.state?.prefillEmail || location.state?.prefillPassword) {
+      fullNameInputRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setHighlightedPrefill({ email: false, password: false }), 2000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  useEffect(() => {
+    const state = location.state;
+    if (!state || (!Object.prototype.hasOwnProperty.call(state, 'prefillEmail')
+      && !Object.prototype.hasOwnProperty.call(state, 'prefillPassword')
+      && !Object.prototype.hasOwnProperty.call(state, 'smartRedirect'))) return;
+
+    const remainingState = Object.fromEntries(
+      Object.entries(state).filter(([key]) => !['prefillEmail', 'prefillPassword', 'smartRedirect'].includes(key)),
+    );
+    navigate({
+      pathname: location.pathname,
+      search: location.search,
+      hash: location.hash,
+    }, {
+      replace: true,
+      state: Object.keys(remainingState).length ? remainingState : null,
+    });
+  }, [location.hash, location.pathname, location.search, location.state, navigate]);
 
   // UI States
   const [showPassword, setShowPassword] = useState(false);
@@ -104,7 +142,7 @@ const Register = () => {
         password: formData.password,
         role: formData.role || 'job_seeker',
       });
-      const configuredSignupUrl = `${API_URL.replace(/\/$/, '')}/auth/signup`;
+      const configuredSignupUrl = `${API_URL.replace(/\/$/, '')}/auth/register`;
       let response;
       try {
         response = await fetch(configuredSignupUrl, {
@@ -113,8 +151,8 @@ const Register = () => {
           body: signupPayload,
         });
       } catch (requestError) {
-        if (configuredSignupUrl === '/api/auth/signup') throw requestError;
-        response = await fetch('/api/auth/signup', {
+        if (configuredSignupUrl === '/api/auth/register') throw requestError;
+        response = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: signupPayload,
@@ -133,10 +171,25 @@ const Register = () => {
         if (Object.keys(fieldErrors).length > 0) {
           setErrors((currentErrors) => ({ ...currentErrors, ...fieldErrors }));
         }
-        if (response.status === 409 && data.isAlreadyVerified) {
+        if (data.code === 'EMAIL_ALREADY_REGISTERED') {
+          showInfo(data.message || 'You are already registered with this email. Please log in to continue.');
           navigate('/login', {
-            replace: true,
-            state: { message: 'This email is already registered. Please log in.' },
+            state: {
+              prefillEmail: formData.email.trim().toLowerCase(),
+              prefillPassword: formData.password,
+              smartRedirect: true,
+            },
+          });
+          return;
+        }
+        if (response.status === 409 && data.isAlreadyVerified) {
+          showInfo('You are already registered with this email. Please log in to continue.');
+          navigate('/login', {
+            state: {
+              prefillEmail: formData.email.trim().toLowerCase(),
+              prefillPassword: formData.password,
+              smartRedirect: true,
+            },
           });
           return;
         }
@@ -213,7 +266,7 @@ const Register = () => {
 
   return (
     <div className="auth-page-typography min-h-screen w-full bg-brand-soft bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] bg-size-[16px_16px] flex flex-col items-center justify-center gap-8 p-3 sm:p-4 md:p-6 lg:p-8 font-sans overflow-x-hidden">
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300">
+      <div className={`w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl bg-white border border-slate-300 ${isSmartRedirect ? 'smart-redirect-enter' : ''}`}>
 
         {/* LEFT SIDE: Info Section */}
         <div className="md:col-span-5 auth-brand-gradient p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
@@ -224,7 +277,7 @@ const Register = () => {
                 <h3 className="text-white text-xs sm:text-sm lg:text-base font-black italic leading-none tracking-tight whitespace-nowrap">
                   JOB MATCHING
                 </h3>
-                <p className="mt-0.5 text-[9px] sm:text-[10px] md:text-xs font-bold italic uppercase tracking-widest text-white/80 whitespace-nowrap">Smart Career Platform</p>
+                <p className="mt-0.5 text-[9px] sm:text-[10px] md:text-xs font-bold italic  tracking-widest text-white/80 whitespace-nowrap">Smart Career Platform</p>
               </div>
             </div>
           </div>
@@ -264,6 +317,7 @@ const Register = () => {
                     <input
                       type="text"
                       name="fullName"
+                      ref={fullNameInputRef}
                       value={formData.fullName}
                       onChange={handleChange}
                       spellCheck={false}
@@ -285,7 +339,7 @@ const Register = () => {
                     onChange={(value) => handleChange({ target: { name: 'email', value } })}
                     error={errors.email}
                     suggestion={emailSuggestion}
-                    inputClassName="w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all"
+                    inputClassName={`w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.email ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''}`}
                   />
                 </div>
 
@@ -303,7 +357,7 @@ const Register = () => {
                       onChange={handleChange}
                       spellCheck={false}
                       placeholder="At least 6 characters"
-                      className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
+                      className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
                     />
                     <button
@@ -331,7 +385,7 @@ const Register = () => {
                       onChange={handleChange}
                       spellCheck={false}
                       placeholder="Repeat password"
-                      className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.confirmPassword ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
+                      className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.confirmPassword ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
                     />
                     <button
@@ -349,7 +403,7 @@ const Register = () => {
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="w-full py-3.5 sm:py-4 px-6 brand-gradient hover:opacity-90 text-white rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-3 transition-all duration-200 shadow-lg shadow-[#56a2d8]/25 active:scale-[0.98] cursor-pointer mt-6 disabled:opacity-70 disabled:cursor-not-allowed"
+                  className="w-full py-3.5 sm:py-4 px-6 brand-gradient hover:opacity-90 text-white rounded-xl font-extrabold text-xs sm:text-sm  tracking-wider flex items-center justify-center gap-3 transition-all duration-200 shadow-lg shadow-[#56a2d8]/25 active:scale-[0.98] cursor-pointer mt-6 disabled:opacity-70 disabled:cursor-not-allowed"
                 >
                   {isLoading ? (
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -366,7 +420,7 @@ const Register = () => {
               <div className="mt-8 border-t border-slate-200 pt-6">
                 <div className="mb-5 flex items-center justify-center gap-3">
                   <div className="w-full border-t border-slate-200" />
-                  <span className="shrink-0 text-sm font-bold uppercase tracking-widest text-slate-500">OR</span>
+                  <span className="shrink-0 text-sm font-bold  tracking-widest text-slate-500">OR</span>
                   <div className="w-full border-t border-slate-200" />
                 </div>
                 <div className="flex flex-col gap-3">

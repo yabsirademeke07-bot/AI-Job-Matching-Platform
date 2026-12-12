@@ -4,7 +4,7 @@ import api from '../services/api';
 import { getPendingApplication } from '../utils/applicationFlow';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast.js';
-import { resolveUserRole } from '../utils/authSession';
+import { getUserDestination } from '../utils/authSession';
 import { RefreshCw } from 'lucide-react';
 import logoImage from '../pages/images/logo1.png';
 
@@ -100,14 +100,21 @@ const OtpVerification = () => {
       localStorage.removeItem('pending_email');
       const verifiedUser = {
         ...data.user,
+        auth_provider: data.user.auth_provider || 'password',
         onboardingRoleSelected: data.user.onboardingRoleSelected ?? false,
         onboardingCvUploaded: data.user.has_cv ?? false,
         onboardingProfileCompleted: data.user.onboardingProfileCompleted ?? false,
       };
       setSession({ token: data.token, user: verifiedUser });
 
-      if (['admin', 'super_admin'].includes(resolveUserRole(verifiedUser))) {
-        navigate(data.redirect_to || '/admin/dashboard', { replace: true });
+      if (otpPurpose === 'login') {
+        navigate(data.onboardingState?.route || verifiedUser.onboardingState?.route || getUserDestination(verifiedUser), { replace: true });
+        return;
+      }
+
+      const initialDestination = data.onboardingState?.route || data.redirect_to || verifiedUser.onboardingState?.route;
+      if (initialDestination && initialDestination !== '/select-role') {
+        navigate(initialDestination, { replace: true });
         return;
       }
 
@@ -154,7 +161,7 @@ const OtpVerification = () => {
               </div>
               <div className="min-w-0">
                 <h3 className="whitespace-nowrap text-xs font-black italic leading-none tracking-tight text-white sm:text-sm">JOB MATCHING</h3>
-                <p className="mt-1 whitespace-nowrap text-[9px] font-bold italic uppercase tracking-wider text-white/80 sm:text-[10px]">Smart Career Platform</p>
+                <p className="mt-1 whitespace-nowrap text-[9px] font-bold italic  tracking-wider text-white/80 sm:text-[10px]">Smart Career Platform</p>
               </div>
             </div>
           </div>
@@ -174,7 +181,7 @@ const OtpVerification = () => {
                 Didn't receive the code? <button type="button" onClick={handleResendOtp} className="inline-flex items-center gap-1.5 font-bold italic text-red-600 hover:text-red-800 hover:underline"><RefreshCw className="h-3.5 w-3.5" /> Resend OTP</button>
               </span>
             )}
-          </div><button type="submit" disabled={loading} className="w-full rounded-xl bg-[var(--brand-primary)] px-6 py-3.5 text-xs font-extrabold uppercase tracking-wider text-white shadow-lg shadow-blue-500/25 transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-70 sm:py-4">{loading ? 'Verifying...' : 'Verify Code'}</button>
+          </div><button type="submit" disabled={loading} className="w-full rounded-xl bg-[var(--brand-primary)] px-6 py-3.5 text-xs font-extrabold  tracking-wider text-white shadow-lg shadow-blue-500/25 transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-70 sm:py-4">{loading ? 'Verifying...' : 'Verify Code'}</button>
           </form>
         </div>
       </div>

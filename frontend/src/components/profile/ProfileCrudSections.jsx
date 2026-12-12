@@ -32,7 +32,7 @@ export function EducationSection({ items = [], onAdd, onEdit, onDelete }) {
                   {item.degree || 'Degree or qualification'}
                 </h3>
                 {item.gpa && (
-                  <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                  <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold  tracking-wide text-slate-600">
                     GPA {item.gpa}
                   </span>
                 )}
