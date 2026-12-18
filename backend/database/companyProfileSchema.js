@@ -428,7 +428,7 @@ async function migrateVerificationRequests(db) {
   }
 
   const latest = (columnName) => (
-    requestColumns.has(columnName) ? `request.\`${columnName}\`` : 'NULL'
+    requestColumns.has(columnName) ? `latest.\`${columnName}\`` : 'NULL'
   );
   await db.execute(
     `UPDATE company_profiles cp

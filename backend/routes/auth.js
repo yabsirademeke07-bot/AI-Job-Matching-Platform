@@ -342,12 +342,35 @@ router.post(['/signup', '/register'], validateSignUp, async (req, res) => {
     await connection.beginTransaction();
 
     const [existingUsers] = await connection.execute(
-      'SELECT id FROM users WHERE email = ? FOR UPDATE',
+      'SELECT id, password, is_verified, is_active FROM users WHERE email = ? FOR UPDATE',
       [cleanEmail]
     );
 
     if (existingUsers.length > 0) {
+      const existingUser = existingUsers[0];
       await connection.rollback();
+      connection.release();
+      connection = null;
+      const passwordMatches = existingUser.password
+        && await bcrypt.compare(password, existingUser.password);
+      if (!existingUser.is_verified && existingUser.is_active && passwordMatches) {
+        await issueOtp({
+          dbClient: db,
+          email: cleanEmail,
+          purpose: 'registration',
+        });
+        const onboardingState = await getOnboardingState(db, existingUser.id);
+        return res.status(200).json({
+          success: true,
+          requiresVerification: true,
+          requires_otp: true,
+          email: cleanEmail,
+          userId: existingUser.id,
+          onboardingState,
+          emailDelivered: true,
+          message: 'Your account is awaiting verification. A new verification code has been sent to your email.',
+        });
+      }
       return res.status(409).json({
         success: false,
         code: 'EMAIL_ALREADY_REGISTERED',

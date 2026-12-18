@@ -25,7 +25,6 @@ const Login = () => {
   const [isSmartRedirect] = useState(() => location.state?.smartRedirect === true);
   const [highlightedPrefill, setHighlightedPrefill] = useState(() => ({
     email: Boolean(location.state?.smartRedirect && location.state?.prefillEmail),
-    password: Boolean(location.state?.smartRedirect && location.state?.prefillPassword),
   }));
   const authError = new URLSearchParams(location.search).get('error');
   const authErrorMessages = {
@@ -64,11 +63,11 @@ const Login = () => {
   // Form State
   const [formData, setFormData] = useState({
     emailOrPhone: location.state?.prefillEmail || location.state?.email || '',
-    password: location.state?.prefillPassword || '',
+    password: '',
   });
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => setHighlightedPrefill({ email: false, password: false }), 2000);
+    const timeout = window.setTimeout(() => setHighlightedPrefill({ email: false }), 2000);
     return () => window.clearTimeout(timeout);
   }, []);
 
@@ -153,7 +152,6 @@ const Login = () => {
         navigate('/register', {
           state: {
             prefillEmail: formData.emailOrPhone.trim().toLowerCase(),
-            prefillPassword: formData.password,
             smartRedirect: true,
           },
         });
@@ -283,9 +281,10 @@ const Login = () => {
                     name="password"
                     value={formData.password}
                     onChange={handleChange}
+                    autoComplete="current-password"
                     spellCheck={false}
                     placeholder="••••••••"
-                    className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
+                    className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                       }`}
                   />
                   <button

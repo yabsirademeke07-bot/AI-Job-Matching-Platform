@@ -597,6 +597,25 @@ const ensureDatabaseSchema = async () => {
     console.warn('Activity log migration skipped:', error.message);
   }
 
+  const compatibleJobColumns = [
+    ['work_address', 'VARCHAR(255) NULL'],
+    ['sub_sectors', 'TEXT NULL'],
+    ['state_province', 'VARCHAR(100) NULL'],
+    ['is_salary_negotiable', 'BOOLEAN DEFAULT TRUE'],
+    ['vacancies', 'INT NOT NULL DEFAULT 1'],
+    ['education_qualification', "VARCHAR(100) NOT NULL DEFAULT 'Bachelor''s Degree'"],
+    ['benefits', 'TEXT NULL'],
+    ['is_featured', 'BOOLEAN DEFAULT FALSE'],
+    ['featured_until', 'DATETIME NULL'],
+    ['is_active', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+    ['view_count', 'INT DEFAULT 0'],
+    ['application_count', 'INT DEFAULT 0'],
+    ['closed_at', 'TIMESTAMP NULL DEFAULT NULL'],
+  ];
+  for (const [columnName, columnDefinition] of compatibleJobColumns) {
+    await ensureJobColumn(columnName, columnDefinition);
+  }
+
   const requiredJobColumns = [
     'sector', 'sub_sectors', 'currency', 'education_qualification', 'salary_period',
     'is_salary_negotiable', 'deadline', 'state_province', 'status', 'is_active',
@@ -607,6 +626,23 @@ const ensureDatabaseSchema = async () => {
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jobs'`,
   );
   const availableJobColumns = new Set(jobColumns.map(({ COLUMN_NAME: name }) => name));
+  if (availableJobColumns.has('category')) {
+    await db.query(
+      `UPDATE jobs SET sector = COALESCE(NULLIF(TRIM(sector), ''), NULLIF(TRIM(category), ''), 'General')
+       WHERE sector IS NULL OR TRIM(sector) = ''`,
+    );
+  }
+  if (availableJobColumns.has('views_count')) {
+    await db.query(
+      'UPDATE jobs SET view_count = GREATEST(COALESCE(view_count, 0), COALESCE(views_count, 0))',
+    );
+  }
+  await db.query(
+    `UPDATE jobs SET is_active = TRUE
+     WHERE is_active = FALSE
+       AND LOWER(status) IN ('active', 'published')
+       AND (approval_status = 'approved' OR is_approved = TRUE)`,
+  );
   const missingJobColumns = requiredJobColumns.filter((column) => !availableJobColumns.has(column));
   if (missingJobColumns.length) {
     throw new Error(`The jobs table is missing required canonical columns: ${missingJobColumns.join(', ')}.`);
@@ -947,7 +983,7 @@ app.put('/api/seeker/profile', authenticateUser, async (req, res) => {
       : null;
   };
   const salaryMinimum = parseSalaryAmount(profile.expectedSalary ?? salaryRange?.[1] ?? profile.salaryExpectation);
-  const salaryMaximum = parseSalaryAmount(profile.expectedSalaryMax ?? salaryRange?.[2]);
+  const salaryMaximum = parseSalaryAmount(profile.expectedSalary ?? salaryRange?.[2]);
 
   const normalizeWorkSetup = (value) => {
     const normalized = String(value || 'hybrid').trim().toLowerCase();

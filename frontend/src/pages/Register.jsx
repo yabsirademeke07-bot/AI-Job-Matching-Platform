@@ -20,11 +20,9 @@ const Register = () => {
   const [isSmartRedirect] = useState(() => location.state?.smartRedirect === true);
   const [highlightedPrefill, setHighlightedPrefill] = useState(() => ({
     email: Boolean(location.state?.smartRedirect && location.state?.prefillEmail),
-    password: Boolean(location.state?.smartRedirect && location.state?.prefillPassword),
   }));
   const fullNameInputRef = useRef(null);
   const prefillEmail = location.state?.prefillEmail || location.state?.email || '';
-  const prefillPassword = location.state?.prefillPassword || '';
 
   // Role selection is handled by its own route after email verification.
   const step = 1;
@@ -33,19 +31,17 @@ const Register = () => {
   const [formData, setFormData] = useState({
     fullName: '',
     email: prefillEmail,
-    password: prefillPassword,
-    confirmPassword: prefillPassword,
+    password: '',
+    confirmPassword: '',
     role: '' // 'jobseeker' or 'employer'
   });
 
   useEffect(() => {
-    if (location.state?.prefillEmail || location.state?.prefillPassword) {
-      fullNameInputRef.current?.focus();
-    }
-  }, []);
+    if (prefillEmail) fullNameInputRef.current?.focus();
+  }, [prefillEmail]);
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => setHighlightedPrefill({ email: false, password: false }), 2000);
+    const timeout = window.setTimeout(() => setHighlightedPrefill({ email: false }), 2000);
     return () => window.clearTimeout(timeout);
   }, []);
 
@@ -81,13 +77,20 @@ const Register = () => {
   // Input Handlers
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormData((prev) => (
+      name === 'password'
+        ? { ...prev, password: value, confirmPassword: '' }
+        : { ...prev, [name]: value }
+    ));
     if (name === 'email') {
       const [localPart, domain] = value.trim().toLowerCase().split('@');
       const fixes = { 'gamil.com': 'gmail.com', 'gmial.com': 'gmail.com', 'gmail.con': 'gmail.com', 'gmail.co': 'gmail.com', 'yaho.com': 'yahoo.com', 'outlok.com': 'outlook.com' };
       setEmailSuggestion(localPart && fixes[domain] ? t('Did you mean {email}?', { email: `${localPart}@${fixes[domain]}` }) : '');
     }
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
+    if (name === 'password' && errors.confirmPassword) {
+      setErrors((prev) => ({ ...prev, confirmPassword: null }));
+    }
     if (apiError) setApiError('');
   };
 
@@ -178,7 +181,6 @@ const Register = () => {
           navigate('/login', {
             state: {
               prefillEmail: formData.email.trim().toLowerCase(),
-              prefillPassword: formData.password,
               smartRedirect: true,
             },
           });
@@ -189,7 +191,6 @@ const Register = () => {
           navigate('/login', {
             state: {
               prefillEmail: formData.email.trim().toLowerCase(),
-              prefillPassword: formData.password,
               smartRedirect: true,
             },
           });
@@ -357,6 +358,7 @@ const Register = () => {
                       name="password"
                       value={formData.password}
                       onChange={handleChange}
+                      autoComplete="new-password"
                       spellCheck={false}
                       placeholder={t('At least 6 characters')}
                       className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
@@ -386,6 +388,7 @@ const Register = () => {
                       name="confirmPassword"
                       value={formData.confirmPassword}
                       onChange={handleChange}
+                      autoComplete="new-password"
                       spellCheck={false}
                       placeholder={t('Repeat password')}
                       className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.confirmPassword ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'

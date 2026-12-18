@@ -20,10 +20,20 @@ const deliverOtpEmail = async (email, otpCode) => {
   try {
     await sendEmailOtp(email, otpCode);
   } catch (smtpError) {
-    console.error('OTP verification email delivery failed:', smtpError);
+    console.error('OTP verification email delivery failed:', {
+      code: smtpError.code,
+      message: smtpError.message,
+      responseCode: smtpError.responseCode,
+      command: smtpError.command,
+    });
+    const message = smtpError.code === 'SMTP_CONFIG_MISSING'
+      ? 'Email delivery is not configured. Set EMAIL_USER and EMAIL_APP_PASSWORD in backend/.env, then restart the backend.'
+      : smtpError.code === 'EAUTH'
+        ? 'The email provider rejected SMTP authentication. Check EMAIL_USER and your Google App Password in backend/.env.'
+        : 'The verification email could not be sent. Check the SMTP settings and backend logs, then try again.';
     throw createOtpError(
       'OTP_EMAIL_DELIVERY_FAILED',
-      'The verification email could not be sent. Please try again later.',
+      message,
       502
     );
   }

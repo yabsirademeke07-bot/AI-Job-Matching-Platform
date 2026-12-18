@@ -2,12 +2,23 @@ const nodemailer = require('nodemailer');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env'), override: true });
 
-const smtpUser = process.env.EMAIL_USER?.trim() || '';
-const smtpPassword = process.env.EMAIL_APP_PASSWORD?.replace(/\s+/g, '') || '';
+const isPlaceholder = (value) => /your[-_ ]|placeholder|example\.com|change[_ -]?this|enter.*(email|password)/i.test(value);
+const firstConfiguredValue = (...values) => values
+  .map((value) => String(value || '').trim())
+  .find((value) => value && !isPlaceholder(value)) || '';
+const smtpUser = firstConfiguredValue(
+  process.env.EMAIL_USER,
+  process.env.SMTP_USER,
+  process.env.GMAIL_USER,
+);
+const smtpPassword = firstConfiguredValue(
+  process.env.EMAIL_APP_PASSWORD,
+  process.env.EMAIL_PASS,
+  process.env.SMTP_PASS,
+).replace(/\s+/g, '');
 const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
 const smtpPort = Number(process.env.SMTP_PORT || 465);
 const smtpSecure = smtpPort === 465;
-const isPlaceholder = (value) => /your[-_ ]|placeholder|example\.com|change[_ -]?this|enter.*(email|password)/i.test(value);
 const smtpCredentialsConfigured = Boolean(smtpUser && smtpPassword);
 
 if (![465, 587].includes(smtpPort)) {
@@ -24,11 +35,7 @@ console.log('[OTP EMAIL CONFIG]', {
 
 if (!smtpCredentialsConfigured) {
   console.warn(
-    '[OTP EMAIL CONFIG] Gmail credentials are missing. Add EMAIL_USER and EMAIL_APP_PASSWORD in backend/.env before sending verification codes.'
-  );
-} else if (isPlaceholder(smtpUser) || isPlaceholder(smtpPassword)) {
-  console.warn(
-    '[OTP EMAIL CONFIG] Gmail credentials still contain placeholders. Replace them with the real sender address and Google App Password.'
+    '[OTP EMAIL CONFIG] Valid Gmail credentials are missing. Set EMAIL_USER and EMAIL_APP_PASSWORD in backend/.env before sending verification codes.'
   );
 }
 
