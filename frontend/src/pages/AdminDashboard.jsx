@@ -172,6 +172,7 @@ function AdminDashboard() {
   const { user, token, setSession, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const mainRef = useRef(null);
   const playNotificationSound = useNotificationSound();
   const activeTab =
     tabs.find(([id, path]) => path === location.pathname)?.[0] || "overview";
@@ -194,6 +195,17 @@ function AdminDashboard() {
   const [newContactMessageCount, setNewContactMessageCount] = useState(0);
   const [unreadAdminNotificationCount, setUnreadAdminNotificationCount] = useState(0);
   const previousUnreadCountsRef = useRef({ messages: null, notifications: null });
+
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    const overflowY = window.getComputedStyle(main).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && main.scrollHeight > main.clientHeight) {
+      main.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [activeTab, location.pathname]);
 
   useEffect(() => {
     let mounted = true;
@@ -431,7 +443,7 @@ function AdminDashboard() {
           </button>
         </div>
       </aside>
-      <main className="admin-main min-w-0 grow px-4 pb-8 sm:px-6 lg:ml-64 lg:px-10">
+      <main ref={mainRef} className="admin-main min-w-0 grow overflow-x-hidden px-4 pb-8 sm:px-6 lg:ml-64 lg:px-10">
         <header className="-mx-4 mb-8 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-sm sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
           <div className="flex items-center gap-4">
             <button type="button" aria-label={sidebarOpen ? "Close admin navigation" : "Open admin navigation"} onClick={() => setSidebarOpen((open) => !open)} className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-blue-700 lg:hidden">
@@ -542,25 +554,26 @@ function AdminDashboard() {
             </div>
           </div>
         </header>
-        {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
-          <>
-            <p className="text-xs font-bold  tracking-widest text-blue-600">
-              {tabs.find(([id]) => id === activeTab)?.[2]}
-            </p>
-            <h1 className="mt-2 text-3xl font-black tracking-tight">{tabs.find(([id]) => id === activeTab)?.[2]}</h1>
-            <p className="mt-2 text-sm text-slate-500">Manage and monitor this area of the SmartRecruit platform.</p>
-          </>
-        )}
-        {activeTab === "reports" && <AdminReports />}
-        {activeTab === "messages" && <AdminContactMessages />}
-        {activeTab === "activity" && <AdminActivityLog />}
-        {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
-          <AdminModule tab={activeTab} overview={overview} go={go} />
-        )}
-        {activeTab === "overview" && (
-          <AdminOverview stats={stats} overview={overview} go={go} adminName={user?.full_name || user?.name || "Admin"} />
-        )}
-        {activeTab === "__legacy_disabled__" && (
+        <div key={`${location.pathname}:${activeTab}`} className="dashboard-page-enter">
+          {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
+            <>
+              <p className="text-xs font-bold  tracking-widest text-blue-600">
+                {tabs.find(([id]) => id === activeTab)?.[2]}
+              </p>
+              <h1 className="mt-2 text-3xl font-black tracking-tight">{tabs.find(([id]) => id === activeTab)?.[2]}</h1>
+              <p className="mt-2 text-sm text-slate-500">Manage and monitor this area of the SmartRecruit platform.</p>
+            </>
+          )}
+          {activeTab === "reports" && <AdminReports />}
+          {activeTab === "messages" && <AdminContactMessages />}
+          {activeTab === "activity" && <AdminActivityLog />}
+          {activeTab !== "overview" && activeTab !== "reports" && activeTab !== "activity" && activeTab !== "messages" && (
+            <AdminModule tab={activeTab} overview={overview} go={go} />
+          )}
+          {activeTab === "overview" && (
+            <AdminOverview stats={stats} overview={overview} go={go} adminName={user?.full_name || user?.name || "Admin"} />
+          )}
+          {activeTab === "__legacy_disabled__" && (
           <>
             <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
               {cards.map(([index, value, title, subtitle, path]) => (
@@ -716,7 +729,8 @@ function AdminDashboard() {
               </section>
             </div>
           </>
-        )}
+          )}
+        </div>
       </main>
       {logoutOpen && <LogoutFlowModals
         user={logoutSession?.user}

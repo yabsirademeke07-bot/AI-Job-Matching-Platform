@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   LayoutDashboard,
@@ -67,10 +67,21 @@ export default function JobSeekerDashboard() {
   const { t } = useLanguage();
   const { user, token, setSession, logout } = useAuth();
   const location = useLocation();
+  const mainRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isSidebarHidden, setIsSidebarHidden] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutSession, setLogoutSession] = useState(null);
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    const overflowY = window.getComputedStyle(main).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && main.scrollHeight > main.clientHeight) {
+      main.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [location.pathname]);
   const summary = useResource(useCallback(() => getDashboardSummary(), []));
   const applications = useResource(
     useCallback(() => getRecentApplications(user?.id), [user?.id]),
@@ -236,7 +247,7 @@ export default function JobSeekerDashboard() {
           </button>
         </div>
       </aside>
-      <main className={`seeker-dashboard-main min-h-0 min-w-0 flex-1 bg-[#f8fafc] px-4 pt-0 pb-6 transition-[margin] duration-300 ease-in-out sm:px-6 lg:h-screen lg:overflow-y-auto lg:scroll-smooth lg:px-8 ${isSidebarHidden ? "lg:ml-0" : "lg:ml-64"}`}>
+      <main ref={mainRef} className={`seeker-dashboard-main min-h-0 min-w-0 flex-1 overflow-x-hidden bg-[#f8fafc] px-4 pt-0 pb-6 transition-[margin] duration-300 ease-in-out sm:px-6 lg:h-screen lg:overflow-y-auto lg:scroll-smooth lg:px-8 ${isSidebarHidden ? "lg:ml-0" : "lg:ml-64"}`}>
         <header className="seeker-dashboard-topbar sticky top-0 z-30 -mx-4 mb-6 flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
           <div className={`flex min-w-0 items-center gap-2 ${isSidebarHidden ? "flex" : "flex lg:hidden"}`}>
             <button
@@ -268,7 +279,7 @@ export default function JobSeekerDashboard() {
             </button>
           </div>
         </header>
-        <div className="mx-auto w-full max-w-7xl space-y-8">
+        <div key={location.pathname} className="dashboard-page-enter mx-auto w-full max-w-7xl space-y-8">
           <section
             className="dashboard-header-enter rounded-3xl border border-blue-100/80 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-6 shadow-sm sm:p-8"
             aria-labelledby="seeker-dashboard-title"

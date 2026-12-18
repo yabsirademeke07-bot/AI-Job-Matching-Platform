@@ -102,6 +102,29 @@ const stages = [
   ["summary", "AI Candidate Summary", Sparkles],
 ];
 
+const getEmployerStage = (pathname, search) => {
+  const requestedStage =
+    pathname.includes("/post-job") || pathname.endsWith("/jobs/new")
+      ? "post"
+      : pathname === "/employer/company-profile"
+        ? "profile"
+        : pathname === "/employer/reviews"
+          ? "reviews"
+      : pathname === "/employer/ai-matching"
+        ? "matching"
+        : pathname.includes("/applicants") ||
+            pathname.includes("/applications") ||
+            pathname.includes("/candidates")
+          ? "applications"
+          : pathname.includes("/messages")
+            ? "messages"
+            : pathname === "/employer/jobs" || /^\/employer\/jobs\/[^/]+$/.test(pathname)
+              ? "jobs"
+              : new URLSearchParams(search).get("view") || "overview";
+
+  return stages.some(([id]) => id === requestedStage) ? requestedStage : "overview";
+};
+
 const applicationPipelineFilters = [
   { value: "all", label: "All Applicants", icon: Users, badge: "Total pipeline", tone: "bg-blue-50 text-blue-600 border-blue-100", badgeTone: "bg-blue-50 text-blue-700" },
   { value: "pending", label: "Pending (New)", icon: Clock3, badge: "Unreviewed", tone: "bg-amber-50 text-amber-600 border-amber-100", badgeTone: "bg-amber-50 text-amber-700" },
@@ -542,24 +565,25 @@ export default function EmployerWorkspace() {
   const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
+  const mainRef = useRef(null);
   const [searchParams] = useSearchParams();
   const standalonePostJob = location.pathname.includes("/post-job") || location.pathname.endsWith("/jobs/new");
-  const [active, setActive] = useState(() =>
-    location.pathname.includes("/post-job") ||
-    location.pathname.endsWith("/jobs/new")
-      ? "post"
-      : location.pathname === "/employer/ai-matching"
-        ? "matching"
-      : location.pathname.includes("/applicants") ||
-          location.pathname.includes("/applications") ||
-          location.pathname.includes("/candidates")
-        ? "applications"
-        : location.pathname.includes("/messages")
-          ? "messages"
-          : location.pathname === "/employer/jobs" || /^\/employer\/jobs\/[^/]+$/.test(location.pathname)
-            ? "jobs"
-            : searchParams.get("view") || "overview",
-  );
+  const requestedStage = getEmployerStage(location.pathname, location.search);
+  const [activeState, setActiveState] = useState(requestedStage);
+  const active = requestedStage === "profile" || requestedStage === "reviews"
+    ? requestedStage
+    : activeState;
+  useEffect(() => {
+    if (standalonePostJob) return;
+    const main = mainRef.current;
+    if (!main) return;
+    const overflowY = window.getComputedStyle(main).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && main.scrollHeight > main.clientHeight) {
+      main.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [active, location.pathname, standalonePostJob]);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutSession, setLogoutSession] = useState(null);
   const [jobs, setJobs] = useState([]);
@@ -793,13 +817,13 @@ export default function EmployerWorkspace() {
     const jobResults = jobs
       .filter((item) => `${item.title || ""} ${item.location || ""} ${item.description || ""}`.toLowerCase().includes(query))
       .slice(0, 5)
-      .map((item) => ({ type: "Job", title: item.title || "Untitled job", detail: `${item.location || "Location not provided"} · ${item.status || "Draft"}`, action: () => { setActive("jobs"); setGlobalSearchOpen(false); } }));
+      .map((item) => ({ type: "Job", title: item.title || "Untitled job", detail: `${item.location || "Location not provided"} · ${item.status || "Draft"}`, action: () => { setActiveState("jobs"); setGlobalSearchOpen(false); } }));
     const employeeResults = applications
       .filter((item) => `${item.candidate_name || item.candidateName || ""} ${item.job_title || item.jobTitle || ""} ${item.status || ""}`.toLowerCase().includes(query))
       .slice(0, 8)
-      .map((item) => ({ type: "Employee", title: item.candidate_name || item.candidateName || "Employee", detail: `${item.job_title || item.jobTitle || "Application"} · ${item.status || "New"}`, action: () => { setActive("applications"); setGlobalSearchOpen(false); } }));
+      .map((item) => ({ type: "Employee", title: item.candidate_name || item.candidateName || "Employee", detail: `${item.job_title || item.jobTitle || "Application"} · ${item.status || "New"}`, action: () => { setActiveState("applications"); setGlobalSearchOpen(false); } }));
     return [...employeeResults, ...jobResults];
-  }, [applications, globalQuery, jobs, setActive, setGlobalSearchOpen]);
+  }, [applications, globalQuery, jobs, setActiveState, setGlobalSearchOpen]);
   const handleLogout = () => {
     setLogoutSession({ token, user });
     setLogoutOpen(true);
@@ -903,33 +927,22 @@ export default function EmployerWorkspace() {
     return true;
   };
   useEffect(() => {
-    const requestedStage =
-      location.pathname.includes("/post-job") ||
-      location.pathname.endsWith("/jobs/new")
-        ? "post"
-        : location.pathname === "/employer/ai-matching"
-          ? "matching"
-        : location.pathname.includes("/applicants") ||
-            location.pathname.includes("/applications") ||
-            location.pathname.includes("/candidates")
-          ? "applications"
-          : location.pathname.includes("/messages")
-            ? "messages"
-            : location.pathname === "/employer/jobs" || /^\/employer\/jobs\/[^/]+$/.test(location.pathname)
-              ? "jobs"
-              : searchParams.get("view") || "overview";
-    if (stages.some(([id]) => id === requestedStage)) setActive(requestedStage);
-  }, [location.pathname, searchParams]);
+    setActiveState(requestedStage);
+  }, [requestedStage]);
   useEffect(() => {
     const requestedJobId = searchParams.get("jobId") || searchParams.get("job_id");
     if (requestedJobId) setSelectedJobFilter(requestedJobId);
   }, [searchParams]);
   const selectStage = (stage) => {
-    setActive(stage);
+    setActiveState(stage);
     setSidebarOpen(false);
     const nextUrl =
       stage === "overview"
         ? "/employer/dashboard"
+        : stage === "profile"
+          ? "/employer/company-profile"
+          : stage === "reviews"
+            ? "/employer/reviews"
         : stage === "matching"
           ? "/employer/ai-matching"
         : stage === "post"
@@ -1432,7 +1445,7 @@ export default function EmployerWorkspace() {
       });
       setMessageCandidate(null);
       setInitialMessage("");
-      setActive("messages");
+      setActiveState("messages");
       window.dispatchEvent(new Event("employer-messages:updated"));
       notify(`Message sent to ${messageCandidate.name || "candidate"}.`);
     } catch (error) {
@@ -1622,7 +1635,7 @@ export default function EmployerWorkspace() {
       setEditingJobId(null);
       jobDraftIdRef.current = null;
       setWizard(1);
-      setActive("overview");
+      setActiveState("overview");
       navigate("/employer/dashboard", {
         replace: true,
         state: {
@@ -1885,7 +1898,7 @@ export default function EmployerWorkspace() {
     });
     setSkillInput("");
     setWizard(1);
-    setActive("post");
+    setActiveState("post");
     notify("Job loaded for editing");
   };
   const duplicateJob = (item) => {
@@ -2658,7 +2671,7 @@ export default function EmployerWorkspace() {
               stages={stages}
             />
           )}
-          <main className="flex min-w-0 min-h-screen flex-1 flex-col bg-[#f8fafc] lg:h-full lg:min-h-0 lg:overflow-y-auto lg:scroll-smooth">
+          <main ref={mainRef} className="flex min-w-0 min-h-screen flex-1 flex-col overflow-x-hidden bg-[#f8fafc] lg:h-full lg:min-h-0 lg:overflow-y-auto lg:scroll-smooth">
             {!standalonePostJob && (
               <header className="employer-dashboard-topbar sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:px-6">
                 <div className="flex min-w-0 items-center gap-2">
@@ -2725,7 +2738,7 @@ export default function EmployerWorkspace() {
                 </div>
               </header>
             )}
-            <div className={`mx-auto w-full flex-1 ${isSidebarHidden && !standalonePostJob ? "max-w-none" : "max-w-7xl"} ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "px-3 pt-3 pb-10 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8"}`}>
+            <div key={standalonePostJob ? undefined : `${location.pathname}:${active}`} className={`${standalonePostJob ? "" : "dashboard-page-enter"} mx-auto w-full flex-1 ${isSidebarHidden && !standalonePostJob ? "max-w-none" : "max-w-7xl"} ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "px-3 pt-3 pb-10 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8"}`}>
               {active === "overview" ? (
                 <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                   <div className="min-w-0 flex-1">
@@ -2991,7 +3004,6 @@ export default function EmployerWorkspace() {
                   company={company}
                   onSaveSuccess={(payload) => {
                     setCompany((current) => ({ ...current, ...payload }));
-                    setActive("overview");
                   }}
                 />
               )}
