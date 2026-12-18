@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, FileText, Search, Bookmark, ClipboardList, MessageSquare, Bell, Settings, LogOut, Menu } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -20,9 +20,21 @@ export default function SeekerPageLayout({ children }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, token, setSession, logout } = useAuth();
+  const contentPaneRef = useRef(null);
   const [isSidebarHidden, setIsSidebarHidden] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutSession, setLogoutSession] = useState(null);
+
+  useEffect(() => {
+    const contentPane = contentPaneRef.current;
+    if (!contentPane) return;
+    const overflowY = window.getComputedStyle(contentPane).overflowY;
+    if ((overflowY === 'auto' || overflowY === 'scroll') && contentPane.scrollHeight > contentPane.clientHeight) {
+      contentPane.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [location.pathname]);
 
   const handleLogout = () => {
     setLogoutSession({ token, user });
@@ -67,7 +79,7 @@ export default function SeekerPageLayout({ children }) {
           </button>
         </div>
       </aside>
-      <div className={`min-w-0 flex-1 transition-[margin] duration-300 lg:h-screen lg:overflow-y-auto lg:scroll-smooth ${isSidebarHidden ? 'lg:ml-0' : 'lg:ml-64'}`}>
+      <div ref={contentPaneRef} className={`min-w-0 flex-1 overflow-x-hidden transition-[margin] duration-300 lg:h-screen lg:overflow-y-auto lg:scroll-smooth ${isSidebarHidden ? 'lg:ml-0' : 'lg:ml-64'}`}>
         {isSidebarHidden && <div className="fixed left-4 top-2 z-40 hidden h-10 items-center gap-2 lg:flex">
           <button type="button" onClick={() => setIsSidebarHidden(false)} aria-label="Show seeker sidebar" title="Show sidebar" className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30">
             <Menu className="h-5 w-5" aria-hidden="true" />
@@ -80,7 +92,9 @@ export default function SeekerPageLayout({ children }) {
         <nav className="seeker-mobile-nav flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 lg:hidden" aria-label="Seeker mobile navigation">
           {renderNavigation(true)}
         </nav>
-        {children}
+        <div key={location.pathname} className="dashboard-page-enter">
+          {children}
+        </div>
       </div>
       {logoutOpen && <LogoutFlowModals user={logoutSession?.user} token={logoutSession?.token} logout={logout} setSession={setSession} navigate={navigate} onClose={() => setLogoutOpen(false)} />}
     </div>

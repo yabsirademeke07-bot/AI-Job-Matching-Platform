@@ -1294,7 +1294,7 @@ exports.createJob = async (req, res) => {
         scheduled_date, is_urgent, required_skills, parsed_job_data, job_embedding,
         job_parsed_at, status, approval_status, is_approved, is_active, approved_at,
         published_at, moderation_status, moderation_reason, moderation_checked_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [req.user.id, job.title, companyName, slug, job.description, job.sector, job.sub_sectors,
       job.job_type, job.experience_level, job.location, job.work_address, job.state_province,
       job.work_mode, job.gender_preference, job.salary_min, job.salary_max,

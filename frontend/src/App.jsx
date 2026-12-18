@@ -245,6 +245,8 @@ function AppLayout() {
     && (
       location.pathname === '/employer-dashboard'
       || location.pathname === '/employer/dashboard'
+      || location.pathname === '/employer/company-profile'
+      || location.pathname === '/employer/reviews'
       || location.pathname === '/employer/ai-matching'
       || location.pathname === '/employer/candidates'
       || location.pathname === '/employer/jobs'
@@ -503,6 +505,22 @@ function AppLayout() {
           />
           <Route
             path="/employer/dashboard"
+            element={
+              <ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}>
+                <EmployerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/employer/company-profile"
+            element={
+              <ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}>
+                <EmployerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/employer/reviews"
             element={
               <ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}>
                 <EmployerWorkspace />
