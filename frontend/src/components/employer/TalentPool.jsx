@@ -263,7 +263,7 @@ export default function TalentPool() {
     <section className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-black uppercase tracking-[0.28em] text-blue-600">Talent pool</p>
+          <p className="text-xs font-black  tracking-[0.28em] text-blue-600">Talent pool</p>
           <h2 className="mt-1 text-2xl font-black text-slate-900">General Applicants</h2>
         </div>
         <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
@@ -368,7 +368,7 @@ export default function TalentPool() {
 
             <div className="mt-4 grid gap-4 md:grid-cols-2">
               <div>
-                <p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Skills</p>
+                <p className="text-xs font-black  tracking-[0.2em] text-slate-400">Skills</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {(candidate.keySkills || []).map((skill) => (
                     <span key={skill} className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700">
@@ -379,7 +379,7 @@ export default function TalentPool() {
               </div>
 
               <div>
-                <p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Cover note</p>
+                <p className="text-xs font-black  tracking-[0.2em] text-slate-400">Cover note</p>
                 <p className="mt-2 text-sm text-slate-600">{candidate.coverNote || 'No cover note provided yet.'}</p>
               </div>
             </div>

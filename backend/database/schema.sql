@@ -1,7 +1,7 @@
 CREATE DATABASE IF NOT EXISTS job_matching;
 USE job_matching;
 
--- MySQL Strict Mode ገደቦችን ለማስወገድ
+-- Remove MySQL strict mode restrictions.
 SET SQL_MODE = '';
 
 -- ============================================================================
@@ -11,7 +11,7 @@ SET SQL_MODE = '';
 CREATE TABLE IF NOT EXISTS otps (
     id INT AUTO_INCREMENT PRIMARY KEY,
     email VARCHAR(100) NOT NULL,
-    otp_code VARCHAR(10) NOT NULL,
+    otp_code VARCHAR(255) NOT NULL,
     purpose ENUM('registration', 'password-reset', 'email-verification', 'login') DEFAULT 'registration',
     is_used BOOLEAN DEFAULT FALSE,
     attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -30,13 +30,20 @@ CREATE TABLE IF NOT EXISTS users (
     is_verified BOOLEAN DEFAULT FALSE,
     auth_status ENUM('pending_verification', 'active') NOT NULL DEFAULT 'pending_verification',
     is_active BOOLEAN DEFAULT TRUE,
+    seeker_onboarded BOOLEAN NOT NULL DEFAULT FALSE,
+    employer_onboarded BOOLEAN NOT NULL DEFAULT FALSE,
+    last_active_role ENUM('seeker', 'employer', 'admin') DEFAULT 'seeker',
     onboarding_completed BOOLEAN DEFAULT FALSE,
     cv_url VARCHAR(255) DEFAULT NULL,
-    cv_status ENUM('uploaded', 'skipped', 'none') NOT NULL DEFAULT 'none',
+    cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none',
     is_profile_complete BOOLEAN DEFAULT FALSE,
     onboarding_step_completed ENUM('cv_upload', 'manual_profile', 'completed') NOT NULL DEFAULT 'cv_upload',
     profile_picture_url VARCHAR(255),
     avatar_url VARCHAR(255) NULL,
+    telegram_chat_id VARCHAR(50) NULL DEFAULT NULL,
+    telegram_username VARCHAR(100) NULL DEFAULT NULL,
+    is_telegram_alerts_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     google_id VARCHAR(255) NULL,
     auth_provider VARCHAR(50) NOT NULL DEFAULT 'email',
     last_active_page VARCHAR(100) DEFAULT '/dashboard',
@@ -46,7 +53,8 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_email (email),
-    INDEX idx_role (role)
+    INDEX idx_role (role),
+    INDEX idx_users_telegram_chat_id (telegram_chat_id)
 );
 
 -- Job Seeker Profiles
@@ -71,8 +79,11 @@ CREATE TABLE IF NOT EXISTS job_seeker_profiles (
     work_setup VARCHAR(30),
     raw_cv_text LONGTEXT,
     parsed_json_payload JSON,
-    preferred_job_type ENUM('full-time', 'part-time', 'freelance', 'contractual', 'contract', 'volunteer', 'intern (paid)', 'intern (unpaid)', 'internship') DEFAULT 'full-time',
-    preferred_work_mode ENUM('on-site', 'remote', 'hybrid', 'any') DEFAULT 'hybrid',
+    parsed_cv_data JSON NULL,
+    cv_embedding LONGTEXT NULL,
+    cv_parsed_at DATETIME NULL,
+    preferred_job_type ENUM('full-time', 'part-time', 'freelance', 'contractual', 'contract', 'volunteer', 'intern (paid)', 'intern (unpaid)', 'internship', 'others') DEFAULT 'full-time',
+    preferred_work_mode ENUM('on-site', 'remote', 'hybrid', 'any', 'others') DEFAULT 'hybrid',
     salary_expectation_min INT,
     salary_expectation_max INT,
     currency VARCHAR(5) DEFAULT 'USD',
@@ -80,16 +91,14 @@ CREATE TABLE IF NOT EXISTS job_seeker_profiles (
     profile_completion_percentage INT DEFAULT 0,
     profile_completed BOOLEAN DEFAULT FALSE,
     cv_url VARCHAR(255) DEFAULT NULL,
-    cv_status ENUM('uploaded', 'skipped', 'none') NOT NULL DEFAULT 'none',
+    cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none',
     is_profile_complete BOOLEAN DEFAULT FALSE,
     onboarding_step_completed ENUM('cv_upload', 'manual_profile', 'completed') NOT NULL DEFAULT 'cv_upload',
-    cv_skipped BOOLEAN DEFAULT FALSE,
     onboarding_step VARCHAR(40) DEFAULT 'cv_upload',
     is_open_to_opportunities BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_email (email),
     INDEX idx_location (location),
     INDEX idx_availability (is_available)
 );
@@ -104,7 +113,7 @@ CREATE TABLE IF NOT EXISTS cvs (
     file_name VARCHAR(255) NOT NULL,
     file_url VARCHAR(255) NOT NULL,
     file_size INT,
-    mime_type VARCHAR(50),
+    mime_type VARCHAR(100),
     is_primary BOOLEAN DEFAULT FALSE,
     is_active BOOLEAN DEFAULT TRUE,
     upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -152,9 +161,15 @@ CREATE TABLE IF NOT EXISTS company_profiles (
     employer_type VARCHAR(50) NOT NULL DEFAULT 'company',
     work_email VARCHAR(255) DEFAULT NULL,
     phone VARCHAR(50) DEFAULT NULL,
-    tin_number VARCHAR(50),
+    tin_number VARCHAR(10),
+    tin_certificate_url VARCHAR(255) DEFAULT NULL,
+    tin_certificate_name VARCHAR(255) DEFAULT NULL,
     trade_license_number VARCHAR(100) DEFAULT NULL,
     trade_license_url VARCHAR(255) DEFAULT NULL,
+    trade_license_name VARCHAR(255) DEFAULT NULL,
+    trade_license_size_bytes INT UNSIGNED DEFAULT NULL,
+    trade_license_uploaded_at TIMESTAMP NULL DEFAULT NULL,
+    trade_license_official_document BOOLEAN NULL DEFAULT NULL,
     company_registration_number VARCHAR(100) UNIQUE DEFAULT NULL,
     industry VARCHAR(100) DEFAULT NULL,
     company_size VARCHAR(50) DEFAULT NULL,
@@ -162,7 +177,20 @@ CREATE TABLE IF NOT EXISTS company_profiles (
     logo_url VARCHAR(255) DEFAULT NULL,
     description TEXT DEFAULT NULL,
     company_summary TEXT,
+    mission TEXT DEFAULT NULL,
+    vision TEXT DEFAULT NULL,
+    services TEXT DEFAULT NULL,
+    culture TEXT DEFAULT NULL,
+    benefits TEXT DEFAULT NULL,
+    legal_business_name VARCHAR(150) DEFAULT NULL,
     location VARCHAR(100),
+    phone_operator VARCHAR(30) DEFAULT NULL,
+    email_alerts BOOLEAN NULL DEFAULT NULL,
+    matching_alerts BOOLEAN NULL DEFAULT NULL,
+    weekly_digest BOOLEAN NULL DEFAULT NULL,
+    notification_email VARCHAR(150) DEFAULT NULL,
+    team_permissions JSON DEFAULT NULL,
+    workspace_preferences JSON DEFAULT NULL,
     country VARCHAR(100),
     city VARCHAR(100),
     state_province VARCHAR(100),
@@ -171,8 +199,16 @@ CREATE TABLE IF NOT EXISTS company_profiles (
     employee_count INT,
     founded_year YEAR,
     is_verified BOOLEAN DEFAULT FALSE,
-    verification_status ENUM('pending', 'verified', 'rejected') DEFAULT 'pending',
+    verification_status ENUM('pending', 'verified', 'rejected', 'auto_verified', 'tin_checked', 'flagged') DEFAULT 'pending',
+    verification_source VARCHAR(40) DEFAULT NULL,
+    verification_notes TEXT DEFAULT NULL,
+    ocr_result JSON DEFAULT NULL,
     verified_at TIMESTAMP NULL DEFAULT NULL,
+    verification_document_url VARCHAR(255) DEFAULT NULL,
+    verification_requested_at TIMESTAMP NULL DEFAULT NULL,
+    verification_reviewed_at TIMESTAMP NULL DEFAULT NULL,
+    verification_reviewed_by INT NULL DEFAULT NULL,
+    verification_rejection_reason TEXT DEFAULT NULL,
     social_media_urls JSON,
     hiring_volume VARCHAR(50),
     linkedin VARCHAR(255),
@@ -180,76 +216,49 @@ CREATE TABLE IF NOT EXISTS company_profiles (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (employer_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (verification_reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_verified (is_verified)
 );
 
-CREATE TABLE IF NOT EXISTS employers (
+CREATE TABLE IF NOT EXISTS company_reviews (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL UNIQUE,
-    employer_type VARCHAR(50) DEFAULT 'company',
-    full_name VARCHAR(255) DEFAULT NULL,
-    job_title VARCHAR(150) DEFAULT NULL,
-    phone_number VARCHAR(50) DEFAULT NULL,
-    company_name VARCHAR(255) DEFAULT NULL,
-    tin_number VARCHAR(50) DEFAULT NULL,
-    trade_license_document VARCHAR(255) DEFAULT NULL,
-    headquarters_location VARCHAR(255) DEFAULT NULL,
-    social_media TEXT DEFAULT NULL,
-    about_company TEXT DEFAULT NULL,
-    logo_url VARCHAR(255) DEFAULT NULL,
-    description TEXT DEFAULT NULL,
-    mission TEXT DEFAULT NULL,
-    vision TEXT DEFAULT NULL,
-    services TEXT DEFAULT NULL,
-    culture TEXT DEFAULT NULL,
-    benefits TEXT DEFAULT NULL,
-    founded_year INT DEFAULT NULL,
-    userId INT NULL UNIQUE,
-    companyName VARCHAR(150) DEFAULT NULL,
-    company_size VARCHAR(50) DEFAULT NULL,
-    legalBusinessName VARCHAR(150),
-    representative_name VARCHAR(255),
-    representative_title VARCHAR(150) DEFAULT NULL,
-    tinNumber VARCHAR(50),
-    licenseDocumentUrl VARCHAR(255),
-    logoUrl VARCHAR(255),
-    website VARCHAR(255),
-    industry VARCHAR(100),
-    companySize VARCHAR(50) DEFAULT '11-50',
-    location VARCHAR(150),
-    phoneNumber VARCHAR(20),
-    phoneOperator VARCHAR(30),
-    work_email VARCHAR(255),
-    employer_type VARCHAR(50) NOT NULL DEFAULT 'company',
-    verificationStatus ENUM('pending', 'verified', 'rejected') DEFAULT 'pending',
-    verification_status VARCHAR(50) DEFAULT 'Pending',
-    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_employer_user (userId),
-    INDEX idx_employer_verification (verificationStatus)
+    company_profile_id INT NOT NULL,
+    candidate_id INT NOT NULL,
+    application_id INT NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    narrative TEXT NOT NULL,
+    role_title VARCHAR(150) DEFAULT NULL,
+    work_mode VARCHAR(80) DEFAULT NULL,
+    interview_rating TINYINT UNSIGNED NOT NULL,
+    culture_rating TINYINT UNSIGNED NOT NULL,
+    communication_rating TINYINT UNSIGNED NOT NULL,
+    pros TEXT DEFAULT NULL,
+    cons TEXT DEFAULT NULL,
+    recommends BOOLEAN NOT NULL DEFAULT FALSE,
+    is_anonymous BOOLEAN NOT NULL DEFAULT FALSE,
+    employer_response TEXT DEFAULT NULL,
+    employer_responded_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_company_review_application (company_profile_id, application_id),
+    INDEX idx_company_reviews_created (company_profile_id, created_at),
+    FOREIGN KEY (company_profile_id) REFERENCES company_profiles(id) ON DELETE CASCADE,
+    FOREIGN KEY (candidate_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS household_employers (
+CREATE TABLE IF NOT EXISTS company_questions (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL UNIQUE,
-    employer_type VARCHAR(50) DEFAULT 'individual',
-    full_name VARCHAR(255) NOT NULL,
-    role_relationship VARCHAR(150) DEFAULT NULL,
-    work_email VARCHAR(255) DEFAULT NULL,
-    phone_number VARCHAR(50) NOT NULL,
-    household_name VARCHAR(255) NOT NULL,
-    industry VARCHAR(150) DEFAULT 'Domestic & Home Services',
-    household_members VARCHAR(50) DEFAULT '1-2 People',
-    residence_location VARCHAR(255) NOT NULL,
-    about_household TEXT DEFAULT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    company_profile_id INT NOT NULL,
+    asker_id INT NOT NULL,
+    question VARCHAR(1000) NOT NULL,
+    answer TEXT DEFAULT NULL,
+    answered_by INT DEFAULT NULL,
+    answered_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_company_questions_created (company_profile_id, created_at),
+    FOREIGN KEY (company_profile_id) REFERENCES company_profiles(id) ON DELETE CASCADE,
+    FOREIGN KEY (asker_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (answered_by) REFERENCES users(id) ON DELETE SET NULL
 );
-
 CREATE TABLE IF NOT EXISTS talent_pool (
     id INT AUTO_INCREMENT PRIMARY KEY,
     employerId INT NOT NULL,
@@ -264,6 +273,88 @@ CREATE TABLE IF NOT EXISTS talent_pool (
     FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
     UNIQUE KEY unique_saved_candidate (employerId, candidateId),
     INDEX idx_talent_pool_employer (employerId)
+);
+
+CREATE TABLE IF NOT EXISTS onboarding_tasks (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    candidateId INT NOT NULL,
+    employerId INT NOT NULL,
+    taskTitle VARCHAR(200) NOT NULL,
+    isCompleted BOOLEAN DEFAULT FALSE,
+    documentUrl VARCHAR(255),
+    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY unique_candidate_task (candidateId, taskTitle),
+    INDEX idx_onboarding_employer (employerId, isCompleted)
+);
+
+-- ============================================================================
+-- JOB MANAGEMENT
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    employer_id INT NOT NULL,
+    title VARCHAR(150) NOT NULL,
+    company_name VARCHAR(255) NOT NULL,
+    slug VARCHAR(200) UNIQUE,
+    description LONGTEXT NOT NULL,
+    sector VARCHAR(150) NOT NULL DEFAULT 'General',
+    sub_sectors TEXT NULL,
+    job_type VARCHAR(50) NOT NULL DEFAULT 'full-time',
+    experience_level ENUM('entry-level', 'mid-level', 'senior-level', 'executive') DEFAULT 'mid-level',
+    work_mode VARCHAR(50) NOT NULL DEFAULT 'hybrid',
+    location VARCHAR(150) NULL,
+    state_province VARCHAR(100) NULL,
+    work_address VARCHAR(255) NULL,
+    gender_preference VARCHAR(100) DEFAULT 'any',
+    salary_min INT NULL,
+    salary_max INT NULL,
+    currency VARCHAR(10) DEFAULT 'ETB',
+    salary_period ENUM('hourly', 'monthly', 'yearly') DEFAULT 'monthly',
+    is_salary_negotiable BOOLEAN DEFAULT TRUE,
+    vacancies INT NOT NULL DEFAULT 1,
+    required_skills TEXT,
+    parsed_job_data JSON NULL,
+    job_embedding LONGTEXT NULL,
+    job_parsed_at DATETIME NULL,
+    education_qualification VARCHAR(100) NOT NULL DEFAULT 'Bachelor''s Degree',
+    benefits TEXT NULL,
+    deadline DATE NULL,
+    scheduled_date DATETIME NULL,
+    is_urgent BOOLEAN DEFAULT FALSE,
+    is_featured BOOLEAN DEFAULT FALSE,
+    featured_until DATETIME NULL,
+    status ENUM('draft', 'pending', 'published', 'active', 'paused', 'closed', 'expired') NOT NULL DEFAULT 'draft',
+    approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    moderation_status ENUM('pending', 'auto_approved', 'flagged', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    moderation_reason TEXT NULL,
+    moderation_checked_at DATETIME NULL,
+    is_approved BOOLEAN NOT NULL DEFAULT FALSE,
+    approved_by INT NULL,
+    approved_at TIMESTAMP NULL DEFAULT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT FALSE,
+    rejection_reason TEXT NULL,
+    reviewed_by INT NULL,
+    reviewed_at TIMESTAMP NULL DEFAULT NULL,
+    view_count INT DEFAULT 0,
+    application_count INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    published_at TIMESTAMP NULL DEFAULT NULL,
+    closed_at TIMESTAMP NULL DEFAULT NULL,
+
+    FOREIGN KEY (employer_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_status (status),
+    INDEX idx_status_active (status, is_active),
+    INDEX idx_approval_status (approval_status),
+    INDEX idx_is_active (is_active),
+    INDEX idx_jobs_deadline (deadline),
+    INDEX idx_location (location),
+    INDEX idx_sector (sector),
+    INDEX idx_salary (salary_min, salary_max),
+    FULLTEXT INDEX ft_title_desc (title, description)
 );
 
 CREATE TABLE IF NOT EXISTS job_invitations (
@@ -281,146 +372,6 @@ CREATE TABLE IF NOT EXISTS job_invitations (
     UNIQUE KEY unique_job_invitation (employerId, candidateId, jobId),
     INDEX idx_invitation_status (status),
     INDEX idx_invitation_candidate (candidateId)
-);
-
-CREATE TABLE IF NOT EXISTS employer_settings (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    userId INT NOT NULL UNIQUE,
-    emailAlerts BOOLEAN DEFAULT TRUE,
-    matchingAlerts BOOLEAN DEFAULT TRUE,
-    weeklyDigest BOOLEAN DEFAULT FALSE,
-    notificationEmail VARCHAR(150),
-    teamPermissions JSON,
-    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS employer_notifications (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    employerId INT NOT NULL,
-    title VARCHAR(200) NOT NULL,
-    body TEXT NOT NULL,
-    isRead BOOLEAN DEFAULT FALSE,
-    related_job_id INT NULL,
-    related_application_id INT NULL,
-    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_employer_notification_read (employerId, isRead)
-);
-
-CREATE TABLE IF NOT EXISTS employer_messages (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    employerId INT NOT NULL,
-    candidateId INT NOT NULL,
-    subject VARCHAR(200),
-    body TEXT NOT NULL,
-    isRead BOOLEAN DEFAULT FALSE,
-    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_employer_message_participants (employerId, candidateId, isRead)
-);
-
-CREATE TABLE IF NOT EXISTS offers (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    applicationId INT NOT NULL UNIQUE,
-    employerId INT NOT NULL,
-    candidateId INT NOT NULL,
-    offeredSalary DECIMAL(12,2),
-    startDate DATE,
-    offerLetterUrl VARCHAR(255),
-    status ENUM('draft', 'sent', 'accepted', 'declined') DEFAULT 'draft',
-    sentAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (applicationId) REFERENCES applications(id) ON DELETE CASCADE,
-    FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_offers_employer (employerId)
-);
-
-CREATE TABLE IF NOT EXISTS onboarding_tasks (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    candidateId INT NOT NULL,
-    employerId INT NOT NULL,
-    taskTitle VARCHAR(200) NOT NULL,
-    isCompleted BOOLEAN DEFAULT FALSE,
-    documentUrl VARCHAR(255),
-    updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
-    UNIQUE KEY unique_candidate_task (candidateId, taskTitle),
-    INDEX idx_onboarding_employer (employerId, isCompleted)
-);
-
--- Company Verification Requests
-CREATE TABLE IF NOT EXISTS company_verification_requests (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    company_id INT NOT NULL,
-    verification_document_url VARCHAR(255),
-    status ENUM('pending', 'approved', 'rejected') DEFAULT 'pending',
-    requested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    reviewed_at TIMESTAMP NULL DEFAULT NULL,
-    reviewed_by INT,
-    rejection_reason TEXT,
-    FOREIGN KEY (company_id) REFERENCES company_profiles(id) ON DELETE CASCADE,
-    FOREIGN KEY (reviewed_by) REFERENCES users(id),
-    INDEX idx_status (status)
-);
-
--- ============================================================================
--- JOB MANAGEMENT
--- ============================================================================
-
-CREATE TABLE IF NOT EXISTS jobs (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    employer_id INT NOT NULL,
-    title VARCHAR(150) NOT NULL,
-    company_name VARCHAR(255),
-    slug VARCHAR(200) UNIQUE,
-    description LONGTEXT NOT NULL,
-    category VARCHAR(100),
-    sector VARCHAR(150),
-    job_type ENUM('full-time', 'part-time', 'contract', 'temporary', 'internship', 'freelance', 'self-employed') NOT NULL,
-    experience_level ENUM('entry-level', 'mid-level', 'senior-level', 'executive') DEFAULT 'mid-level',
-    location VARCHAR(100),
-    country VARCHAR(100),
-    city VARCHAR(100),
-    state_province VARCHAR(100),
-    work_mode ENUM('on-site', 'remote', 'hybrid') DEFAULT 'hybrid',
-    gender_preference ENUM('any', 'male', 'female') DEFAULT 'any',
-    salary_min INT,
-    salary_max INT,
-    currency VARCHAR(5) DEFAULT 'USD',
-    salary_period ENUM('hourly', 'monthly', 'yearly') DEFAULT 'yearly',
-    is_salary_negotiable BOOLEAN DEFAULT TRUE,
-    benefits TEXT,
-    required_skills TEXT,
-    required_education ENUM('high-school', 'associate', 'bachelor', 'master', 'phd', 'any') DEFAULT 'bachelor',
-    years_of_experience_min INT DEFAULT 0,
-    years_of_experience_max INT DEFAULT 20,
-    application_deadline DATE,
-    scheduled_date DATETIME NULL,
-    is_urgent BOOLEAN DEFAULT FALSE,
-    status VARCHAR(30) NOT NULL DEFAULT 'pending_approval',
-    is_approved BOOLEAN NOT NULL DEFAULT FALSE,
-    rejection_reason TEXT,
-    approved_by INT NULL,
-    approved_at TIMESTAMP NULL DEFAULT NULL,
-    reviewed_by INT NULL,
-    reviewed_at TIMESTAMP NULL DEFAULT NULL,
-    is_featured BOOLEAN DEFAULT FALSE,
-    featured_until DATETIME,
-    view_count INT DEFAULT 0,
-    application_count INT DEFAULT 0,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    published_at TIMESTAMP NULL DEFAULT NULL,
-    closed_at TIMESTAMP NULL DEFAULT NULL,
-    FOREIGN KEY (employer_id) REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_status (status),
-    INDEX idx_country_city (country, city),
-    INDEX idx_salary (salary_min, salary_max),
-    FULLTEXT INDEX ft_title_desc (title, description)
 );
 
 -- Job Required Skills
@@ -477,7 +428,10 @@ CREATE TABLE IF NOT EXISTS applications (
     ai_match_score DECIMAL(5, 2),
     skills_match_score DECIMAL(5, 2),
     experience_match_score DECIMAL(5, 2),
+    title_match_score DECIMAL(5, 2),
+    domain_match_score DECIMAL(5, 2),
     education_match_score DECIMAL(5, 2),
+    soft_skills_match_score DECIMAL(5, 2),
     location_match_score DECIMAL(5, 2),
     salary_match_score DECIMAL(5, 2),
     work_mode_match_score DECIMAL(5, 2),
@@ -486,6 +440,10 @@ CREATE TABLE IF NOT EXISTS applications (
     employer_notes TEXT,
     seeker_cover_letter TEXT,
     ai_recommendation TEXT,
+    ai_match_summary TEXT,
+    ai_strengths JSON,
+    ai_missing_skills JSON,
+    evaluated_at DATETIME NULL,
     rank_position INT,
     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -499,8 +457,82 @@ CREATE TABLE IF NOT EXISTS applications (
     INDEX idx_candidate_id (candidate_id),
     INDEX idx_employer_id (employer_id),
     INDEX idx_status (status),
-    INDEX idx_ai_score (ai_match_score)
-    ,UNIQUE KEY unique_application_candidate_job (job_id, job_seeker_id)
+    INDEX idx_ai_score (ai_match_score),
+    INDEX idx_job_ai_match_score (job_id, ai_match_score DESC),
+    UNIQUE KEY unique_application_candidate_job (job_id, job_seeker_id)
+);
+
+CREATE TABLE IF NOT EXISTS application_timeline_events (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    application_id INT NOT NULL,
+    stage_name VARCHAR(80) NOT NULL,
+    status_note TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE,
+    INDEX idx_application_timeline (application_id, created_at)
+);
+
+CREATE TABLE IF NOT EXISTS candidate_application_notes (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    application_id INT NOT NULL UNIQUE,
+    note_text TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS telegram_auth_tokens (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    token_type ENUM('link_verification', 'bot_link', 'admin_sso') NOT NULL,
+    user_token_slot TINYINT GENERATED ALWAYS AS (
+        CASE WHEN token_type = 'admin_sso' THEN NULL ELSE 1 END
+    ) STORED,
+    token_hash CHAR(64) NOT NULL,
+    chat_id VARCHAR(50) NULL,
+    telegram_username VARCHAR(100) NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY uq_telegram_user_token_type (user_id, token_type, user_token_slot),
+    UNIQUE KEY uq_telegram_token_hash (token_type, token_hash),
+    INDEX idx_telegram_tokens_expiry (expires_at)
+);
+
+CREATE TABLE IF NOT EXISTS telegram_events (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    event_type ENUM('deadline_reminder', 'candidate_match', 'admin_daily_stats') NOT NULL,
+    event_key VARCHAR(120) NOT NULL,
+    user_id INT NULL,
+    job_id INT NULL,
+    event_date DATE NULL,
+    status ENUM('sending', 'sent', 'failed') NULL,
+    locked_at DATETIME NULL,
+    sent_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+    UNIQUE KEY uq_telegram_event_identity (event_type, event_key),
+    INDEX idx_telegram_events_job_date (event_type, job_id, event_date),
+    INDEX idx_telegram_events_user_job (event_type, user_id, job_id),
+    INDEX idx_telegram_events_date_status (event_type, event_date, status)
+);
+
+CREATE TABLE IF NOT EXISTS offers (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    applicationId INT NOT NULL UNIQUE,
+    employerId INT NOT NULL,
+    candidateId INT NOT NULL,
+    offeredSalary DECIMAL(12,2),
+    startDate DATE,
+    offerLetterUrl VARCHAR(255),
+    status ENUM('draft', 'sent', 'accepted', 'declined') DEFAULT 'draft',
+    sentAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (applicationId) REFERENCES applications(id) ON DELETE CASCADE,
+    FOREIGN KEY (employerId) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (candidateId) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_offers_employer (employerId)
 );
 
 -- Skill Gaps
@@ -541,6 +573,7 @@ CREATE TABLE IF NOT EXISTS interviews (
     duration_minutes INT DEFAULT 60,
     interview_url VARCHAR(255),
     interview_status ENUM('scheduled', 'in-progress', 'completed', 'rescheduled', 'cancelled') DEFAULT 'scheduled',
+    candidate_response ENUM('pending', 'accepted', 'reschedule_requested', 'declined') DEFAULT 'pending',
     interviewer_id INT,
     notes TEXT,
     interviewer_feedback TEXT,
@@ -613,6 +646,7 @@ CREATE TABLE IF NOT EXISTS messages (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
     FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_conversation_id (conversation_id),
     INDEX idx_sender_id (sender_id),
     INDEX idx_receiver_id (receiver_id),
@@ -638,12 +672,13 @@ CREATE TABLE IF NOT EXISTS notifications (
     is_read BOOLEAN DEFAULT FALSE,
     read_at TIMESTAMP NULL DEFAULT NULL,
     action_url VARCHAR(255),
+    target_role ENUM('seeker', 'employer', 'admin') NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (related_job_id) REFERENCES jobs(id) ON DELETE SET NULL,
     FOREIGN KEY (related_application_id) REFERENCES applications(id) ON DELETE SET NULL,
     FOREIGN KEY (related_user_id) REFERENCES users(id) ON DELETE SET NULL,
-    INDEX idx_user_unread (user_id, is_read),
+    INDEX idx_user_role_unread (user_id, target_role, is_read),
     INDEX idx_notifications_created (created_at),
     INDEX idx_notifications_reference (reference_type, reference_id),
     INDEX idx_type (type)
@@ -660,9 +695,53 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
     email_ai_recommendations BOOLEAN DEFAULT TRUE,
     push_notifications_enabled BOOLEAN DEFAULT TRUE,
     daily_digest BOOLEAN DEFAULT FALSE,
+    telegram_alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    application_updates BOOLEAN NOT NULL DEFAULT TRUE,
+    interview_reminders BOOLEAN NOT NULL DEFAULT TRUE,
+    matching_job_recommendations BOOLEAN NOT NULL DEFAULT FALSE,
+    chat_messages BOOLEAN NOT NULL DEFAULT TRUE,
+    sms_alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS sms_communications (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    application_id INT NOT NULL,
+    sender_employer_id INT NOT NULL,
+    recipient_seeker_id INT NOT NULL,
+    message_body VARCHAR(160) NOT NULL,
+    sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    delivery_status VARCHAR(20) NOT NULL,
+    provider_message_id VARCHAR(100) NULL,
+    communication_type VARCHAR(20) NOT NULL DEFAULT 'employer',
+    parent_communication_id BIGINT NULL,
+    FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE,
+    FOREIGN KEY (sender_employer_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (recipient_seeker_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (parent_communication_id) REFERENCES sms_communications(id) ON DELETE SET NULL,
+    INDEX idx_sms_recipient_sent (recipient_seeker_id, sent_at),
+    INDEX idx_sms_application_sent (application_id, sent_at),
+    UNIQUE KEY uq_sms_parent_reply (parent_communication_id)
+);
+
+CREATE TABLE IF NOT EXISTS notification_dispatch_logs (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    log_kind ENUM('delivery', 'failure', 'dispatch_lock') NOT NULL,
+    event_key VARCHAR(120) NULL,
+    recipient_role ENUM('seeker', 'employer', 'admin') NULL,
+    recipient_id VARCHAR(50) NULL,
+    event_type VARCHAR(60) NULL,
+    title VARCHAR(150) NULL,
+    delivered BOOLEAN NOT NULL DEFAULT FALSE,
+    error_code VARCHAR(60) NULL,
+    payload JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_dispatch_event_key (event_key),
+    INDEX idx_dispatch_logs_kind_created (log_kind, created_at),
+    INDEX idx_dispatch_logs_event_type (event_type),
+    INDEX idx_dispatch_logs_recipient (recipient_id, created_at)
 );
 
 -- ============================================================================
@@ -688,12 +767,18 @@ CREATE TABLE IF NOT EXISTS admin_actions_log (
 CREATE TABLE IF NOT EXISTS reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
     reporter_id INT NOT NULL,
+    reporter_role ENUM('seeker', 'employer', 'admin') NOT NULL DEFAULT 'seeker',
+    target_type ENUM('job', 'candidate', 'employer', 'platform') NOT NULL DEFAULT 'job',
+    target_id INT NULL,
     reported_user_id INT,
     reported_job_id INT,
-    report_type ENUM('inappropriate-content', 'spam', 'fraud', 'offensive-language', 'other') NOT NULL,
+    report_type ENUM('inappropriate-content', 'spam', 'fraud', 'offensive-language', 'payment-issue', 'fake-profile', 'other') NOT NULL,
+    issue_category VARCHAR(100) NULL,
     description TEXT NOT NULL,
+    evidence_url VARCHAR(512) NULL,
     status ENUM('pending', 'under-review', 'resolved', 'dismissed') DEFAULT 'pending',
     resolution_notes TEXT,
+    admin_notes TEXT NULL,
     resolved_by INT,
     resolved_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -701,7 +786,22 @@ CREATE TABLE IF NOT EXISTS reports (
     FOREIGN KEY (reported_user_id) REFERENCES users(id) ON DELETE SET NULL,
     FOREIGN KEY (reported_job_id) REFERENCES jobs(id) ON DELETE SET NULL,
     FOREIGN KEY (resolved_by) REFERENCES users(id) ON DELETE SET NULL,
-    INDEX idx_status (status)
+    INDEX idx_status (status),
+    INDEX idx_reporter_role_created (reporter_role, created_at),
+    INDEX idx_target_type_id (target_type, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS report_messages (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    report_id INT NOT NULL,
+    sender_type ENUM('admin', 'user') NOT NULL,
+    sender_id INT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE,
+    FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_report_messages_thread (report_id, created_at, id),
+    INDEX idx_report_messages_sender (sender_type, sender_id)
 );
 
 -- Blocked Users
@@ -735,6 +835,8 @@ CREATE TABLE IF NOT EXISTS user_activity_log (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     activity_type ENUM('login', 'profile-update', 'job-view', 'job-apply', 'profile-view', 'message-sent', 'cv-upload', 'role_selected') NOT NULL,
+    description VARCHAR(255) NULL,
+    details JSON NULL,
     related_job_id INT,
     related_user_id INT,
     ip_address VARCHAR(45),
@@ -743,7 +845,8 @@ CREATE TABLE IF NOT EXISTS user_activity_log (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (related_job_id) REFERENCES jobs(id) ON DELETE SET NULL,
     INDEX idx_user_id (user_id),
-    INDEX idx_created_at (created_at)
+    INDEX idx_created_at (created_at),
+    INDEX idx_activity_type_created (activity_type, created_at)
 );
 
 -- Job Analytics

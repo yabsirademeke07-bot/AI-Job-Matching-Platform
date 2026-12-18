@@ -1,4 +1,4 @@
-﻿import { Camera, ExternalLink, Globe, Link2, Mail, MapPin, Phone } from 'lucide-react';
+import { Camera, ExternalLink, Globe, Link2, Mail, MapPin, Phone } from 'lucide-react';
 
 export default function PersonalInfoCard({ profile, onEdit, onAvatarChange }) {
   const socialLinks = [
@@ -11,7 +11,7 @@ export default function PersonalInfoCard({ profile, onEdit, onAvatarChange }) {
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="personal-info-heading">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-blue-700">Candidate profile</p>
+          <p className="text-xs font-bold  tracking-wider text-blue-700">Candidate profile</p>
           <h2 id="personal-info-heading" className="mt-1 text-xl font-black text-slate-900">Personal Information</h2>
         </div>
         <button type="button" onClick={onEdit} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Edit Information</button>

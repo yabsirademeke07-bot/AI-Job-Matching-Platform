@@ -50,7 +50,7 @@ export default function CandidateProfileSetup() {
 
   return (
     <section className="mx-auto max-w-4xl space-y-6">
-      <div><p className="text-xs font-black uppercase tracking-[0.28em] text-blue-600">Candidate profile</p><h1 className="mt-1 text-3xl font-black text-slate-900">Set up your AI job matching profile</h1><p className="mt-2 text-sm text-slate-500">Save your profile once and let relevant opportunities find you.</p></div>
+      <div><p className="text-xs font-black  tracking-[0.28em] text-blue-600">Candidate profile</p><h1 className="mt-1 text-3xl font-black text-slate-900">Set up your AI job matching profile</h1><p className="mt-2 text-sm text-slate-500">Save your profile once and let relevant opportunities find you.</p></div>
       <form onSubmit={saveProfile} className="space-y-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
         <div className="grid gap-4 md:grid-cols-2">
           {['fullName', 'email', 'phone', 'currentTitle'].map((key) => <label key={key} className="text-sm font-bold text-slate-700">{key === 'currentTitle' ? 'Current Title' : key.replace(/^[a-z]/, (letter) => letter.toUpperCase())}<input required={key !== 'currentTitle'} type={key === 'email' ? 'email' : 'text'} value={profile[key]} onChange={(event) => update(key, event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 outline-none focus:border-blue-500" /></label>)}

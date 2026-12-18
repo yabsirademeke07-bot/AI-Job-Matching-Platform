@@ -1,48 +1,63 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LogIn,
   LogOut,
-  User,
-  LayoutDashboard,
   Menu,
-  UserPlus,
   X,
   ChevronDown,
   Play,
   Repeat,
+  Globe2,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import LanguageSwitcher from './LanguageSwitcher';
 import LogoutFlowModals from './LogoutFlowModals';
-import { getNextOnboardingStep } from '../utils/applicationFlow';
-import API from '../services/api';
+import { getUserDestination, getUserInitials, resolveUserRole } from '../utils/authSession';
 import logoImage from '../pages/images/logo1.png';
 
 export default function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, token, isAuthenticated, setSession, logout } = useAuth();
+  const { t } = useLanguage();
+  const { user, token, isAuthenticated, loading: authLoading, setSession, logout, refreshUser } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutSession, setLogoutSession] = useState(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(() => typeof window !== 'undefined' && window.scrollY > 30);
   const profileMenuRef = useRef(null);
 
   const isActive = (path) => location.pathname === path;
-  // የ Role ዓይነቶች ማረጋገጫ
+  const isHomePage = location.pathname === '/';
+  const isTransparentHome = isHomePage && !isScrolled && !isMobileMenuOpen;
+  // Normalize role aliases for navigation and access checks.
   const role = (user?.role || user?.userType || '').toString().trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const isAdmin = ['admin', 'super_admin'].includes(resolveUserRole(user));
   const isEmployer = ['employer', 'company', 'recruiter'].includes(role);
-  const isAdmin = ['admin', 'super_admin'].includes(role);
   const isSeeker = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(role);
-  const isSeekerDashboardPage = ['/dashboard', '/seeker-dashboard', '/seekerDashboard'].includes(location.pathname);
-
-  const employerOnboardingPaths = ['/employer-info', '/employee-info', '/employer/onboarding', '/employer/setup'];
-  const isEmployerOnboardingPage = employerOnboardingPaths.includes(location.pathname)
-    || location.pathname.startsWith('/employer-info/')
-    || location.pathname.startsWith('/employee-info/')
-    || location.pathname.startsWith('/employer/onboarding/')
-    || location.pathname.startsWith('/employer/setup/');
+  const isSeekerDashboardPage = ['/dashboard', '/seeker-dashboard', '/seekerDashboard', '/seeker/dashboard'].includes(location.pathname);
+  const onboardingState = user?.onboardingState;
+  const isVerified = isAdmin || onboardingState?.isVerified === true;
+  const showAuthenticatedUi = isAuthenticated && isVerified;
+  const isOnboardingComplete = isAdmin || onboardingState?.isComplete === true;
+  const showContinueSetup = showAuthenticatedUi && !isOnboardingComplete;
+  const showGuestActions = !authLoading && (!isAuthenticated || !isVerified);
+  const dashboardReturn = showAuthenticatedUi && isOnboardingComplete
+    ? isAdmin
+      ? { label: t('Admin Dashboard'), path: '/admin/dashboard' }
+      : isEmployer
+        ? { label: t('Employer Dashboard'), path: '/employer/dashboard' }
+        : isSeeker
+          ? { label: t('Seeker Dashboard'), path: '/seeker/dashboard' }
+          : null
+    : null;
+  const isPublicNavigationPage = ['/', '/jobs', '/explore-jobs', '/how-it-works', '/about', '/contact'].includes(location.pathname)
+    || location.pathname.startsWith('/about/');
 
   const isEmployerDashboardRoute = location.pathname === '/employer-dashboard'
     || location.pathname.startsWith('/employer-dashboard/')
@@ -51,115 +66,59 @@ export default function Navbar() {
     || location.pathname === '/employer/dashboard'
     || location.pathname.startsWith('/employer/dashboard/');
 
-  const isInsideDashboard = isEmployerDashboardRoute
-    || location.pathname.startsWith('/seeker')
-    || location.pathname.startsWith('/admin')
-    || location.pathname.includes('dashboard');
-  const hasEnteredDashboard = isAuthenticated && (
-    localStorage.getItem('hasEnteredDashboard') === 'true'
-    || isInsideDashboard
-  );
-  const displayName = user?.name || user?.full_name || user?.email || 'User';
-  const avatarUrl = user?.avatarUrl || user?.avatar_url;
-
-  const getStoredUser = () => {
+  const accountName = user?.full_name || user?.fullName || user?.name || '';
+  const accountNameParts = String(accountName).trim().split(/\s+/).filter(Boolean);
+  const profileName = (() => {
     try {
-      return JSON.parse(localStorage.getItem('user') || '{}');
+      const profile = JSON.parse(localStorage.getItem('userProfile') || '{}');
+      return [
+        profile.firstName || profile.first_name || user?.firstName || user?.first_name,
+        profile.lastName || profile.last_name || user?.lastName || user?.last_name,
+      ].filter(Boolean).join(' ').trim() || profile.fullName || profile.full_name || '';
     } catch {
-      return {};
+      return '';
     }
-  };
-
-  const isOnboardingInProgress = () => {
-    const storedUser = getStoredUser();
-    const role = String(storedUser.role || user?.role || 'job_seeker').toLowerCase();
-    const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-    const employerRoles = ['employer', 'company', 'recruiter'];
-
-    if (seekerRoles.includes(role)) {
-      const hasUploadedCv = Boolean(localStorage.getItem('pending_cv_data') || storedUser.onboardingCvUploaded || storedUser.has_cv || storedUser.cvFileName);
-      const isProfileComplete = Boolean(storedUser.profileCompleted || storedUser.onboardingProfileCompleted || storedUser.profileComplete);
-      return !isProfileComplete || !hasUploadedCv;
+  })();
+  const displayName = (accountNameParts.length > 1 ? accountName : profileName || accountName)
+    || user?.email
+    || 'User';
+  const avatarUrl = user?.avatarUrl || user?.avatar_url || user?.profile_picture_url;
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState('');
+  const hasAvatarImage = Boolean(avatarUrl) && failedAvatarUrl !== avatarUrl;
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      } else {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+      }
+    } catch (error) {
+      console.error('Unable to toggle fullscreen:', error);
     }
-
-    if (employerRoles.includes(role)) {
-      return !(storedUser.companyVerified || storedUser.companyProfileComplete);
-    }
-
-    return false;
   };
 
   const getRoleLabel = (roleName) => {
     const normalized = String(roleName || '').toLowerCase().replace(/[\s-]+/g, '_');
-    if (['admin', 'super_admin'].includes(normalized)) return 'Admin';
-    if (['employer', 'company', 'recruiter'].includes(normalized)) return 'Employer';
-    if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(normalized)) return 'Job Seeker';
-    return 'Job Seeker';
+    if (['admin', 'super_admin'].includes(normalized)) return t('Account');
+    if (['employer', 'company', 'recruiter'].includes(normalized)) return t('Employer');
+    if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(normalized)) return t('Job Seeker');
+    return t('Job Seeker');
   };
 
   const handleResumeProgress = async () => {
-    const storedUser = getStoredUser();
-    const activeRole = String(storedUser.role || localStorage.getItem('activeRole') || user?.role || 'job_seeker').toLowerCase().replace(/[\s-]+/g, '_');
-    const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-    const employerRoles = ['employer', 'company', 'recruiter'];
-
     setProfileMenuOpen(false);
-
-    if (seekerRoles.includes(activeRole)) {
-      try {
-        const { data } = await API.get('/seeker/profile-status');
-        const step = String(data?.onboarding_step || 'cv_upload');
-        const cvSkipped = Boolean(data?.cv_skipped);
-        const profileCompleted = Boolean(data?.profile_completed);
-
-        if (profileCompleted || step === 'completed') {
-          navigate('/seeker-dashboard', { replace: true });
-        } else if (step === 'personal_info' || cvSkipped) {
-          console.log('Navigating from Continue button to personal-info');
-          navigate('/seeker/personal-info', { replace: true });
-        } else {
-          navigate('/seeker/cv-upload', { replace: true });
-        }
+    try {
+      const currentUser = await refreshUser();
+      if (!currentUser) {
+        navigate('/login', { replace: true });
         return;
-      } catch (error) {
-        console.warn('Profile status fallback used:', error?.message || error);
       }
-
-      const localStep = String(localStorage.getItem('onboarding_step') || '').trim().toLowerCase();
-      const isCvSkipped = String(localStorage.getItem('cv_skipped') || '').toLowerCase() === 'true';
-      const localProfileComplete = Boolean(storedUser.profileCompleted || storedUser.onboardingProfileCompleted || storedUser.profileComplete || localStorage.getItem('userProfile'));
-
-      if (localProfileComplete || localStep === 'completed') {
-        navigate('/seeker-dashboard', { replace: true });
-      } else if (localStep === 'personal_info' || isCvSkipped) {
-        console.log('Navigating from Continue button to personal-info');
-        navigate('/seeker/personal-info', { replace: true });
-      } else {
-        navigate('/seeker/cv-upload', { replace: true });
-      }
-      return;
+      navigate(getUserDestination(currentUser), { replace: true });
+    } catch (error) {
+      console.error('Unable to refresh onboarding progress:', error);
     }
-
-    if (employerRoles.includes(activeRole)) {
-      const isCompanyVerified = Boolean(storedUser.companyVerified || storedUser.companyProfileComplete);
-      if (isCompanyVerified) {
-        navigate('/employer-dashboard', { replace: true });
-      } else {
-        navigate('/employer/onboarding', { replace: true });
-      }
-      return;
-    }
-
-    navigate(getNextOnboardingStep(), { replace: true });
-  };
-
-  const handleAvatarClick = (e) => {
-    e.stopPropagation();
-    setProfileMenuOpen((open) => !open);
-  };
-
-  const resumeOnboarding = () => {
-    handleResumeProgress();
   };
 
   const toggleProfileMenu = () => {
@@ -169,18 +128,22 @@ export default function Navbar() {
   const handleSwitchRole = () => {
     setProfileMenuOpen(false);
     localStorage.removeItem('activeRole');
-    navigate('/role-selection', { replace: true });
+    navigate('/select-role', { replace: true });
   };
 
-  const goToDashboard = () => {
-    setProfileMenuOpen(false);
-    navigate(isEmployer ? '/employer/dashboard' : isAdmin ? '/admin-dashboard' : '/dashboard');
-  };
   const handleLogout = () => {
     setProfileMenuOpen(false);
+    setIsMobileMenuOpen(false);
     setLogoutSession({ token, user });
     setLogoutOpen(true);
   };
+
+  useEffect(() => {
+    const updateScrollState = () => setIsScrolled(window.scrollY > 30);
+    updateScrollState();
+    window.addEventListener('scroll', updateScrollState, { passive: true });
+    return () => window.removeEventListener('scroll', updateScrollState);
+  }, [location.pathname]);
 
   useEffect(() => {
     const closeProfileMenu = (event) => {
@@ -190,275 +153,290 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', closeProfileMenu);
   }, []);
 
-  useEffect(() => {
-    if (!isAuthenticated) return;
-
-    const dashboardPaths = [
-      '/employer/dashboard',
-      '/employer-dashboard',
-      '/dashboard',
-      '/seeker-dashboard',
-    ];
-
-    const hasReachedDashboard = dashboardPaths.includes(location.pathname)
-      || location.pathname.startsWith('/employer/dashboard/')
-      || location.pathname.startsWith('/employer-dashboard/')
-      || location.pathname.startsWith('/seeker-dashboard/')
-      || location.pathname.startsWith('/dashboard/');
-
-    if (hasReachedDashboard) {
-      localStorage.setItem('hasEnteredDashboard', 'true');
-    }
-  }, [isAuthenticated, location.pathname]);
-
   return (
-    <header className="navbar sticky top-0 z-[9999] w-full border-b border-slate-200/80 bg-white/95 shadow-sm backdrop-blur-md">
-      {/* Container: px-4 sm:px-6 lg:px-8 በመጠቀም ወደ ግራ እና ቀኝ ዳር እንዲጠጋ ተደርጓል */}
-      <div className="w-full px-4 sm:px-6 lg:px-8 h-20 sm:h-24 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4">
+    <header className={`navbar fixed left-0 top-0 z-50 w-full transition-all duration-300 ${isTransparentHome ? 'border-transparent bg-transparent text-white shadow-none' : 'border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-md backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95'} ${showAuthenticatedUi ? 'role-portal-typography' : ''}`}>
+      {/* Keep the brand and navigation aligned to consistent container gutters. */}
+      <div className="navbar-main-grid w-full px-3 sm:px-6 lg:px-8 h-20 sm:h-24 grid grid-cols-[minmax(0,1fr)_auto_auto] xl:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:gap-4">
 
         {/* BRAND LOGO */}
-        <Link to="/" className="group flex shrink-0 items-center gap-3">
-          <img src={logoImage} alt="AI Job Matching" className="h-12 w-12 rounded-full object-cover transition-transform duration-200 group-hover:scale-[1.02] sm:h-14 sm:w-14" />
-          <div className="hidden text-left sm:block">
-            <div className="text-[0.55rem] font-black uppercase tracking-[0.25em] text-sky-600 sm:text-[0.7rem]">AI</div>
-            <div className="text-[0.68rem] font-black uppercase tracking-[0.18em] text-slate-800 sm:text-[0.82rem]">Job Matching</div>
+        <Link to="/" className="navbar-brand-mark group flex min-w-0 shrink items-center gap-2 sm:gap-3">
+          <div className="navbar-brand-image relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-sky-200 bg-gradient-to-br from-sky-100 via-white to-blue-100 shadow-sm ring-2 ring-sky-100 transition-transform duration-200 group-hover:scale-[1.02] sm:h-14 sm:w-14">
+            <img src={logoImage} alt="AI Job Matching" className="h-full w-full object-cover" />
+          </div>
+          <div className="navbar-brand-text flex min-w-0 flex-col justify-center">
+            <div className="flex items-center gap-1.5">
+              <span className="navbar-brand-title whitespace-nowrap text-sm font-black leading-none tracking-tight sm:text-xl">
+                <span className={`ml-1.5 font-black ${isTransparentHome ? 'text-white' : 'text-slate-900'}`}>JOB</span>
+                <span className={`ml-1 font-black ${isTransparentHome ? 'text-white' : 'text-slate-900'}`}>MATCHING</span>
+              </span>
+            </div>
+            <span className={`navbar-brand-tagline mt-0.5 whitespace-nowrap text-[10px] font-bold uppercase tracking-widest ${isTransparentHome ? 'text-white' : 'text-slate-500'}`}>
+              Smart Career Platform
+            </span>
           </div>
         </Link>
 
         {/* DESKTOP NAVIGATION LINKS */}
-        <nav className="hidden lg:flex items-center justify-center gap-5 xl:gap-7 min-w-0">
+        <nav className="hidden xl:flex items-center justify-center space-x-5 lg:space-x-6 min-w-0">
 
           <Link
             to="/"
-            className={`relative py-1 text-base xl:text-lg font-bold tracking-wide transition-colors duration-200 group ${isActive('/') ? 'text-blue-600' : 'text-slate-700 hover:text-blue-600'
+            className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            Home
-            <span className={`absolute bottom-0 left-0 w-full h-0.5 bg-blue-600 rounded-full transition-transform duration-300 origin-left ${isActive('/') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+            {t('Home')}
+            <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
 
           <Link
             to="/jobs"
-            className={`relative py-1 text-base xl:text-lg font-bold tracking-wide transition-colors duration-200 group ${isActive('/jobs') || isActive('/explorejobs') ? 'text-blue-600' : 'text-slate-700 hover:text-blue-600'
+            className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/jobs') || isActive('/explorejobs') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            Explore Jobs
-            <span className={`absolute bottom-0 left-0 w-full h-0.5 bg-blue-600 rounded-full transition-transform duration-300 origin-left ${isActive('/jobs') || isActive('/explorejobs') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+            {t('Explore Jobs')}
+            <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/jobs') || isActive('/explorejobs') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
 
           <Link
             to="/how-it-works"
-            className={`relative py-1 text-base xl:text-lg font-bold tracking-wide transition-colors duration-200 group ${isActive('/how-it-works') ? 'text-blue-600' : 'text-slate-700 hover:text-blue-600'
+            className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/how-it-works') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            How It Works
-            <span className={`absolute bottom-0 left-0 w-full h-0.5 bg-blue-600 rounded-full transition-transform duration-300 origin-left ${isActive('/how-it-works') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+            {t('How It Works')}
+            <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/how-it-works') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
 
           <Link
             to="/about"
-            className={`relative py-1 text-base xl:text-lg font-bold tracking-wide transition-colors duration-200 group ${isActive('/about') ? 'text-blue-600' : 'text-slate-700 hover:text-blue-600'
+            className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/about') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            About
-            <span className={`absolute bottom-0 left-0 w-full h-0.5 bg-blue-600 rounded-full transition-transform duration-300 origin-left ${isActive('/about') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+            {t('About Us')}
+            <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/about') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
 
           <Link
             to="/contact"
-            className={`relative py-1 text-base xl:text-lg font-bold tracking-wide transition-colors duration-200 group ${isActive('/contact') ? 'text-blue-600' : 'text-slate-700 hover:text-blue-600'
+            className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/contact') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            Contact
-            <span className={`absolute bottom-0 left-0 w-full h-0.5 bg-blue-600 rounded-full transition-transform duration-300 origin-left ${isActive('/contact') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+            {t('Contact')}
+            <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/contact') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
-
-          {/* ተጠቃሚው Login ካደረገ የሚታዩ Dashboard Links */}
-          {!isEmployerOnboardingPage && isAuthenticated && isEmployer && hasEnteredDashboard && (
-            <Link to="/employer/dashboard" className="text-xs font-extrabold bg-indigo-50 text-indigo-600 px-3.5 py-1.5 rounded-full hover:bg-indigo-100 transition flex items-center gap-2 shrink-0">
-              <LayoutDashboard className="w-4 h-4" />
-              <span>Employer dashboard</span>
-            </Link>
-          )}
-
-          {isAuthenticated && isAdmin && hasEnteredDashboard && (
-            <Link to="/admin-dashboard" className="text-xs font-extrabold bg-purple-50 text-purple-600 px-3.5 py-1.5 rounded-full hover:bg-purple-100 transition flex items-center gap-2 shrink-0">
-              <LayoutDashboard className="w-4 h-4" />
-              <span>Admin dashbord</span>
-            </Link>
-          )}
-
-          {isAuthenticated && isSeeker && hasEnteredDashboard && (
-            <Link to="/seeker-dashboard" className="text-xs font-extrabold bg-blue-50 text-blue-600 px-3.5 py-1.5 rounded-full hover:bg-blue-100 transition flex items-center gap-2 shrink-0">
-              <LayoutDashboard className="w-4 h-4" />
-              <span>Seeker Dashboard</span>
-            </Link>
-          )}
         </nav>
 
-        <div className="hidden lg:flex items-center justify-end gap-3 shrink-0">
-          {isAuthenticated && (
+        <div className="ml-auto flex min-w-0 items-center justify-end gap-1 sm:gap-2">
+          {showAuthenticatedUi && isEmployer && isEmployerDashboardRoute && (
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className={`rounded-xl p-2 transition sm:p-2.5 ${isTransparentHome ? 'text-white hover:bg-white/10 hover:text-sky-300' : 'text-slate-600 hover:bg-slate-100 hover:text-sky-600'}`}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              >
+                {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+              </button>
+            </div>
+          )}
+          <div className="hidden shrink-0 items-center justify-end gap-3 xl:flex">
+          <LanguageSwitcher />
+          {dashboardReturn && (
+            <Link
+              to={dashboardReturn.path}
+              className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Globe2 className="h-4 w-4" />
+              {dashboardReturn.label}
+            </Link>
+          )}
+          {showContinueSetup && (
+            <button
+              type="button"
+              onClick={handleResumeProgress}
+              className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              <Play className="h-4 w-4" />
+              {t('Continue Setup')}
+            </button>
+          )}
+          {showAuthenticatedUi && (
             <div ref={profileMenuRef} className="relative">
-              <div className="flex min-h-11 items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-bold text-slate-700 transition hover:bg-slate-100">
-                <button
-                  id="user-avatar-circle"
-                  type="button"
-                  onClick={handleAvatarClick}
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 font-black text-blue-700 shadow-sm ring-2 ring-white transition hover:bg-blue-200"
-                  aria-label="Resume progress shortcut"
-                >
-                  <span className="select-none">Y</span>
-                </button>
-                <button type="button" onClick={toggleProfileMenu} className="flex items-center gap-1.5 text-slate-700" aria-expanded={profileMenuOpen} aria-haspopup="menu" aria-label="Open account menu">
-                  <span className="max-w-40 truncate font-bold text-slate-700">{displayName}</span>
-                  <ChevronDown className={`h-4 w-4 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
-                </button>
-              </div>
+              <button
+                id="user-avatar-circle"
+                type="button"
+                onClick={toggleProfileMenu}
+                className={`flex min-h-11 items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-bold transition ${isTransparentHome ? 'text-white hover:bg-white/10' : 'text-slate-700 hover:bg-slate-100'}`}
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Open account menu"
+              >
+                {hasAvatarImage
+                  ? <img src={avatarUrl} alt="" onError={() => setFailedAvatarUrl(avatarUrl)} className="h-10 w-10 rounded-full object-cover shadow-sm ring-2 ring-white" />
+                  : <span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-700 shadow-sm">{getUserInitials(displayName)}</span>}
+                <ChevronDown className={`h-5 w-5 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
               {profileMenuOpen && (
                 <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl" role="menu">
                   <div className="flex items-center justify-between border-b border-slate-100 px-3 py-3">
                     <div className="flex flex-col">
-                      <span className="text-sm font-black text-slate-900">{displayName}</span>
+                      <span className="max-w-64 truncate text-sm font-bold text-slate-800">{displayName}</span>
                       <span className="mt-1 inline-flex w-fit items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-black text-slate-700">{getRoleLabel(role)}</span>
                     </div>
                   </div>
-                  <button type="button" onClick={() => { setProfileMenuOpen(false); handleResumeProgress(); }} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700" role="menuitem">
-                    <Play className="h-4 w-4" />
-                    <span>Continue Profile Setup</span>
-                  </button>
-                  <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/profile/me'); }} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700" role="menuitem">
-                    <User className="h-4 w-4" />
-                    <span>My Profile</span>
-                  </button>
-                  <button type="button" onClick={handleSwitchRole} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-slate-100" role="menuitem">
-                    <Repeat className="h-4 w-4" />
-                    <span>Switch Role</span>
-                  </button>
+                  {dashboardReturn && (
+                    <Link to={dashboardReturn.path} onClick={() => setProfileMenuOpen(false)} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-blue-700 transition hover:bg-blue-50" role="menuitem">
+                      <Globe2 className="h-4 w-4" />
+                      <span>{dashboardReturn.label}</span>
+                    </Link>
+                  )}
+                  {showContinueSetup && (
+                    <button type="button" onClick={() => { setProfileMenuOpen(false); handleResumeProgress(); }} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700" role="menuitem">
+                      <Play className="h-4 w-4" />
+                      <span>{t('Continue Setup')}</span>
+                    </button>
+                  )}
+                  {!isAdmin && (
+                    <>
+                      <button type="button" onClick={handleSwitchRole} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-slate-100" role="menuitem">
+                        <Repeat className="h-4 w-4" />
+                        <span>{t('Switch Role')}</span>
+                      </button>
+                    </>
+                  )}
                   <button type="button" onClick={handleLogout} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-red-600 transition hover:bg-red-50" role="menuitem">
                     <LogOut className="h-4 w-4" />
-                    <span>Logout</span>
+                    <span>{t('Logout')}</span>
                   </button>
                 </div>
               )}
             </div>
           )}
-          {!isAuthenticated && !isSeekerDashboardPage && (
+          {showGuestActions && !isSeekerDashboardPage && (
             <>
-              <Link to="/login" className="brand-button h-12 min-w-[150px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Log In</span></Link>
-              <Link to="/register" className="brand-button h-12 min-w-[160px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Sign Up</span></Link>
+              <Link to="/login" className="brand-button h-12 min-w-[150px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Log In')}</span></Link>
+              <Link to="/register" className="brand-button h-12 min-w-[160px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Sign Up')}</span></Link>
             </>
           )}
-        </div>
+          </div>
 
         {/* MOBILE & TABLET HAMBURGER MENU BUTTON */}
-        <div className="flex items-center lg:hidden ml-auto">
+        <div className="navbar-mobile-menu flex shrink-0 items-center xl:hidden">
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             aria-label="Toggle navigation menu"
-            className="p-2.5 rounded-xl text-slate-700 hover:bg-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 transition-colors cursor-pointer"
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="public-mobile-navigation"
+            className={`p-2.5 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-blue-500 transition-colors cursor-pointer ${isTransparentHome ? 'text-white hover:bg-white/10' : 'text-slate-700 hover:bg-slate-100'}`}
           >
             {isMobileMenuOpen ? (
               <X className="w-7 h-7 text-blue-600" />
             ) : (
-              <Menu className="w-7 h-7 text-slate-800" />
+              <Menu className={`w-7 h-7 ${isTransparentHome ? 'text-white' : 'text-slate-800'}`} />
             )}
           </button>
+        </div>
         </div>
 
       </div>
 
       {/* MOBILE & TABLET DROPDOWN MENU */}
       {isMobileMenuOpen && (
-        <div className="lg:hidden border-t border-slate-200/80 bg-white px-4 pt-3 pb-6 shadow-xl w-full">
+        <div id="public-mobile-navigation" className="xl:hidden border-t border-slate-200/80 bg-white px-4 pt-3 pb-6 shadow-xl w-full">
           <div className="flex flex-col gap-2 w-full">
+            <div className="flex justify-end px-4 pb-1">
+              <LanguageSwitcher />
+            </div>
 
             <Link
               to="/"
               onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-xl font-bold text-base transition-colors ${isActive('/') ? 'bg-blue-50 text-blue-600' : 'text-slate-700 hover:bg-slate-50'
+              className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              Home
+              {t('Home')}
             </Link>
 
             <Link
               to="/jobs"
               onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-xl font-bold text-base transition-colors ${isActive('/jobs') || isActive('/explorejobs') ? 'bg-blue-50 text-blue-600' : 'text-slate-700 hover:bg-slate-50'
+              className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/jobs') || isActive('/explorejobs') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              Explore Jobs
+              {t('Explore Jobs')}
             </Link>
 
             <Link
               to="/how-it-works"
               onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-xl font-bold text-base transition-colors ${isActive('/how-it-works') ? 'bg-blue-50 text-blue-600' : 'text-slate-700 hover:bg-slate-50'
+              className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/how-it-works') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              How It Works
+              {t('How It Works')}
             </Link>
 
             <Link
               to="/about"
               onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-xl font-bold text-base transition-colors ${isActive('/about') ? 'bg-blue-50 text-blue-600' : 'text-slate-700 hover:bg-slate-50'
+              className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/about') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              About
+              {t('About Us')}
             </Link>
 
             <Link
               to="/contact"
               onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-xl font-bold text-base transition-colors ${isActive('/contact') ? 'bg-blue-50 text-blue-600' : 'text-slate-700 hover:bg-slate-50'
+              className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/contact') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              Contact
+              {t('Contact')}
             </Link>
-
-            {/* Mobile User Consoles */}
-            {!isEmployerOnboardingPage && isAuthenticated && isEmployer && hasEnteredDashboard && (
+            {dashboardReturn && isPublicNavigationPage && (
               <Link
-                to="/employer/dashboard"
+                to={dashboardReturn.path}
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="mx-2 my-1 px-4 py-3 rounded-xl text-sm font-extrabold bg-indigo-50 text-indigo-600 flex items-center gap-2"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700"
               >
-                <LayoutDashboard className="w-4 h-4" />
-                <span>Employer dashboard</span>
+                <Globe2 className="h-4 w-4" />
+                {dashboardReturn.label}
               </Link>
             )}
-
-            {isAuthenticated && isAdmin && hasEnteredDashboard && (
-              <Link
-                to="/admin-dashboard"
-                onClick={() => setIsMobileMenuOpen(false)}
-                className="mx-2 my-1 px-4 py-3 rounded-xl text-sm font-extrabold bg-purple-50 text-purple-600 flex items-center gap-2"
+            {showContinueSetup && isPublicNavigationPage && (
+              <button
+                type="button"
+                onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700"
               >
-                <LayoutDashboard className="w-4 h-4" />
-                <span>Admin dashboard</span>
-              </Link>
+                <Play className="h-4 w-4" />
+                {t('Continue Setup')}
+              </button>
             )}
 
-            {isAuthenticated && (
+            {showAuthenticatedUi && (
               <div ref={profileMenuRef} className="relative pt-3 mt-2 border-t border-slate-100">
-                <button type="button" onClick={handleResumeProgress} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-2 text-left text-sm font-bold text-slate-700 hover:bg-slate-50" aria-expanded={profileMenuOpen} aria-haspopup="menu" aria-label="Open account menu">
-                  {avatarUrl ? <img src={avatarUrl} alt="" className="w-9 h-9 rounded-full object-cover" /> : <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center">{displayName.charAt(0).toUpperCase()}</div>}
-                  <span className="flex-1 truncate">{displayName}</span><ChevronDown className={`h-4 w-4 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
+                <button type="button" onClick={toggleProfileMenu} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-2 text-left text-sm font-bold text-slate-700 hover:bg-slate-50" aria-expanded={profileMenuOpen} aria-haspopup="menu" aria-label="Open account menu">
+                  {hasAvatarImage ? <img src={avatarUrl} alt="" onError={() => setFailedAvatarUrl(avatarUrl)} className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-sm font-black text-blue-700 shadow-sm">{getUserInitials(displayName)}</div>}
+                  <span className="flex-1 truncate text-base font-bold text-slate-800">{displayName}</span>
+                  <ChevronDown className={`h-5 w-5 transition-transform ${profileMenuOpen ? 'rotate-180' : ''}`} />
                 </button>
-                {profileMenuOpen && <div className="mt-1 space-y-1 px-1"><button type="button" onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700"><Play className="w-5 h-5" /><span>{isOnboardingInProgress() ? 'Continue Profile Setup' : 'Dashboard / My Profile'}</span></button><button type="button" onClick={() => { goToDashboard(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-slate-50"><LayoutDashboard className="w-5 h-5" /><span>Go to Dashboard</span></button><button type="button" onClick={() => { handleLogout(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-red-600 hover:bg-red-50"><LogOut className="w-5 h-5" /><span>Log Out</span></button></div>}
+                {profileMenuOpen && <div className="mt-1 space-y-1 px-1">
+                  {dashboardReturn && <button type="button" onClick={() => { setProfileMenuOpen(false); navigate(dashboardReturn.path); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50"><Globe2 className="w-5 h-5" /><span>{dashboardReturn.label}</span></button>}
+                  {showContinueSetup && <button type="button" onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700"><Play className="w-5 h-5" /><span>{t('Continue Setup')}</span></button>}
+                  <button type="button" onClick={() => { handleLogout(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-red-600 hover:bg-red-50"><LogOut className="w-5 h-5" /><span>{t('Logout')}</span></button>
+                </div>}
               </div>
             )}
-            {!isAuthenticated && !isSeekerDashboardPage && (
+            {showGuestActions && !isSeekerDashboardPage && (
               <div className="pt-3 mt-2 border-t border-slate-100 flex flex-col gap-2.5">
-                <Link to="/login" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Log In</span></Link>
-                <Link to="/register" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Sign Up</span></Link>
+                <Link to="/login" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Log In')}</span></Link>
+                <Link to="/register" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Sign Up')}</span></Link>
               </div>
             )}
 

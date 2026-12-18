@@ -9,6 +9,78 @@
 
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Noto Sans Ethiopic", Inter, "Segoe UI", sans-serif;
+}
+
+@keyframes continuousShimmer {
+  from { background-position: 100% 50%; }
+  to { background-position: -150% 50%; }
+}
+
+@keyframes continuousFloat {
+  from { transform: translateY(0); }
+  to { transform: translateY(-10px); }
+}
+
+@keyframes continuousGlow {
+  0%, 100% {
+    filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 5px rgba(56, 189, 248, 0.45));
+  }
+  50% {
+    filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 18px rgba(34, 211, 238, 0.85));
+  }
+}
+
+@keyframes heroTypewriterCursorBlink {
+  to { visibility: hidden; }
+}
+
+@keyframes heroBackgroundBreathe {
+  0% { transform: scale(1) translate(0, 0); }
+  50% { transform: scale(1.06) translate(-12px, -6px); }
+  100% { transform: scale(1) translate(0, 0); }
+}
+
+.animate-shimmer-infinite {
+  animation: continuousShimmer 6s linear infinite;
+}
+
+.animate-continuous-float {
+  animation: continuousFloat 5s ease-in-out infinite alternate;
+}
+
+.animate-continuous-glow {
+  animation: continuousGlow 3.5s ease-in-out infinite;
+}
+
+.animate-shimmer-infinite.animate-continuous-glow {
+  animation: continuousShimmer 6s linear infinite, continuousGlow 3.5s ease-in-out infinite;
+}
+
+.hero-typewriter-cursor {
+  animation: heroTypewriterCursorBlink 0.8s steps(2, start) infinite;
+}
+
+.hero-background-breathe {
+  animation: heroBackgroundBreathe 12s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shimmer-infinite,
+  .animate-continuous-float,
+  .animate-continuous-glow,
+  .hero-typewriter-cursor,
+  .hero-background-breathe {
+    animation: none;
+  }
+}
+
+.signup-password-input::-ms-reveal,
+.signup-password-input::-ms-clear {
+  display: none;
+}
+
 @keyframes slideIn {
   from { opacity: 0; transform: translateX(1.5rem); }
   to { opacity: 1; transform: translateX(0); }
@@ -22,6 +94,136 @@
 @keyframes toastCountdown {
   from { width: 100%; }
   to { width: 0%; }
+}
+
+@keyframes smartRedirectEnter {
+  from {
+    opacity: 0;
+    transform: translateX(2.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.smart-redirect-enter {
+  animation: smartRedirectEnter 450ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes redirectToastEnter {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.redirect-toast-enter {
+  animation: redirectToastEnter 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smart-redirect-enter,
+  .redirect-toast-enter {
+    animation: none;
+  }
+}
+
+@keyframes recommendationCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(3rem) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes recommendationSubtitleEnter {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dashboardHeaderEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.settings-tab-panel {
+  animation: settingsTabPanelEnter 300ms ease-out both;
+}
+
+@keyframes settingsTabPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.settings-success-toast {
+  animation: settingsSuccessToastEnter 240ms ease-out both;
+}
+
+@keyframes settingsSuccessToastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.recommendation-card-enter {
+  animation: recommendationCardEnter 700ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.dashboard-header-enter {
+  animation: dashboardHeaderEnter 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.application-overview-card-enter {
+  animation: recommendationCardEnter 500ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.recommendation-subtitle-enter {
+  animation: recommendationSubtitleEnter 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recommendation-card-enter,
+  .recommendation-subtitle-enter,
+  .dashboard-header-enter,
+  .application-overview-card-enter {
+    animation: none;
+  }
+
+  .settings-tab-panel,
+  .settingsSuccessToastEnter {
+    animation: none;
+  }
 }
 
 /* The employer workspace keeps only its dark-mode action in the secondary
@@ -76,7 +278,7 @@ html {
 }
 
 body {
-  font-family: Inter, "Segoe UI", sans-serif;
+  font-family: "Noto Sans Ethiopic", Inter, "Segoe UI", sans-serif;
   font-size: 16px;
   line-height: 1.5;
   color: var(--body);
@@ -89,10 +291,20 @@ body {
   box-sizing: border-box;
 }
 
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 .navbar {
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 9999;
+  left: 0;
+  right: 0;
+  z-index: 50;
 }
 
 .admin-shell {
@@ -102,10 +314,6 @@ body {
 
 .admin-main {
   overflow-x: hidden;
-}
-
-.admin-sidebar button[aria-label="Logout"] {
-  display: none;
 }
 
 @media (max-width: 639px) {
@@ -134,10 +342,6 @@ body {
 
   .admin-nav button[class*="border-blue-600"] {
     border-bottom-color: #2563eb;
-  }
-
-  .admin-sidebar button[aria-label="Logout"] {
-    margin-top: 0.75rem;
   }
 
   .admin-main {
@@ -279,21 +483,22 @@ select:focus-visible {
 }
 
 .seeker-sidebar-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: #b8d8ed transparent;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: #8abbd8 #f1f5f9;
 }
 
 .seeker-sidebar-scroll::-webkit-scrollbar {
-  width: 5px;
+  width: 8px;
 }
 
 .seeker-sidebar-scroll::-webkit-scrollbar-thumb {
-  background: #b8d8ed;
+  background: #8abbd8;
   border-radius: 999px;
 }
 
 .seeker-sidebar-scroll::-webkit-scrollbar-track {
-  background: transparent;
+  background: #f1f5f9;
 }
 
 .about-scrollbar {
@@ -490,7 +695,6 @@ select:focus-visible {
     color: #0f172a;
     scrollbar-color: #94a3b8 #f8fafc;
     scrollbar-width: thin;
-    overscroll-behavior: contain;
   }
 
   .jobs-page .explore-sidebar::-webkit-scrollbar {
@@ -800,6 +1004,21 @@ main>section:nth-of-type(3) aside>div:last-child {
   }
 }
 
+@media (max-width: 1023px) {
+  main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  [role="dialog"] {
+    max-width: calc(100vw - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    overflow-y: auto;
+  }
+}
+
 .profile-readable .text-xs {
   font-size: 0.875rem !important;
   line-height: 1.4;
@@ -810,10 +1029,129 @@ main>section:nth-of-type(3) aside>div:last-child {
   line-height: 1.5;
 }
 
+.profile-readable,
+.profile-readable * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+}
+
+.profile-readable .profile-phone-input {
+  display: grid !important;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.profile-readable .profile-phone-input > div {
+  width: auto !important;
+  min-width: 0;
+}
+
+.profile-readable .profile-phone-input > div > button {
+  width: 100% !important;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.profile-readable .profile-phone-input > input {
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.profile-readable [role="option"] button,
+.profile-readable [role="listbox"] label {
+  font-size: 1rem !important;
+}
+
+.role-portal-typography,
+.role-portal-typography * {
+  font-family: "Times New Roman", Times, serif !important;
+  font-style: normal !important;
+}
+
+.role-portal-typography .employer-profile-readable,
+.role-portal-typography .employer-profile-readable * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+}
+
+.role-portal-typography .job-vacancy-wizard,
+.role-portal-typography .job-vacancy-wizard * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+}
+
+.role-portal-typography .employer-dashboard-shell,
+.role-portal-typography .employer-dashboard-shell *,
+.role-portal-typography .employer-dashboard-topbar,
+.role-portal-typography .employer-dashboard-topbar *,
+.role-portal-typography .seeker-dashboard-topbar,
+.role-portal-typography .seeker-dashboard-topbar * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-style: normal !important;
+}
+
+.employer-profile-readable .employer-profile-phone {
+  display: grid !important;
+  grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.employer-profile-readable .employer-profile-phone > div {
+  width: auto !important;
+  min-width: 0;
+}
+
+.employer-profile-readable .employer-profile-phone > div > button {
+  width: 100% !important;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  border: 1px solid #e2e8f0 !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.employer-profile-readable .employer-profile-phone > div > button:focus-visible {
+  border-color: #0ea5e9 !important;
+  box-shadow: 0 0 0 2px rgb(14 165 233 / 20%) !important;
+}
+
+.employer-profile-readable .employer-profile-phone > input {
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.employer-profile-readable .employer-profile-phone > input[aria-invalid="false"] {
+  border-color: #e2e8f0 !important;
+}
+
+.employer-profile-readable .employer-profile-phone > input[aria-invalid="false"]:focus {
+  border-color: #0ea5e9 !important;
+  box-shadow: 0 0 0 2px rgb(14 165 233 / 20%) !important;
+}
+
+.auth-page-typography,
+.auth-page-typography * {
+  font-family: "Times New Roman", Times, serif !important;
+  font-style: normal !important;
+}
+
 /* Keep information-entry screens crisp and consistent with the brand. */
 .information-page {
   color: var(--heading);
   background-color: #ffffff;
+}
+
+.information-page.dashboard-canvas {
+  background-color: #f8fafc !important;
 }
 
 .dashboard-sidebar-scroll {
@@ -851,13 +1189,9 @@ main>section:nth-of-type(3) aside>div:last-child {
 }
 
 /* Keep seeker profile labels and fields visually consistent with the brand. */
-.profile-readable label {
-  color: var(--brand-deep) !important;
-}
-
-.profile-readable input,
-.profile-readable textarea,
-.profile-readable select {
+.profile-readable input:not(.profile-field-control),
+.profile-readable textarea:not(.profile-field-control),
+.profile-readable select:not(.profile-field-control) {
   background-color: var(--brand-soft) !important;
   border-color: var(--brand-border) !important;
 }
@@ -971,6 +1305,15 @@ main table thead th {
   color: #ffffff !important;
 }
 
+#applicants-table-section table thead {
+  background-color: #eff6ff !important;
+  border-color: #dbeafe !important;
+}
+
+#applicants-table-section table thead th {
+  color: #334155 !important;
+}
+
 .seeker-dashboard .dashboard-hero {
   background-color: #ffffff !important;
   background-image: none !important;
@@ -1054,4 +1397,62 @@ textarea {
   overflow-x: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+@media (max-width: 639px) {
+  .navbar-main-grid {
+    min-width: 0;
+    gap: 0.5rem;
+  }
+
+  .navbar-brand-mark,
+  .navbar-brand-text {
+    min-width: 0;
+  }
+
+  .navbar-brand-tagline {
+    font-size: 0.58rem !important;
+    letter-spacing: 0.08em;
+  }
+
+  main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .fixed[class*="min-w-[320px]"] {
+    left: auto;
+    right: 1rem;
+    width: calc(100vw - 2rem);
+    min-width: 0;
+    max-width: 24rem;
+  }
+
+  [role="dialog"] {
+    max-width: calc(100vw - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 359px) {
+  .navbar-main-grid {
+    padding-inline: 0.625rem;
+  }
+
+  .navbar-brand-image {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+
+  .navbar-brand-title {
+    font-size: 0.8rem !important;
+  }
+
+  .navbar-brand-tagline {
+    font-size: 0.5rem !important;
+    letter-spacing: 0.055em;
+  }
 }

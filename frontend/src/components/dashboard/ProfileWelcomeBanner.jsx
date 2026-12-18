@@ -1,15 +1,19 @@
+import { useState } from 'react';
 import { ArrowRight, CheckCircle2, Sparkles } from 'lucide-react';
+import { getUserInitials } from '../../utils/authSession';
 
 export default function ProfileWelcomeBanner({ profile, onEditProfile }) {
-  const initials = profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'JS';
+  const initials = getUserInitials(profile.name);
+  const avatarUrl = profile.avatarUrl || profile.avatar_url;
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   return (
     <section className="relative overflow-hidden rounded-3xl bg-white p-6 shadow-sm ring-1 ring-slate-200 md:p-8" aria-labelledby="welcome-heading">
       <div className="absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[var(--brand-soft)]" aria-hidden="true" />
       <div className="relative flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-4">
-          {profile.avatarUrl ? (
-            <img src={profile.avatarUrl} alt={`${profile.name} avatar`} className="h-16 w-16 rounded-2xl object-cover ring-4 ring-[var(--brand-soft)]" />
+          {avatarUrl && !avatarFailed ? (
+            <img src={avatarUrl} alt={`${profile.name} avatar`} onError={() => setAvatarFailed(true)} className="h-16 w-16 rounded-2xl object-cover ring-4 ring-[var(--brand-soft)]" />
           ) : (
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--brand-primary)] text-xl font-black text-white ring-4 ring-[var(--brand-soft)]">
               {initials}

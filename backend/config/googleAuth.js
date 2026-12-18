@@ -1,16 +1,16 @@
-const db = require('../connection');
-
 const normalizeGoogleProfile = (profile = {}) => {
   const email = String(profile?.emails?.[0]?.value || profile?.email || '').trim().toLowerCase();
   const googleId = String(profile?.id || profile?.sub || '').trim();
   const fullName = String(profile?.displayName || profile?.name || 'Google User').trim() || 'Google User';
   const avatarUrl = profile?.photos?.[0]?.value || profile?.picture || null;
+  const emailVerified = profile?.emails?.[0]?.verified === true || profile?._json?.email_verified === true;
 
   return {
     email,
     googleId,
     fullName,
     avatarUrl,
+    emailVerified,
   };
 };
 
@@ -29,15 +29,19 @@ const sanitizeGoogleUser = (user = {}) => ({
   googleNewUser: Boolean(user.googleNewUser),
 });
 
-async function syncGoogleUser({ dbClient = db, profile, authProvider = 'google' }) {
+async function syncGoogleUser({ dbClient, profile, authProvider = 'google' }) {
+  const client = dbClient || require('../connection');
   const normalized = normalizeGoogleProfile(profile);
-  const { email, googleId, fullName, avatarUrl } = normalized;
+  const { email, googleId, fullName, avatarUrl, emailVerified } = normalized;
 
   if (!email || !googleId) {
     throw new Error('Google profile is incomplete. Missing email or Google user id.');
   }
+  if (!emailVerified) {
+    throw new Error('Google account email is not verified.');
+  }
 
-  const [existingRows] = await dbClient.query(
+  const [existingRows] = await client.query(
     'SELECT * FROM users WHERE google_id = ? OR email = ? ORDER BY id ASC LIMIT 1',
     [googleId, email]
   );
@@ -48,14 +52,14 @@ async function syncGoogleUser({ dbClient = db, profile, authProvider = 'google' 
     const linkNeeded = !existingUser.google_id || existingUser.google_id !== googleId;
 
     if (linkNeeded) {
-      await dbClient.query(
+      await client.query(
         `UPDATE users
          SET google_id = ?, is_verified = TRUE, auth_provider = COALESCE(auth_provider, ?), avatar_url = COALESCE(avatar_url, ?), profile_picture_url = COALESCE(profile_picture_url, ?)
          WHERE id = ?`,
         [googleId, authProvider, avatarUrl, avatarUrl, existingUser.id]
       );
     } else {
-      await dbClient.query(
+      await client.query(
         `UPDATE users
          SET is_verified = TRUE, auth_provider = COALESCE(auth_provider, ?), avatar_url = COALESCE(avatar_url, ?), profile_picture_url = COALESCE(profile_picture_url, ?)
          WHERE id = ?`,
@@ -63,7 +67,7 @@ async function syncGoogleUser({ dbClient = db, profile, authProvider = 'google' 
       );
     }
 
-    const [freshRows] = await dbClient.query('SELECT * FROM users WHERE id = ?', [existingUser.id]);
+    const [freshRows] = await client.query('SELECT * FROM users WHERE id = ?', [existingUser.id]);
     existingUser = freshRows && freshRows[0] ? freshRows[0] : existingUser;
     return {
       user: sanitizeGoogleUser(existingUser),
@@ -71,7 +75,7 @@ async function syncGoogleUser({ dbClient = db, profile, authProvider = 'google' 
     };
   }
 
-  const [insertResult] = await dbClient.query(
+  const [insertResult] = await client.query(
     `INSERT INTO users (
       full_name,
       email,
@@ -89,7 +93,7 @@ async function syncGoogleUser({ dbClient = db, profile, authProvider = 'google' 
 
   const targetId = insertResult && insertResult.insertId ? insertResult.insertId : null;
 
-  const [newRows] = await dbClient.query('SELECT * FROM users WHERE id = ?', [targetId]);
+  const [newRows] = await client.query('SELECT * FROM users WHERE id = ?', [targetId]);
   const newUser = (newRows && newRows[0]) || {
     id: targetId,
     full_name: fullName,

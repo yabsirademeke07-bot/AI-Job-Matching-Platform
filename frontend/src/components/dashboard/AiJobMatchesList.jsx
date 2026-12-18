@@ -26,7 +26,7 @@ export default function AiJobMatchesList({ jobs, onViewDetails, isLoading, error
     <section aria-labelledby="ai-matches-heading">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-[var(--brand-deep)]">Personalized for you</p>
+          <p className="text-xs font-bold  tracking-wider text-[var(--brand-deep)]">Personalized for you</p>
           <h2 id="ai-matches-heading" className="mt-1 text-xl font-black text-slate-900">AI job matches</h2>
         </div>
         <Target className="h-6 w-6 text-[var(--brand-primary)]" />

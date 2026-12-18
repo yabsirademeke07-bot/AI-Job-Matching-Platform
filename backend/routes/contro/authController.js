@@ -1,20 +1,26 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), override: true });
 const pool = require('../connection');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
+const { getJwtSecret } = require('../../config/jwt');
+const { issueOtp, verifyOtp } = require('../../services/otpService');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your_secret_key';
+const JWT_SECRET = getJwtSecret();
 const JWT_EXPIRY = '7d';
+const smtpUser = process.env.EMAIL_USER?.trim() || '';
+const smtpPassword = process.env.EMAIL_APP_PASSWORD?.replace(/\s+/g, '') || '';
+const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+const smtpPort = Number(process.env.SMTP_PORT || 465);
 
-// create transporter (preferred: port 465 secure)
 const transporter = nodemailer.createTransport({
-  host: 'smtp.gmail.com',
-  port: 465,
-  secure: true, // true for 465, false for 587
+  host: smtpHost,
+  port: smtpPort,
+  secure: smtpPort === 465,
   auth: {
-    user: process.env.EMAIL_USER, // your full Gmail address
-    pass: process.env.EMAIL_PASS, // 16-char App Password
+    user: smtpUser,
+    pass: smtpPassword,
   },
 });
 
@@ -30,9 +36,6 @@ transporter.verify()
       stack: err && err.stack
     });
   });
-
-// Helper: Generate 6-digit OTP Code
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
 // Helper: Send Mail Function (With detailed debugging logs)
 const sendEmail = async ({ to, subject, html }) => {
@@ -61,7 +64,7 @@ const sendOTP = async (req, res) => {
     const { email } = req.body;
 
     if (!email) {
-      return res.status(400).json({ error: 'Email is required / ኢሜይል ያስፈልጋል' });
+      return res.status(400).json({ error: 'Email is required.' });
     }
 
     const cleanEmail = email.toLowerCase().trim();
@@ -69,44 +72,19 @@ const sendOTP = async (req, res) => {
     // Check if user exists
     const [existingUser] = await pool.query('SELECT id FROM users WHERE email = ?', [cleanEmail]);
     if (existingUser.length > 0) {
-      return res.status(400).json({ error: 'Email already registered / ኢሜይሉ ቀደም ብሎ ተመዝግቧል' });
+      return res.status(400).json({ error: 'Email is already registered.' });
     }
 
-    // Generate OTP
-    const otp = generateOTP();
-    const expiresAt = new Date(Date.now() + 3 * 60 * 1000); // 3 Minutes
-
-    // Preserve OTP audit history. Mark previous unused codes as used instead of deleting them.
-    await pool.query('UPDATE otps SET is_used = TRUE WHERE email = ? AND is_used = FALSE', [cleanEmail]);
-
-    // አዲሱን OTP መመዝገብ
-    await pool.query(
-      `INSERT INTO otps (email, otp_code, purpose, expires_at, is_used) 
-       VALUES (?, ?, ?, ?, FALSE)`,
-      [cleanEmail, otp, 'registration', expiresAt]
-    );
-
-    // Send OTP email
-    const emailSent = await sendEmail({
-      to: cleanEmail,
-      subject: 'EthioSolve AI - Email Verification Code',
-      html: `
-        <div style="font-family: Arial, sans-serif; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-          <h2 style="color: #1e293b;">Email Verification</h2>
-          <p>Your OTP verification code is: <strong style="font-size: 24px; color: #2563eb;">${otp}</strong></p>
-          <p>⏱️ Valid for 3 minutes (ይህ ኮድ ለ 3 ደቂቃዎች ብቻ ያገለግላል)</p>
-        </div>
-      `,
-    });
-
-    if (!emailSent) {
-      return res.status(500).json({ error: 'Failed to send OTP email / ኢሜይል መላክ አልተቻለም' });
-    }
+    await issueOtp({ dbClient: pool, email: cleanEmail, purpose: 'registration' });
 
     return res.status(200).json({ message: 'OTP sent successfully', email: cleanEmail });
   } catch (error) {
     console.error('Send OTP error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(error.status || 500).json({
+      error: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to send a verification code. Please try again later.',
+    });
   }
 };
 
@@ -120,33 +98,16 @@ const resendOTP = async (req, res) => {
     }
 
     const cleanEmail = email.toLowerCase().trim();
-    const otp = generateOTP();
-    const expiresAt = new Date(Date.now() + 3 * 60 * 1000);
-
-    // አዲስ OTP ከመመዝገቡ በፊት የቀደሙትን የዚሁ ኢሜይል OTPዎች እንዲቀመጡ ያስተካክላል (DELETE የለም)
-    await pool.query('UPDATE otps SET is_used = TRUE WHERE email = ? AND is_used = FALSE', [cleanEmail]);
-
-    // አዲሱን OTP መመዝገብ
-    await pool.query(
-      `INSERT INTO otps (email, otp_code, purpose, expires_at, is_used) 
-       VALUES (?, ?, ?, ?, FALSE)`,
-      [cleanEmail, otp, 'registration', expiresAt]
-    );
-
-    const emailSent = await sendEmail({
-      to: cleanEmail,
-      subject: 'EthioSolve AI - Resent Verification Code',
-      html: `<h2>New Verification Code</h2><p>Your new OTP is: <strong style="font-size: 24px; color: #2563eb;">${otp}</strong></p>`,
-    });
-
-    if (!emailSent) {
-      return res.status(500).json({ error: 'Failed to resend OTP' });
-    }
+    await issueOtp({ dbClient: pool, email: cleanEmail, purpose: 'registration' });
 
     return res.status(200).json({ message: 'OTP resent successfully' });
   } catch (error) {
     console.error('Resend OTP error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(error.status || 500).json({
+      error: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to resend the verification code. Please try again later.',
+    });
   }
 };
 
@@ -156,11 +117,11 @@ const register = async (req, res) => {
     const { fullName, email, phone, password, confirmPassword, otp, role } = req.body;
 
     if (!fullName || !email || !password || !confirmPassword || !otp) {
-      return res.status(400).json({ error: 'All fields are required / ሁሉንም ቦታዎች ይሙሉ' });
+      return res.status(400).json({ error: 'All fields are required.' });
     }
 
     if (password !== confirmPassword) {
-      return res.status(400).json({ error: 'Passwords do not match / የይለፍ ቃሎቹ አይመሳሰሉም' });
+      return res.status(400).json({ error: 'Passwords do not match.' });
     }
 
     if (password.length < 6) {
@@ -169,16 +130,7 @@ const register = async (req, res) => {
 
     const cleanEmail = email.toLowerCase().trim();
 
-    // Verify OTP
-    const [otpRecord] = await pool.query(
-      `SELECT * FROM otps 
-       WHERE email = ? AND otp_code = ? AND purpose = ? AND expires_at > NOW() AND is_used = FALSE`,
-      [cleanEmail, otp, 'registration']
-    );
-
-    if (otpRecord.length === 0) {
-      return res.status(400).json({ error: 'Invalid or expired OTP.' });
-    }
+    await verifyOtp({ dbClient: pool, email: cleanEmail, otpCode: otp, purpose: 'registration' });
 
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -192,16 +144,13 @@ const register = async (req, res) => {
 
     const userId = userResult.insertId;
 
-    // Create job seeker profile (ለ Job Seeker ከሆነ)
+    // Create a job seeker profile when applicable.
     if (userRole === 'job_seeker') {
       await pool.query(
         'INSERT INTO job_seeker_profiles (user_id, profile_completion_percentage) VALUES (?, ?)',
         [userId, 20]
       );
     }
-
-    // Mark OTP as used
-    await pool.query('UPDATE otps SET is_used = TRUE WHERE email = ? AND otp_code = ?', [cleanEmail, otp]);
 
     // Generate JWT Token
     const token = jwt.sign({ userId, email: cleanEmail, role: userRole }, JWT_SECRET, { expiresIn: JWT_EXPIRY });
@@ -214,7 +163,11 @@ const register = async (req, res) => {
     });
   } catch (error) {
     console.error('Registration error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(error.status || 500).json({
+      error: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Internal server error',
+    });
   }
 };
 
@@ -232,33 +185,54 @@ const login = async (req, res) => {
     const [users] = await pool.query('SELECT * FROM users WHERE email = ? AND is_active = TRUE', [cleanEmail]);
 
     if (users.length === 0) {
-      return res.status(401).json({ error: 'Invalid email or password / የተሳሳተ ኢሜይል ወይም ፓስወርድ' });
+      return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
     const user = users[0];
     const passwordValid = await bcrypt.compare(password, user.password);
 
     if (!passwordValid) {
-      return res.status(401).json({ error: 'Invalid email or password / የተሳሳተ ኢሜይል ወይም ፓስወርድ' });
+      return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    const token = jwt.sign({ userId: user.id, email: user.email, role: user.role }, JWT_SECRET, {
-      expiresIn: JWT_EXPIRY,
-    });
+    const normalizedRole = String(user.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (['admin', 'super_admin', 'superadmin'].includes(normalizedRole)) {
+      const { password: ignoredPassword, ...safeUser } = user;
+      safeUser.role = normalizedRole === 'superadmin' ? 'super_admin' : normalizedRole;
+      safeUser.is_verified = true;
+      safeUser.isVerified = true;
+      safeUser.emailVerified = true;
+      safeUser.onboardingCompleted = true;
+      const token = jwt.sign(
+        { id: user.id, userId: user.id, email: cleanEmail, role: 'admin', isAdmin: true },
+        JWT_SECRET,
+        { expiresIn: JWT_EXPIRY }
+      );
+      return res.status(200).json({
+        success: true,
+        token,
+        user: safeUser,
+        requires_otp: false,
+        requiresOtp: false,
+        otpRequired: false,
+        emailVerified: true,
+        onboardingCompleted: true,
+        redirect_to: '/admin/dashboard',
+      });
+    }
 
-    return res.status(200).json({
-      message: 'Login successful',
-      token,
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.full_name,
-        role: user.role,
-      }
-    });
+    if (!user.is_verified) {
+      return res.status(403).json({ error: 'Please verify your email before signing in.' });
+    }
+    await issueOtp({ dbClient: pool, email: cleanEmail, purpose: 'login' });
+    return res.status(200).json({ success: true, requires_otp: true, email: cleanEmail });
   } catch (error) {
     console.error('Login error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(error.status || 500).json({
+      error: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Internal server error',
+    });
   }
 };
 
@@ -316,49 +290,36 @@ const requestMagicLink = async (req, res) => {
 // 6. STANDALONE OTP VERIFICATION
 const verifyOTP = async (req, res) => {
   try {
-    const { email, otp } = req.body;
+    const { email, otp, purpose = 'registration' } = req.body;
 
     if (!email || !otp) {
       return res.status(400).json({ error: 'Email and OTP are required' });
     }
+    if (!['registration', 'email-verification', 'login'].includes(purpose)) {
+      return res.status(400).json({ error: 'Invalid OTP purpose.' });
+    }
 
     const cleanEmail = email.toLowerCase().trim();
     const cleanOtp = otp.toString().trim();
+    await verifyOtp({ dbClient: pool, email: cleanEmail, otpCode: cleanOtp, purpose });
 
-    const [rows] = await pool.query(
-      `SELECT id, otp_code, expires_at, is_used
-       FROM otps
-       WHERE email = ? AND is_used = FALSE
-       ORDER BY created_at DESC
-       LIMIT 1`,
+    const [userRows] = await pool.query(
+      'SELECT id, full_name, email, role, is_active, is_verified FROM users WHERE email = ?',
       [cleanEmail]
     );
-
-    if (rows.length === 0) {
-      return res.status(400).json({ error: 'Invalid or expired OTP' });
-    }
-
-    const currentOtpRecord = rows[0];
-    const expiresAt = new Date(currentOtpRecord.expires_at);
-
-    if (new Date() > expiresAt) {
-      await pool.query('UPDATE otps SET is_used = TRUE WHERE id = ?', [currentOtpRecord.id]);
-      return res.status(400).json({ error: 'OTP has expired. Please request a new one.' });
-    }
-
-    const storedCode = currentOtpRecord.otp_code || currentOtpRecord.otp;
-    if (storedCode !== cleanOtp) {
-      return res.status(400).json({ error: 'Invalid OTP code' });
-    }
-
-    await pool.query('UPDATE otps SET is_used = TRUE WHERE id = ?', [currentOtpRecord.id]);
-
-    const [userRows] = await pool.query('SELECT id, full_name, email, role FROM users WHERE email = ?', [cleanEmail]);
     if (userRows.length === 0) {
       return res.status(200).json({ message: 'OTP verified successfully, proceed to completion', verified: true });
     }
 
     const user = userRows[0];
+    if (!user.is_active) return res.status(403).json({ error: 'This account is inactive.' });
+    if (purpose === 'login' && !user.is_verified) {
+      return res.status(403).json({ error: 'Please verify your email before signing in.' });
+    }
+    if (purpose !== 'login') {
+      await pool.query("UPDATE users SET is_verified = TRUE, auth_status = 'active' WHERE id = ?", [user.id]);
+      user.is_verified = true;
+    }
     const token = jwt.sign({ userId: user.id, role: user.role, email: user.email }, JWT_SECRET, { expiresIn: JWT_EXPIRY });
 
     return res.status(200).json({
@@ -368,11 +329,15 @@ const verifyOTP = async (req, res) => {
     });
   } catch (error) {
     console.error('Verify OTP error:', error);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(error.status || 500).json({
+      error: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify the code. Please try again later.',
+    });
   }
 };
 
-// 7. SET ROLE (ለ OAuth / Onboarding)
+// Set a user's role during OAuth or onboarding.
 const setRole = async (req, res) => {
   try {
     const { userId, role } = req.body;
@@ -394,7 +359,7 @@ const setRole = async (req, res) => {
 
     const token = jwt.sign(
       { userId: updatedUser.id, role: updatedUser.role, email: updatedUser.email },
-      JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: JWT_EXPIRY }
     );
 
@@ -418,7 +383,7 @@ const applyForJob = async (req, res) => {
     if (!req.file) {
       return res.status(400).json({
         success: false,
-        message: 'እባክዎ CV ወይም Resume Upload ያድርጉ!',
+        message: 'Please upload a CV or resume.',
       });
     }
 
@@ -431,7 +396,7 @@ const applyForJob = async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: 'ማመልከቻዎ እና CVዎ በስኬት ተልኳል!',
+      message: 'Your application and CV were submitted successfully.',
       data: {
         applicationId: result.insertId,
         jobId,
@@ -443,7 +408,7 @@ const applyForJob = async (req, res) => {
     console.error('Apply for job error:', error);
     return res.status(500).json({
       success: false,
-      message: 'ማመልከቻውን በመላክ ላይ ስህተት ተፈጥሯል',
+      message: 'An error occurred while submitting your application.',
       error: error.message,
     });
   }

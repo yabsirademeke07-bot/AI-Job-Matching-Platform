@@ -8,18 +8,13 @@ import {
   Mail,
   MapPin,
   MessageCircle,
-  MessageSquareText,
   Phone,
   Send,
 } from 'lucide-react';
 import contactImg from '../pages/images/contact.jpg';
-import contactPhoneImg from '../pages/images/contactp.jpg';
 import contactLocationImg from '../utils/contactl.jpg';
-import hoursImg from './houres.jpg';
-import aiTeamImg from '../pages/images/peoples.jpg';
-import workplaceImg from '../pages/images/images.jpg';
-import collaborationImg from '../pages/images/images (1).jpg';
 import api from '../services/api';
+import { useLanguage } from '../context/LanguageContext';
 
 const contactInfo = [
   {
@@ -58,15 +53,6 @@ const socialLinks = [
   { name: 'Instagram', url: 'https://instagram.com', icon: Globe2 },
   { name: 'Telegram', url: 'https://t.me', icon: MessageCircle },
   { name: 'WhatsApp', url: 'https://wa.me/251900000000', icon: MessageCircle },
-];
-
-const contactGallery = [
-  { image: contactImg, title: 'Direct support', alt: 'Support specialist ready to answer questions' },
-  { image: contactPhoneImg, title: 'Talk with our team', alt: 'Professional speaking on a phone' },
-  { image: aiTeamImg, title: 'AI matching support', alt: 'Team collaborating around an AI job matching platform' },
-  { image: workplaceImg, title: 'Career guidance', alt: 'Professional working with a laptop' },
-  { image: collaborationImg, title: 'Employer support', alt: 'Business team collaborating around a laptop' },
-  { image: hoursImg, title: 'Support hours', alt: 'Support hours information' },
 ];
 
 const faqs = [
@@ -113,6 +99,7 @@ function FieldError({ children }) {
 }
 
 export default function Contact() {
+  const { t } = useLanguage();
   const [form, setForm] = useState(initialForm);
   const [errors, setErrors] = useState({});
   const [isSending, setIsSending] = useState(false);
@@ -141,7 +128,7 @@ export default function Contact() {
       setIsSent(true);
     } catch (error) {
       setIsSending(false);
-      setErrors({ submit: error.response?.data?.message || 'Unable to send your message right now.' });
+      setErrors({ submit: t(error.response?.data?.message || 'Unable to send your message right now.') });
     }
   };
 
@@ -159,37 +146,26 @@ export default function Contact() {
 
   return (
     <main className="bg-brand-soft/40 text-slate-800">
-      <section className="relative overflow-hidden border-b border-[var(--brand-border)] bg-[#edf3f7] px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[var(--brand-border)]" />
-        <div className="relative mx-auto flex max-w-[1320px] justify-center">
-          <div className="relative z-10 w-full max-w-[900px] text-center">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[var(--brand-border)] bg-white/85 px-4 py-2 text-[0.64rem] font-black uppercase tracking-[0.22em] text-sky-700 shadow-sm backdrop-blur-sm">
-              <MessageSquareText className="h-3.5 w-3.5" />
-              Contact Us
+      <section className="relative isolate flex min-h-[calc(100vh-80px)] items-end overflow-hidden bg-gradient-to-r from-[#0e3a5c] via-[#0b5365] to-[#0b5365] px-4 py-10 sm:min-h-[calc(100vh-96px)] sm:px-6 sm:py-14 md:items-center lg:px-8">
+        <img
+          src={contactImg}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 -z-20 h-full w-full object-cover object-[42%_top] md:right-0 md:left-auto md:w-[62%] md:object-[35%_top] md:[mask-image:linear-gradient(to_right,transparent_0%,black_28%)] md:[-webkit-mask-image:linear-gradient(to_right,transparent_0%,black_28%)]"
+        />
+        <div className="mx-auto w-full max-w-[1320px] md:px-4 lg:px-8">
+          <div className="max-w-xl text-left text-white">
+            <div className="mb-5 inline-flex items-center rounded-full border border-sky-300/40 bg-sky-400/15 px-4 py-2 text-xs font-black  tracking-[0.22em] text-sky-200 shadow-sm backdrop-blur-md">
+            {t('Contact Us')}
             </div>
 
-            <h1 className="text-[1.1rem] font-black leading-tight tracking-[-0.02em] text-slate-950 sm:text-[1.5rem] lg:text-[2rem] xl:text-[2.25rem] lg:whitespace-nowrap">
-              <span>Need help with </span>
-              <span><span className="text-[var(--brand-primary)]">your AI</span> job matching?</span>
+            <h1 className="text-3xl font-black leading-tight tracking-[-0.02em] sm:text-4xl lg:text-5xl">
+              <span className="text-white">{t('Get in Touch')} </span>
+              <span className="bg-gradient-to-r from-sky-300 via-cyan-200 to-emerald-200 bg-clip-text text-transparent">{t('With Our Team')}</span>
             </h1>
-
-            <p className="mx-auto mt-3 max-w-none text-xs leading-5 text-slate-600 sm:text-sm lg:whitespace-nowrap">
-              We help job seekers, employers, and administrators resolve account, profile, CV, and AI matching questions quickly and clearly.
+            <p className="mt-5 max-w-lg text-sm leading-6 text-slate-100/95 sm:text-base sm:leading-7">
+              {t('Have a question about job applications, hiring, or your account? Reach out anytime and our support team will get back to you promptly.')}
             </p>
-          </div>
-
-        </div>
-      </section>
-
-      <section className="border-b border-slate-200 bg-white px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <div className="mx-auto max-w-[1400px]">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5 xl:grid-cols-6">
-            {contactGallery.map(({ image, title, alt }) => (
-              <figure key={title} className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm">
-                <img src={image} alt={alt} className="aspect-[1.42] w-full object-cover transition duration-500 hover:scale-105" />
-                <figcaption className="bg-white px-5 py-4 text-base font-bold text-slate-900">{title}</figcaption>
-              </figure>
-            ))}
           </div>
         </div>
       </section>
@@ -202,7 +178,7 @@ export default function Contact() {
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-transparent text-sky-700 ring-1 ring-sky-200">
                   <Icon className="h-4 w-4" />
                 </span>
-                <h2 className="mt-4 text-[1.25rem] font-black leading-tight tracking-[-0.02em] text-slate-950">{title}</h2>
+                <h2 className="mt-4 text-[1.25rem] font-black leading-tight tracking-[-0.02em] text-slate-950">{t(title)}</h2>
                 {phoneNumbers ? (
                   <p className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-sm font-black leading-relaxed text-sky-700">
                     {phoneNumbers.map((phone, index) => (
@@ -213,10 +189,10 @@ export default function Contact() {
                     ))}
                   </p>
                 ) : <p className="mt-2 break-words text-sm font-black leading-relaxed text-sky-700">{value}</p>}
-                <p className="mt-2 text-xs leading-5 text-slate-500">{description}</p>
+                <p className="mt-2 text-xs leading-5 text-slate-500">{t(description)}</p>
                 {title === 'Email Us' && (
                   <button type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copyEmail(); }} className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 transition hover:bg-sky-100">
-                    {emailCopied ? 'Email copied' : 'Copy email'}
+                    {emailCopied ? t('Email copied') : t('Copy email')}
                   </button>
                 )}
               </>
@@ -224,7 +200,7 @@ export default function Contact() {
             const cardClassName = 'group rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition hover:-translate-y-1 hover:border-[var(--brand-primary)] hover:shadow-lg';
 
             return href ? (
-              <a key={title} href={href} aria-label={title === 'Call Us' ? 'Call 0925684932' : title === 'Email Us' ? 'Email tekbaaweke32@gmail.com' : 'Open Ethiopia location in Google Maps'} target={title === 'Visit Us' ? '_blank' : undefined} rel={title === 'Visit Us' ? 'noreferrer' : undefined} className={cardClassName}>
+              <a key={title} href={href} aria-label={title === 'Call Us' ? t('Call 0925684932') : title === 'Email Us' ? t('Email tekbaaweke32@gmail.com') : t('Open Ethiopia location in Google Maps')} target={title === 'Visit Us' ? '_blank' : undefined} rel={title === 'Visit Us' ? 'noreferrer' : undefined} className={cardClassName}>
                 {cardContent}
               </a>
             ) : (
@@ -240,8 +216,8 @@ export default function Contact() {
         <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1.1fr_0.9fr]">
           <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
             <div className="mb-7">
-              <p className="text-xs font-black uppercase tracking-[0.18em] brand-text">Contact Us</p>
-              <h2 className="mt-2 text-2xl font-black text-slate-950 sm:text-3xl">Send Us a Message</h2>
+              <p className="text-xs font-black  tracking-[0.18em] brand-text">{t('Contact Us')}</p>
+              <h2 className="mt-2 text-2xl font-black text-slate-950 sm:text-3xl">{t('Send Us a Message')}</h2>
             </div>
 
             {isSent ? (
@@ -249,35 +225,35 @@ export default function Contact() {
                 <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
                   <CheckCircle2 className="h-9 w-9" />
                 </span>
-                <h3 className="mt-6 text-2xl font-black text-slate-900">Message Sent Successfully!</h3>
+                <h3 className="mt-6 text-2xl font-black text-slate-900">{t('Message Sent Successfully!')}</h3>
                 <p className="mt-3 max-w-md text-sm leading-6 text-slate-500">
-                  Thank you for contacting us. Our support team will get back to you shortly.
+                  {t('Thank you for contacting us. Our support team will get back to you shortly.')}
                 </p>
                 <button
                   type="button"
                   onClick={resetForm}
                   className="mt-7 inline-flex items-center gap-2 rounded-xl brand-bg px-5 py-3 text-sm font-bold text-white transition hover:opacity-90"
                 >
-                  Send Another Message
+                  {t('Send Another Message')}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate className="space-y-5">
-                <FieldError>{errors.submit}</FieldError>
+                <FieldError>{t(errors.submit)}</FieldError>
                 <label className="block text-sm font-bold text-slate-700">
-                  Name
+                  {t('Name')}
                   <input
                     value={form.fullName}
                     onChange={(event) => updateField('fullName', event.target.value)}
                     className="contact-input"
-                    placeholder="Your full name"
+                    placeholder={t('Your full name')}
                   />
-                  <FieldError>{errors.fullName}</FieldError>
+                  <FieldError>{t(errors.fullName)}</FieldError>
                 </label>
 
                 <label className="block text-sm font-bold text-slate-700">
-                  Email
+                  {t('Email')}
                   <input
                     type="email"
                     value={form.email}
@@ -285,30 +261,30 @@ export default function Contact() {
                     className="contact-input"
                     placeholder="you@example.com"
                   />
-                  <FieldError>{errors.email}</FieldError>
+                  <FieldError>{t(errors.email)}</FieldError>
                 </label>
 
                 <label className="block text-sm font-bold text-slate-700">
-                  Subject
+                  {t('Subject')}
                   <input
                     value={form.subject}
                     onChange={(event) => updateField('subject', event.target.value)}
                     className="contact-input"
-                    placeholder="Job Matching Problem"
+                    placeholder={t('Job Matching Problem')}
                   />
-                  <FieldError>{errors.subject}</FieldError>
+                  <FieldError>{t(errors.subject)}</FieldError>
                 </label>
 
                 <label className="block text-sm font-bold text-slate-700">
-                  Message
+                  {t('Message')}
                   <textarea
                     value={form.message}
                     onChange={(event) => updateField('message', event.target.value)}
                     rows={6}
                     className="contact-input resize-none"
-                    placeholder="Write your message here..."
+                    placeholder={t('Write your message here...')}
                   />
-                  <FieldError>{errors.message}</FieldError>
+                  <FieldError>{t(errors.message)}</FieldError>
                 </label>
 
                 <button
@@ -316,7 +292,7 @@ export default function Contact() {
                   disabled={isSending}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl brand-bg px-5 py-3 text-sm font-black text-white shadow-lg transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                  {isSending ? 'Sending...' : 'Send Message'}
+                  {isSending ? t('Sending...') : t('Send Message')}
                   <Send className="h-4 w-4" />
                 </button>
               </form>
@@ -325,7 +301,7 @@ export default function Contact() {
 
           <aside className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-200 bg-[#dfeef9] p-5">
-              <p className="text-xs font-black uppercase tracking-[0.18em] text-sky-700">Location</p>
+              <p className="text-xs font-black  tracking-[0.18em] text-sky-700">{t('Location')}</p>
               <h3 className="mt-2 text-2xl font-black text-slate-900">Addis Ababa, Ethiopia</h3>
             </div>
 
@@ -366,8 +342,8 @@ export default function Contact() {
       <section className="border-y border-slate-200 bg-white px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl">
           <div className="text-center">
-            <p className="text-xs font-black uppercase tracking-[0.18em] brand-text">Need a quick answer?</p>
-            <h2 className="mt-3 text-3xl font-black text-slate-950">Frequently Asked Questions</h2>
+            <p className="text-xs font-black  tracking-[0.18em] brand-text">{t('Need a quick answer?')}</p>
+            <h2 className="mt-3 text-3xl font-black text-slate-950">{t('Frequently Asked Questions')}</h2>
           </div>
 
           <div className="mt-8 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
@@ -379,12 +355,12 @@ export default function Contact() {
                   onClick={() => setOpenFaq(openFaq === index ? null : index)}
                   className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-bold text-slate-800"
                 >
-                  <span>{question}</span>
+                  <span>{t(question)}</span>
                   <ChevronDown className={`h-5 w-5 shrink-0 brand-text transition-transform ${openFaq === index ? 'rotate-180' : ''}`} />
                 </button>
                 <div className={`grid transition-[grid-template-rows] duration-300 ${openFaq === index ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
                   <div className="overflow-hidden">
-                    <p className="px-5 pb-4 text-sm leading-6 text-slate-600">{answer}</p>
+                    <p className="px-5 pb-4 text-sm leading-6 text-slate-600">{t(answer)}</p>
                   </div>
                 </div>
               </div>

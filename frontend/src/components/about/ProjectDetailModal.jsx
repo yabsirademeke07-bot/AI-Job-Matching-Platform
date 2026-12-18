@@ -1,16 +1,18 @@
+import { useLanguage } from "../../context/LanguageContext";
+
 export default function ProjectDetailModal({
   project = {},
   onClose = () => {},
-  language = "en",
   accent = { shell: "from-indigo-950 via-slate-950 to-slate-950", button: "bg-indigo-500" },
 }) {
+  const { t } = useLanguage();
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
       <div className="glass w-full max-w-3xl overflow-hidden rounded-[32px]">
         <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between">
           <div>
-            <p className="text-[10px] uppercase tracking-[0.22em] text-slate-400">
-              {language === "en" ? "Featured project" : "ተለይቶ የሚታየው ፕሮጀክት"}
+            <p className="text-[10px]  tracking-[0.22em] text-slate-400">
+              {t("Featured project")}
             </p>
             <h3 className="mt-2 text-xl font-semibold text-white">{project.title || "Project"}</h3>
           </div>
@@ -40,15 +42,15 @@ export default function ProjectDetailModal({
 
           <div className="mt-6 grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Role</p>
+              <p className="text-xs  tracking-[0.18em] text-slate-400">Role</p>
               <p className="mt-2 text-white">Design + product lead</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Timeline</p>
+              <p className="text-xs  tracking-[0.18em] text-slate-400">Timeline</p>
               <p className="mt-2 text-white">4 months</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-400">Outcome</p>
+              <p className="text-xs  tracking-[0.18em] text-slate-400">Outcome</p>
               <p className="mt-2 text-white">3.8x engagement lift</p>
             </div>
           </div>
@@ -58,7 +60,7 @@ export default function ProjectDetailModal({
               onClick={onClose}
               className={`rounded-full px-4 py-2 text-sm font-medium text-white ${accent.button}`}
             >
-              {language === "en" ? "Back to overview" : "ወደ አጠቃላይ ተመለስ"}
+              {t("Back to overview")}
             </button>
           </div>
         </div>

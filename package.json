@@ -11,7 +11,8 @@
     "concurrently": "^10.0.5"
   },
   "scripts": {
-    "dev": "concurrently \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\""
+    "dev": "concurrently \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "db:up": "docker compose up -d mysql"
   },
   "repository": {
     "type": "git",

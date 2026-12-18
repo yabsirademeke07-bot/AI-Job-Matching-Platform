@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../hooks/useToast.js';
 import { scrollToFeedback } from '../../utils/scrollHelper.js';
+import SearchableSelect from '../ui/SearchableSelect.jsx';
+import PhoneInputWithCountry from '../common/PhoneInputWithCountry.jsx';
+import { getPhoneParts, phoneCountries } from '../common/phoneCountries.js';
 
 const hiringVolumeOptions = ['1-5 Hires', '6-20 Hires', '20+ Scaled Hiring', 'Continuous Talent Pool'];
-const companySizeOptions = ['1-10', '11-50', '51-200', '201-500', '1000+'];
+const companySizeOptions = ['1-10', '11-50', '51-200', '201-500', '500+'];
 const industryOptions = [
   'Agriculture',
   'Architecture & Urban Planning',
@@ -58,41 +62,70 @@ const industryOptions = [
   'Advisory & Consultancy',
   'Aeronautics & Aerospace',
 ];
-const householdIndustryOptions = ['Domestic & Home Services (የቤት ሰራተኛ / ጽዳት)', 'Driver & Transportation (የግል ሹፌር)', 'Childcare & Nanny (ሞግዚት)', 'Home Security & Guard (የቤት ጥበቃ)', 'Private Tutor / Freelance'];
-const householdSizeOptions = ['1-2 People', '3-5 People', '6+ People'];
-const phoneOperatorOptions = [
-  { value: 'Ethio Telecom', label: 'Ethio Telecom (+251)' },
-  { value: 'Safaricom', label: 'Safaricom (+251)' },
-];
-const inputClass = 'h-12 w-full rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-xs font-semibold text-slate-900 placeholder:italic placeholder:text-xs placeholder:text-slate-400 placeholder:font-normal outline-none transition-all hover:bg-slate-50 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 sm:text-sm';
-const labelClass = 'mb-2 block text-xs font-semibold text-slate-800 sm:text-sm';
+const TIN_ERROR_MESSAGE = '❌ Invalid TIN: This Tax Identification Number does not exist in the Ministry of Revenues registry.';
 
-const normalizePhoneNumber = (number = '') => {
-  const digits = String(number || '').replace(/\D/g, '').slice(0, 9);
-  return digits ? `+251${digits}` : '';
+const isRejectedTin = (value) => {
+  const tin = String(value || '');
+  if (!/^\d{10}$/.test(tin)) return true;
+  if (/^(\d)\1{9}$/.test(tin)) return true;
+
+  const digits = [...tin].map(Number);
+  return [1, -1].some((step) => digits.every((digit, index) => (
+    digit === (digits[0] + step * index + 10) % 10
+  )));
 };
+
+const inputClass = 'h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-normal text-slate-800 placeholder:text-slate-400 shadow-none outline-none transition-colors hover:border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20';
+const labelClass = 'mb-1.5 block font-sans text-xs font-semibold text-slate-700 sm:text-sm';
+
+const formatFileSize = (bytes) => {
+  const size = Number(bytes || 0);
+  if (!Number.isFinite(size) || size <= 0) return 'Size unavailable';
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const configuredApiBase = (
+  import.meta.env.VITE_BACKEND_URL
+  || import.meta.env.VITE_API_URL
+  || '/api'
+).replace(/\/+$/, '');
+const apiBaseUrl = configuredApiBase.endsWith('/api')
+  ? configuredApiBase
+  : `${configuredApiBase}/api`;
+const employerApiUrl = (path) => `${apiBaseUrl}/employer/${path}`;
 
 export default function CompanyInfo({ user, onComplete }) {
   const navigate = useNavigate();
+  const { token: sessionToken } = useAuth();
   const { showSuccess, showError } = useToast();
   const currentUser = user || JSON.parse(localStorage.getItem('user') || '{}');
-  const initialPhoneDigits = String(currentUser.phone || '').replace(/\D/g, '').replace(/^251/, '').replace(/^0/, '').slice(0, 9);
-  const [phoneOperator, setPhoneOperator] = useState('Ethio Telecom');
-  const [phoneNumber, setPhoneNumber] = useState(initialPhoneDigits);
-  const [employerType, setEmployerType] = useState('company');
+  const defaultCompanyName = 'Company';
+  const [phoneCountryId, setPhoneCountryId] = useState(phoneCountries[0].id);
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [tinTouched, setTinTouched] = useState(false);
   const [form, setForm] = useState({
     representative_name: currentUser.full_name || currentUser.name || '',
     employer_type: 'company',
     representative_title: '',
-    work_email: currentUser.email || '',
-    phone: normalizePhoneNumber(initialPhoneDigits),
-    company_name: '',
-    industry: industryOptions[0],
-    company_size: '11-50',
+    work_email: '',
+    phone: '',
+    company_name: defaultCompanyName,
+    industry: '',
+    company_size: '',
     location: '',
     tin_number: '',
+    tin_certificate_url: '',
+    tin_certificate_file_name: '',
     trade_license_number: '',
     trade_license_url: '',
+    trade_license_name: '',
+    trade_license_size_bytes: null,
+    trade_license_uploaded_at: null,
+    trade_license_official_document: null,
+    verification_status: 'pending',
+    verification_source: '',
+    verification_notes: '',
     tradeLicenseName: '',
     website: '',
     linkedin: '',
@@ -104,9 +137,30 @@ export default function CompanyInfo({ user, onComplete }) {
   const [errors, setErrors] = useState({});
   const [toast, setToast] = useState({ show: false, message: '', type: 'error' });
   const validationTimerRef = useRef(null);
-  const attachSuccessTimerRef = useRef(null);
-  const [attachSuccess, setAttachSuccess] = useState(false);
+  const tradeLicenseInputRef = useRef(null);
+  const [tradeLicenseScanStatus, setTradeLicenseScanStatus] = useState('idle');
+  const [previewDocumentUrl, setPreviewDocumentUrl] = useState('');
+  const [previewDocumentError, setPreviewDocumentError] = useState('');
   const [success, setSuccess] = useState('');
+
+  const getAuthorizationHeader = useCallback(() => {
+    const storedToken = sessionToken
+      || localStorage.getItem('token')
+      || sessionStorage.getItem('token')
+      || localStorage.getItem('authToken');
+    const normalizedToken = String(storedToken || '').replace(/^Bearer\s+/i, '').trim();
+    return normalizedToken ? `Bearer ${normalizedToken}` : '';
+  }, [sessionToken]);
+  const fetchWithAuthorization = useCallback((url, options = {}) => {
+    const headers = new Headers(options.headers || {});
+    headers.set('Authorization', getAuthorizationHeader());
+    return fetch(url, { ...options, headers });
+  }, [getAuthorizationHeader]);
+
+  useEffect(() => {
+    if (!previewDocumentUrl) return undefined;
+    return () => URL.revokeObjectURL(previewDocumentUrl);
+  }, [previewDocumentUrl]);
 
   useEffect(() => {
     if (!error) return undefined;
@@ -116,74 +170,94 @@ export default function CompanyInfo({ user, onComplete }) {
 
   useEffect(() => () => {
     if (validationTimerRef.current) window.clearTimeout(validationTimerRef.current);
-    if (attachSuccessTimerRef.current) window.clearTimeout(attachSuccessTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    const activeToken = sessionToken
+      || localStorage.getItem('token')
+      || sessionStorage.getItem('token')
+      || localStorage.getItem('authToken');
+    if (activeToken && localStorage.getItem('token') !== activeToken) {
+      localStorage.setItem('token', activeToken.replace(/^Bearer\s+/i, '').trim());
+    }
+  }, [sessionToken]);
 
   useEffect(() => {
     let cancelled = false;
     const loadProfile = async () => {
       try {
-        const response = await fetch('/api/employer/profile', {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
+        const response = await fetch(employerApiUrl('profile'), {
+          headers: { Authorization: getAuthorizationHeader() },
         });
         const data = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          setError('Your sign-in session has expired. Please sign in again before continuing with employer setup.');
+          return;
+        }
         if (!response.ok || !data.profile || cancelled) return;
         const profile = data.profile;
+        const savedPhone = profile.phone || profile.phone_number || profile.phoneNumber;
+        const savedPhoneParts = savedPhone ? getPhoneParts(savedPhone) : null;
+        const savedIndustry = String(profile.industry || '').trim();
+        const savedCompanyName = String(profile.company_name || '').trim();
+        const generatedCompanyName = `${String(profile.representative_name || currentUser.full_name || currentUser.name || '').trim()}'s Company`;
         setForm((current) => ({
           ...current,
           representative_name: profile.representative_name || current.representative_name,
           representative_title: profile.representative_title || current.representative_title,
           work_email: profile.work_email || current.work_email,
-          phone: profile.phone || profile.phoneNumber || current.phone,
-          company_name: profile.company_name || current.company_name,
-          industry: profile.industry || current.industry,
-          company_size: profile.company_size || current.company_size,
+          company_name: savedCompanyName.toLowerCase() === generatedCompanyName.toLowerCase()
+            ? 'Company'
+            : savedCompanyName || current.company_name,
+          industry: /^agriculture$/i.test(savedIndustry) ? '' : savedIndustry || current.industry,
+          company_size: '',
           location: profile.location || current.location,
-          tin_number: profile.tin_number || profile.tinNumber || current.tin_number,
+          tin_certificate_url: profile.tin_certificate_url || current.tin_certificate_url,
+          tin_certificate_file_name: profile.tin_certificate_name || profile.tin_certificate_url?.split('/').pop() || current.tin_certificate_file_name,
           trade_license_number: profile.trade_license_number || profile.tradeLicenseNumber || profile.company_registration_number || current.trade_license_number,
           trade_license_url: profile.trade_license_url || profile.tradeLicenseUrl || profile.licenseDocumentUrl || current.trade_license_url,
-          tradeLicenseName: profile.trade_license_url || profile.tradeLicenseUrl || profile.licenseDocumentUrl || current.tradeLicenseName,
+          trade_license_name: profile.trade_license_name || current.trade_license_name,
+          trade_license_size_bytes: profile.trade_license_size_bytes ?? current.trade_license_size_bytes,
+          trade_license_uploaded_at: profile.trade_license_uploaded_at || current.trade_license_uploaded_at,
+          trade_license_official_document: profile.trade_license_official_document ?? current.trade_license_official_document,
+          verification_status: profile.verification_status || profile.verificationStatus || current.verification_status,
+          verification_source: profile.verification_source || profile.verificationSource || current.verification_source,
+          verification_notes: profile.verification_notes || profile.verificationNotes || current.verification_notes,
+          tradeLicenseName: profile.trade_license_name || profile.trade_license_url || profile.tradeLicenseUrl || profile.licenseDocumentUrl || current.tradeLicenseName,
           website: profile.website || current.website,
           linkedin: profile.linkedin || current.linkedin,
           description: profile.description || profile.company_summary || current.description,
           hiring_volume: profile.hiring_volume || current.hiring_volume,
           employer_type: profile.employer_type || current.employer_type,
         }));
-        if (profile.employer_type === 'individual') setEmployerType('individual');
-        const storedPhone = String(profile.phone || '').replace(/\D/g, '').replace(/^251/, '').replace(/^0/, '').slice(0, 9);
-        if (storedPhone) setPhoneNumber(storedPhone);
-        if (profile.phoneOperator || profile.phone_operator) setPhoneOperator(profile.phoneOperator || profile.phone_operator);
+        const verificationStatus = String(profile.verification_status || profile.verificationStatus || '').toLowerCase();
+        setTradeLicenseScanStatus(
+          ['auto_verified', 'verified'].includes(verificationStatus) ? 'verified'
+            : verificationStatus === 'flagged' ? 'flagged'
+              : verificationStatus === 'tin_checked' ? 'unavailable'
+                : 'idle'
+        );
+        if (savedPhoneParts) {
+          setPhoneCountryId(savedPhoneParts.country.id);
+          setPhoneNumber(savedPhoneParts.nationalNumber);
+        }
       } catch (loadError) {
         console.warn('Unable to hydrate company profile:', loadError);
       }
     };
     loadProfile();
     return () => { cancelled = true; };
-  }, []);
+  }, [currentUser.full_name, currentUser.name, getAuthorizationHeader]);
 
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
-    const errorKey = { representative_name: 'fullName', company_name: 'companyName', location: 'headquarters', tin_number: 'tinNumber', phone: 'phone' }[key] || key;
+    const errorKey = { representative_name: 'fullName', location: 'headquarters', tin_number: 'tinNumber', phone: 'phone' }[key] || key;
     setErrors((current) => {
       if (!current[errorKey]) return current;
       const next = { ...current };
       delete next[errorKey];
       return next;
     });
-  };
-
-  const changeEmployerType = (type) => {
-    setEmployerType(type);
-    setForm((current) => ({
-      ...current,
-      employer_type: type,
-      industry: type === 'individual' ? householdIndustryOptions[0] : industryOptions[0],
-      company_size: type === 'individual' ? householdSizeOptions[0] : '11-50',
-      tin_number: type === 'individual' ? '' : current.tin_number,
-      trade_license_url: type === 'individual' ? '' : current.trade_license_url,
-      tradeLicenseName: type === 'individual' ? '' : current.tradeLicenseName,
-    }));
-    setErrors({});
   };
 
   const triggerValidationAlert = (message, newErrors) => {
@@ -196,46 +270,80 @@ export default function CompanyInfo({ user, onComplete }) {
       validationTimerRef.current = null;
     }, 10000);
   };
+  const dismissValidationAlert = () => {
+    if (validationTimerRef.current) window.clearTimeout(validationTimerRef.current);
+    validationTimerRef.current = null;
+    setToast((current) => ({ ...current, show: false }));
+  };
 
   const attachTradeLicense = (file) => {
     if (!file) return;
-    if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
-      setErrors((current) => ({ ...current, tradeLicense: 'Only PDF documents are accepted.' }));
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setErrors((current) => ({ ...current, tradeLicense: 'Trade License PDF must be 10MB or smaller.' }));
+    const allowedTypes = {
+      '.pdf': 'application/pdf',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+    };
+    const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+    const mimeType = String(file.type || '').toLowerCase();
+    const isGenericMimeType = !mimeType || ['application/octet-stream', 'binary/octet-stream'].includes(mimeType);
+    const hasExpectedMimeType = allowedTypes[extension] === mimeType
+      || (['.jpg', '.jpeg'].includes(extension) && mimeType === 'image/jpg')
+      || (extension === '.pdf' && mimeType === 'application/x-pdf');
+    if (
+      file.size < 20 * 1024
+      || file.size > 10 * 1024 * 1024
+      || !allowedTypes[extension]
+      || (!isGenericMimeType && !hasExpectedMimeType)
+    ) {
+      setErrors((current) => ({ ...current, tradeLicense: 'Please upload a valid document (PDF, PNG, or JPG between 20KB and 10MB).' }));
       return;
     }
     setForm((current) => ({
       ...current,
       trade_license_url: '',
+      trade_license_name: file.name,
+      trade_license_size_bytes: file.size,
+      trade_license_uploaded_at: new Date().toISOString(),
+      trade_license_official_document: null,
       tradeLicenseFile: file,
       tradeLicenseName: file.name,
     }));
     setErrors((current) => ({ ...current, tradeLicense: '' }));
-    setAttachSuccess(true);
-    if (attachSuccessTimerRef.current) window.clearTimeout(attachSuccessTimerRef.current);
-    attachSuccessTimerRef.current = window.setTimeout(() => {
-      setAttachSuccess(false);
-      attachSuccessTimerRef.current = null;
-    }, 5000);
+    setPreviewDocumentError('');
+    setTradeLicenseScanStatus('idle');
+  };
+
+  const previewTradeLicense = async () => {
+    setPreviewDocumentError('');
+    if (form.tradeLicenseFile) {
+      setPreviewDocumentUrl(URL.createObjectURL(form.tradeLicenseFile));
+      return;
+    }
+    if (!form.trade_license_url) return;
+    try {
+      const response = await fetchWithAuthorization(form.trade_license_url, {
+        headers: { Authorization: `******'token') || ''}` },
+      });
+      if (!response.ok) throw new Error('Unable to load the uploaded document preview.');
+      setPreviewDocumentUrl(URL.createObjectURL(await response.blob()));
+    } catch (error) {
+      setPreviewDocumentError(error.message || 'Unable to load the uploaded document preview.');
+    }
   };
 
   const handleSave = async (event) => {
     event.preventDefault();
     const newErrors = {};
     const tinNumber = String(form.tin_number || '').trim();
-    const tradeLicenseDocument = String(form.trade_license_url || form.tradeLicenseName || '').trim();
-    if (!String(form.representative_name || '').trim()) newErrors.fullName = 'Representative Full Name is required.';
-    if (!String(form.phone || '').trim()) newErrors.phone = 'Phone number is required.';
-    if (!String(form.company_name || '').trim()) newErrors.companyName = employerType === 'individual' ? 'Household / Family Name is required.' : 'Company Name is required.';
-    if (employerType === 'company') {
-      if (!tinNumber) newErrors.tinNumber = 'TIN number is required.';
-      else if (!/^\d{10}$/.test(tinNumber)) newErrors.tinNumber = 'TIN must be exactly 10 numeric digits.';
-      if (!tradeLicenseDocument) newErrors.tradeLicense = 'Trade License PDF document is required.';
-    }
-    if (!String(form.industry || '').trim()) newErrors.industry = 'Industry is required.';
+    const phoneCountryCode = phoneCountries.find((country) => country.id === phoneCountryId)?.dialCode || phoneCountries[0].dialCode;
+    const nationalPhoneNumber = String(phoneNumber || '').replace(/\D/g, '');
+    const internationalPhoneNumber = nationalPhoneNumber ? `${phoneCountryCode}${nationalPhoneNumber}` : '';
+    setTinTouched(true);
+    if (!nationalPhoneNumber) newErrors.phone = 'Phone number is required.';
+    if (!String(form.company_size || '').trim()) newErrors.company_size = 'Company size is required.';
+    if (isRejectedTin(tinNumber)) newErrors.tinNumber = TIN_ERROR_MESSAGE;
+    if (!String(form.industry || '').trim()) newErrors.industry = 'Sector is required.';
     if (!String(form.location || '').trim()) newErrors.headquarters = 'Headquarters Location is required.';
     if (Object.keys(newErrors).length) {
       triggerValidationAlert('Please complete all highlighted required fields.', newErrors);
@@ -246,58 +354,132 @@ export default function CompanyInfo({ user, onComplete }) {
     setError('');
     setSuccess('');
     try {
-      const response = await fetch('/api/employer/profile', {
+      const organizationName = String(form.company_name || 'Company').trim();
+      const response = await fetch(employerApiUrl('profile'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
+          Authorization: getAuthorizationHeader(),
         },
         body: JSON.stringify({
           ...form,
-          employer_type: employerType,
-          employerType,
+          phone: internationalPhoneNumber,
+          company_name: organizationName,
+          employer_type: 'company',
           fullName: form.representative_name,
-          roleRelationship: form.representative_title,
-          householdName: form.company_name,
-          householdMembers: form.company_size,
-          residenceLocation: form.location,
-          aboutHousehold: form.description,
-          phoneOperator,
-          phoneNumber,
-          tinNumber: employerType === 'individual' ? null : tinNumber,
-          tradeLicenseNumber: employerType === 'individual' ? null : form.trade_license_number,
-          trade_license_number: employerType === 'individual' ? null : form.trade_license_number,
-          trade_license_url: employerType === 'individual' ? null : form.trade_license_url,
-          tradeLicenseName: employerType === 'individual' ? null : form.tradeLicenseName,
+          phoneNumber: nationalPhoneNumber,
+          phoneCountryCode,
+          tinNumber,
+          tradeLicenseNumber: form.trade_license_number,
+          trade_license_number: form.trade_license_number,
+          trade_license_url: form.trade_license_url,
+          tradeLicenseName: form.tradeLicenseName,
           social_media_urls: { linkedin: form.linkedin },
         }),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        throw new Error('Your sign-in session has expired. Please sign in again, then return to finish employer setup.');
+      }
       if (!response.ok || data.success !== true) throw new Error(data.message || data.error || 'Unable to save company profile.');
+      let tinCertificateUrl = form.tin_certificate_url;
+      let tradeLicenseUrl = form.trade_license_url;
+      let tradeLicenseName = form.trade_license_name || form.tradeLicenseName;
+      let tradeLicenseSize = form.trade_license_size_bytes;
+      let tradeLicenseUploadedAt = form.trade_license_uploaded_at;
+      let tradeLicenseOfficialDocument = form.trade_license_official_document;
+      let verificationStatus = data.verificationStatus || form.verification_status;
+      let verificationSource = data.verificationSource || form.verification_source;
+      let verificationNotes = data.verificationNotes || form.verification_notes;
+      if (form.tradeLicenseFile) {
+        setTradeLicenseScanStatus('scanning');
+        const documentBody = new FormData();
+        documentBody.append('document', form.tradeLicenseFile);
+        const documentResponse = await fetchWithAuthorization(employerApiUrl('profile/trade-license'), {
+          method: 'POST',
+          headers: { Authorization: `******'token') || ''}` },
+          body: documentBody,
+        });
+        const documentContentType = documentResponse.headers.get('content-type') || '';
+        let documentData = {};
+        if (documentContentType.includes('application/json')) {
+          documentData = await documentResponse.json();
+        } else {
+          const responseText = (await documentResponse.text()).trim();
+          const responseDetail = responseText ? ` ${responseText.slice(0, 200)}` : '';
+          throw new Error(`Business document upload failed (HTTP ${documentResponse.status}).${responseDetail}`);
+        }
+        if (!documentResponse.ok || documentData.success !== true) {
+          throw new Error(documentData.message || 'Unable to upload the business document.');
+        }
+        tradeLicenseUrl = documentData.url;
+        tradeLicenseName = documentData.fileName;
+        tradeLicenseSize = documentData.fileSize;
+        tradeLicenseUploadedAt = documentData.uploadedAt;
+        tradeLicenseOfficialDocument = documentData.officialDocument ?? null;
+        verificationStatus = documentData.verificationStatus || verificationStatus;
+        verificationSource = documentData.verificationSource || verificationSource;
+        verificationNotes = documentData.verificationNotes || documentData.message || verificationNotes;
+        const normalizedVerificationStatus = String(verificationStatus || '').toLowerCase();
+        setTradeLicenseScanStatus(
+          ['auto_verified', 'verified'].includes(normalizedVerificationStatus) ? 'verified'
+            : normalizedVerificationStatus === 'flagged' ? 'flagged'
+              : normalizedVerificationStatus === 'tin_checked' ? 'unavailable'
+                : 'idle'
+        );
+        setForm((current) => ({
+          ...current,
+          trade_license_url: tradeLicenseUrl,
+          trade_license_name: tradeLicenseName,
+          trade_license_size_bytes: tradeLicenseSize,
+          trade_license_uploaded_at: tradeLicenseUploadedAt,
+          trade_license_official_document: tradeLicenseOfficialDocument,
+          verification_status: verificationStatus,
+          verification_source: verificationSource,
+          verification_notes: verificationNotes,
+          tradeLicenseName,
+          tradeLicenseFile: null,
+        }));
+      }
+      const savedForm = {
+        ...form,
+        phone: internationalPhoneNumber,
+        tin_certificate_url: tinCertificateUrl,
+        trade_license_url: tradeLicenseUrl,
+        trade_license_name: tradeLicenseName,
+        trade_license_size_bytes: tradeLicenseSize,
+        trade_license_uploaded_at: tradeLicenseUploadedAt,
+        trade_license_official_document: tradeLicenseOfficialDocument,
+        verification_status: verificationStatus,
+        verification_source: verificationSource,
+        verification_notes: verificationNotes,
+        tradeLicenseName,
+        tradeLicenseFile: null,
+      };
       const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
       localStorage.setItem('user', JSON.stringify({
         ...storedUser,
         companyInfo: {
-          ...form,
-          employer_type: employerType,
-          tin_number: employerType === 'individual' ? null : tinNumber,
-          trade_license_url: employerType === 'individual' ? null : form.trade_license_url,
-          tradeLicenseName: employerType === 'individual' ? null : form.tradeLicenseName,
+          ...savedForm,
+          employer_type: 'company',
+          tin_number: tinNumber,
+          tin_certificate_name: form.tin_certificate_file_name,
         },
         isOnboardingComplete: true,
       }));
       localStorage.setItem('employerInfo', JSON.stringify({
-        ...form,
-        employer_type: employerType,
-        tin_number: employerType === 'individual' ? null : tinNumber,
-        trade_license_url: employerType === 'individual' ? null : form.trade_license_url,
-        tradeLicenseName: employerType === 'individual' ? null : form.tradeLicenseName,
+        ...savedForm,
+        employer_type: 'company',
+        tin_number: tinNumber,
+        tin_certificate_name: form.tin_certificate_file_name,
       }));
-      setSuccess('Company profile saved successfully!');
+      setForm(savedForm);
+      const completionMessage = verificationNotes || data.message || 'Company profile saved successfully!';
+      setSuccess(completionMessage);
       await new Promise((resolve) => setTimeout(resolve, 700));
-      if (onComplete) onComplete(form);
-      else navigate('/employer/jobs/new', { replace: true, state: { step: 1, fromOnboarding: true } });
-      showSuccess('Company profile saved successfully.');
+      if (onComplete) onComplete(savedForm);
+      else navigate('/employer/dashboard', { replace: true });
+      showSuccess(completionMessage);
       scrollToFeedback('top');
     } catch (saveError) {
       setError(saveError.message || 'Unable to save company profile.');
@@ -309,39 +491,20 @@ export default function CompanyInfo({ user, onComplete }) {
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden bg-slate-50/50 pt-2">
-      <div className="grid min-h-[calc(100vh-88px)] w-full min-w-0 grid-cols-1 sm:min-h-[calc(100vh-104px)]">
-        <main className="flex h-[calc(100vh-88px)] min-w-0 max-w-full justify-center overflow-y-auto overflow-x-hidden bg-white p-6 text-left [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin] sm:h-[calc(100vh-104px)] sm:p-10 lg:p-12">
-          <div className="mx-auto w-full max-w-3xl pb-10 sm:pb-14">
-            <header className="mb-8">
-              <h1 className="mb-1.5 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">Employer Profile Setup</h1>
-              <p className="mb-8 text-xs font-bold text-slate-500 sm:text-sm">Add the essential information candidates need to understand your organization or household.</p>
+    <div className="employer-profile-readable min-h-screen w-full max-w-full overflow-x-hidden bg-slate-50/70 py-4 sm:py-8">
+      <div className="mx-auto w-full max-w-4xl px-3 sm:px-4">
+        <main className="mx-auto w-full max-w-4xl rounded-xl border border-slate-200/80 bg-white p-6 text-left font-sans shadow-sm sm:p-8">
+          <div className="w-full">
+            <header className="mb-6">
+              <h2 className="mb-1.5 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">Employer Profile Setup</h2>
+              <p className="mt-2 max-w-2xl text-sm font-normal leading-relaxed text-slate-600 sm:text-base">Add the essential information candidates need to understand your organization.</p>
             </header>
 
-            <div className="mb-8">
-              <label className="mb-2 block text-xs font-bold text-slate-700 sm:text-sm">
-                I am hiring as: <span className="text-blue-600">*</span>
-              </label>
-              <div className="grid max-w-md grid-cols-2 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1.5 shadow-inner">
-                <button type="button" onClick={() => changeEmployerType('company')} className={`rounded-xl px-5 py-3 text-xs font-bold tracking-tight transition-all duration-200 sm:text-sm ${employerType === 'company' ? 'bg-white text-blue-600 shadow-md shadow-slate-200/60 ring-1 ring-slate-200/80' : 'text-slate-500 hover:text-slate-800'}`}>
-                  Registered Company
-                </button>
-                <button type="button" onClick={() => changeEmployerType('individual')} className={`rounded-xl px-5 py-3 text-xs font-bold tracking-tight transition-all duration-200 sm:text-sm ${employerType === 'individual' ? 'bg-white text-blue-600 shadow-md shadow-slate-200/60 ring-1 ring-slate-200/80' : 'text-slate-500 hover:text-slate-800'}`}>
-                  Individual / Household
-                </button>
-              </div>
-              <p className="mt-1.5 text-[11px] font-normal text-slate-500">
-                {employerType === 'company'
-                  ? 'For corporate organizations, enterprises, and registered businesses.'
-                  : 'For private employers hiring housekeepers, drivers, nannies, or home security.'}
-              </p>
-            </div>
-
             {toast.show && (
-              <div className="fixed right-6 top-6 z-[9999] min-w-[320px] max-w-md rounded-2xl border border-red-500 bg-red-600 p-4 text-white shadow-2xl animate-in slide-in-from-right duration-300">
+              <div className="fixed inset-x-3 top-3 z-[9999] mx-auto w-auto max-w-md rounded-2xl border border-red-500 bg-red-600 p-4 text-white shadow-2xl animate-in slide-in-from-right duration-300 sm:inset-x-auto sm:right-6 sm:top-6 sm:w-[min(28rem,calc(100vw-3rem))]">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2"><p className="text-xs font-semibold sm:text-sm">{toast.message}</p></div>
-                  <button type="button" onClick={() => setToast((current) => ({ ...current, show: false }))} className="text-xs font-bold text-white/80 hover:text-white" aria-label="Dismiss validation message">Close</button>
+                  <button type="button" onClick={dismissValidationAlert} className="text-xs font-bold text-white/80 hover:text-white" aria-label="Dismiss validation message">Close</button>
                 </div>
                 <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/20"><div className="h-full bg-white" style={{ animation: 'toastCountdown 10000ms linear forwards', transformOrigin: 'left center' }} /></div>
               </div>
@@ -349,139 +512,245 @@ export default function CompanyInfo({ user, onComplete }) {
 
             {success && <p className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-700" role="status">{success}</p>}
 
-            <form noValidate onSubmit={handleSave} className="space-y-8">
+            <form noValidate onSubmit={handleSave}>
               <section>
-                <div className="mb-4 border-b border-slate-100 pb-1 text-sm font-black text-slate-900">
-                  Representative Information
+                <h3 className="mb-4 text-lg font-bold text-slate-900">Organization Details</h3>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                  <Field id="industry" label="Sector" select options={industryOptions} value={form.industry} onChange={(value) => update('industry', value)} required error={errors.industry} placeholder="Select Sector..." />
+                  <Field id="companySize" label="Company size" select options={companySizeOptions} value={form.company_size} onChange={(value) => update('company_size', value)} required error={errors.company_size} placeholder="Select Company Size..." searchable={false} />
+                  <Field id="headquarters" label="Headquarters location" value={form.location} onChange={(value) => update('location', value)} required error={errors.headquarters} placeholder="e.g. Addis Ababa, Bole (Behind Edna Mall)" />
+                  <Field label={<><span>Website</span> <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>} type="url" value={form.website} onChange={(value) => update('website', value)} placeholder="https://example.com" />
+                  <div className="md:col-span-2">
+                    <Field label={<><span>Social Media</span> <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>} type="url" value={form.linkedin} onChange={(value) => update('linkedin', value)} placeholder="https://linkedin.com/company/..." />
+                  </div>
                 </div>
-                <div className="grid gap-6 sm:grid-cols-2">
-                  <Field id="fullName" label="Full Name" value={form.representative_name} onChange={(value) => update('representative_name', value)} required error={errors.fullName} />
-                  <Field label={employerType === 'individual' ? <><span>Role / Relationship</span> <span className="ml-1 text-xs font-normal italic text-slate-400">(Optional)</span></> : 'Job Title / Position'} value={form.representative_title} onChange={(value) => update('representative_title', value)} placeholder={employerType === 'individual' ? 'e.g. Homeowner, Parent, Consultant' : 'Enter your role at the company (e.g. HR Manager, CEO)'} />
-                  <Field label="Work Email" type="email" value={form.work_email} readOnly />
-                  <div className="sm:col-span-2">
+              </section>
+
+              <section className="mt-6 border-t border-slate-100 pt-6">
+                <h3 className="mb-4 text-lg font-bold text-slate-900">Representative &amp; Contact</h3>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                  <Field label="Job Title / Position" value={form.representative_title} onChange={(value) => update('representative_title', value)} placeholder="Enter your role at the company (e.g. HR Manager, CEO)" />
+                  <Field label="Work Email" type="email" value={form.work_email} onChange={(value) => update('work_email', value)} placeholder="e.g. hr@company.com or careers@company.com" />
+                  <div className="md:col-span-2">
                     <label className={labelClass}>Phone Number</label>
-                    <div className="mt-2 flex w-full items-center gap-3">
-                      <select
-                        value={phoneOperator}
-                        onChange={(event) => {
-                          const operator = event.target.value;
-                          setPhoneOperator(operator);
-                        }}
-                        className="h-12 w-40 shrink-0 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-800 outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-500 sm:w-44"
-                      >
-                        {phoneOperatorOptions.map((option) => (
-                          <option key={option.value} value={option.value}>{option.label}</option>
-                        ))}
-                      </select>
-                      <div className="relative flex min-w-0 flex-1 items-center">
-                        <span className="pointer-events-none absolute left-3.5 select-none text-sm font-medium text-slate-400">+251</span>
-                        <input
-                          id="phone"
-                          required
-                          type="tel"
-                          inputMode="numeric"
-                          value={phoneNumber}
-                          onChange={(event) => {
-                            const digits = event.target.value.replace(/\D/g, '').slice(0, 9);
-                            setPhoneNumber(digits);
-                            update('phone', normalizePhoneNumber(digits));
-                          }}
-                          maxLength={9}
-                          placeholder="912345678"
-                          className={`h-12 w-full min-w-0 rounded-xl border bg-white py-3 pl-14 pr-4 text-sm font-semibold text-slate-900 outline-none transition-all placeholder:italic placeholder:text-xs placeholder:text-slate-400 placeholder:font-normal focus:border-blue-600 focus:ring-2 focus:ring-blue-500 ${errors.phone ? 'border-rose-400 bg-rose-50/15 ring-1 ring-rose-400/20' : 'border-slate-200'}`}
-                        />
-                      </div>
-                    </div>
+                    <PhoneInputWithCountry
+                      id="phone"
+                      className="employer-profile-phone"
+                      countryCode={phoneCountries.find((country) => country.id === phoneCountryId)?.dialCode || phoneCountries[0].dialCode}
+                      phoneNumber={phoneNumber}
+                      error={Boolean(errors.phone)}
+                      onChange={({ countryCode, phoneNumber: nationalNumber, phone }) => {
+                        setPhoneCountryId(phoneCountries.find((country) => country.dialCode === countryCode)?.id || phoneCountries[0].id);
+                        setPhoneNumber(nationalNumber);
+                        update('phone', phone);
+                      }}
+                    />
                     {errors.phone && <InlineError message={errors.phone} />}
                   </div>
                 </div>
               </section>
 
-              <section>
-                <div className="grid gap-6 sm:grid-cols-2">
-                  <Field id="companyName" label={employerType === 'individual' ? 'Household / Family Name *' : 'Company Name'} value={form.company_name} onChange={(value) => update('company_name', value)} required error={errors.companyName} placeholder={employerType === 'individual' ? "e.g. Yabsira's Residence" : ''} />
-                  {employerType === 'company' && <Field id="tinNumber" label="Tax Identification Number (TIN) *" value={form.tin_number} onChange={(value) => update('tin_number', value)} placeholder="e.g. 0012345678 (10 digits)" maxLength={10} error={errors.tinNumber} />}
-                  {employerType === 'company' && <div className="sm:col-span-2">
-                    <Field id="tradeLicenseNumber" label="Trade License Number (Optional)" value={form.trade_license_number} onChange={(value) => update('trade_license_number', value)} placeholder="Enter the registered trade license number" />
-                  </div>}
-                  {employerType === 'company' && <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-semibold text-slate-800 sm:text-sm">
-                      Trade License / Registration Document (PDF) <span className="font-bold text-rose-500">*</span>
+              <section className="mt-6 border-t border-slate-100 pt-6">
+                <h3 className="mb-4 text-lg font-bold text-slate-900">Legal &amp; Verification</h3>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                  <div>
+                    <Field
+                      id="tinNumber"
+                      label={<>Tax Identification Number (TIN) <span className="text-rose-500">*</span></>}
+                      value={form.tin_number}
+                      onChange={(value) => {
+                        setTinTouched(true);
+                        update('tin_number', value.replace(/\D/g, '').slice(0, 10));
+                      }}
+                      onBlur={() => setTinTouched(true)}
+                      inputMode="numeric"
+                      placeholder="Enter a valid TIN number"
+                      maxLength={10}
+                      error={tinTouched && isRejectedTin(form.tin_number) ? TIN_ERROR_MESSAGE : ''}
+                    />
+                  </div>
+                  <div>
+                    <Field
+                      id="tradeLicenseNumber"
+                      label={<>Trade License Number <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>}
+                      value={form.trade_license_number}
+                      onChange={(value) => update('trade_license_number', value)}
+                      placeholder="Enter the registered trade license number"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className={labelClass}>
+                      Trade License / Registration Document <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span>
                     </label>
-                    {(form.tradeLicenseName || form.trade_license_url) ? (
-                      <div className="my-2 flex flex-col gap-3">
-                        <div className="brand-soft brand-border relative flex items-center justify-between rounded-2xl border-2 p-6 shadow-sm transition-all">
-                          <div className="flex min-w-0 items-center gap-4 pr-6">
-                            <div className="brand-soft text-brand flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-sm font-black shadow-xs">PDF</div>
+                    <input
+                      ref={tradeLicenseInputRef}
+                      id="trade-license-file"
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                      style={{ display: 'none' }}
+                      className="hidden"
+                      onChange={(event) => {
+                        attachTradeLicense(event.target.files?.[0]);
+                        event.target.value = '';
+                      }}
+                    />
+                    {form.tradeLicenseFile || form.trade_license_url || form.trade_license_name ? (
+                      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-none">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-xs font-semibold text-slate-600">
+                              {(form.tradeLicenseFile?.type || form.trade_license_name || form.tradeLicenseName || form.trade_license_url || '').includes('pdf') || /\.pdf(?:$|\?)/i.test(form.trade_license_name || form.tradeLicenseName || form.trade_license_url || '')
+                                ? 'PDF'
+                                : 'IMG'}
+                            </div>
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-slate-800 sm:text-base">{form.tradeLicenseName || form.trade_license_url}</p>
-                              {attachSuccess && (
-                                <p className="text-brand mt-0.5 flex items-center gap-1 text-xs font-bold animate-fade-in">
-                                  <span>✓</span>
-                                  <span>Your file attached successfully</span>
-                                </p>
-                              )}
+                              <p className="truncate text-sm font-bold text-slate-800">
+                                {form.tradeLicenseFile?.name || form.trade_license_name || form.tradeLicenseName || 'Business document'}
+                              </p>
+                              <p className="mt-1 font-sans text-sm font-medium leading-relaxed text-slate-600">
+                                {formatFileSize(form.tradeLicenseFile?.size ?? form.trade_license_size_bytes)}
+                                {' · '}
+                                {form.trade_license_uploaded_at
+                                  ? `${form.trade_license_url ? 'Uploaded' : 'Selected'} ${new Date(form.trade_license_uploaded_at).toLocaleDateString()}`
+                                  : 'Date unavailable'}
+                              </p>
                             </div>
                           </div>
-                          <label htmlFor="replace-license-file" className="absolute right-16 top-1/2 inline-flex -translate-y-1/2 cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-all hover:bg-slate-50 active:scale-[0.98] sm:text-sm">
-                            <span>↺</span>
-                            <span>Replace File</span>
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setForm((current) => ({ ...current, trade_license_url: '', tradeLicenseFile: null, tradeLicenseName: '' }));
-                              setAttachSuccess(false);
-                              if (attachSuccessTimerRef.current) window.clearTimeout(attachSuccessTimerRef.current);
-                            }}
-                            className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full text-base font-bold text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
-                            title="Remove document"
-                            aria-label="Remove trade license"
-                          >
-                            ✕
-                          </button>
-                          <input id="replace-license-file" type="file" accept=".pdf,application/pdf" className="hidden" style={{ display: 'none' }} onChange={(event) => attachTradeLicense(event.target.files?.[0])} />
+                          {tradeLicenseScanStatus === 'verified' ? (
+                            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700">
+                              Automated Review Passed
+                            </span>
+                          ) : tradeLicenseScanStatus === 'flagged' ? (
+                            <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-800">
+                              Flagged for Admin Review
+                            </span>
+                          ) : tradeLicenseScanStatus === 'unavailable' ? (
+                            <span className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-bold text-sky-700">
+                              TIN Checked
+                            </span>
+                          ) : tradeLicenseScanStatus === 'scanning' ? (
+                            <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] font-bold text-blue-700">
+                              Checking Business Document...
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700">
+                              Document Attached
+                            </span>
+                          )}
                         </div>
+                        {['verified', 'flagged', 'unavailable'].includes(tradeLicenseScanStatus) && (
+                          <p className={`mt-3 rounded-xl border px-3 py-2 font-sans text-sm font-medium leading-relaxed ${tradeLicenseScanStatus === 'flagged' ? 'border-amber-200 bg-amber-50 text-amber-800' : tradeLicenseScanStatus === 'unavailable' ? 'border-sky-200 bg-sky-50 text-sky-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`} role="status">
+                            {form.verification_notes || 'The server completed the available document and TIN checks.'}
+                          </p>
+                        )}
+                        <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3">
+                          <button type="button" onClick={previewTradeLicense} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50">
+                            Preview Document
+                          </button>
+                          <button type="button" onClick={() => tradeLicenseInputRef.current?.click()} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50">
+                            Replace
+                          </button>
+                          <button type="button" onClick={() => {
+                            setTradeLicenseScanStatus('idle');
+                            setForm((current) => ({
+                              ...current,
+                              trade_license_url: '',
+                              trade_license_name: '',
+                              trade_license_size_bytes: null,
+                              trade_license_uploaded_at: null,
+                              trade_license_official_document: null,
+                              verification_status: 'tin_checked',
+                              verification_source: 'tin_only',
+                              verification_notes: 'TIN format and uniqueness checks passed. No verification document was uploaded.',
+                              tradeLicenseFile: null,
+                              tradeLicenseName: '',
+                            }));
+                            setErrors((current) => ({ ...current, tradeLicense: '' }));
+                            setPreviewDocumentUrl('');
+                            setPreviewDocumentError('');
+                          }} className="rounded-lg border border-rose-200 bg-white px-2 py-2 text-xs font-bold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50">
+                            Remove
+                          </button>
+                        </div>
+                        {previewDocumentError && <InlineError message={previewDocumentError} />}
                       </div>
                     ) : (
-                      <label htmlFor="upload-license-file" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); attachTradeLicense(event.dataTransfer.files?.[0]); }} className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-slate-50/70 p-6 transition-all hover:border-blue-400 hover:bg-slate-50 ${errors.tradeLicense ? 'border-rose-400 bg-rose-50/15' : 'border-slate-300'}`}>
-                        <input
-                          id="upload-license-file"
-                          type="file"
-                          accept=".pdf,application/pdf"
-                          className="hidden"
-                          onChange={(event) => attachTradeLicense(event.target.files?.[0])}
-                        />
-                        <p className="text-xs font-semibold text-slate-700 sm:text-sm">Click to upload or drag &amp; drop Trade License (PDF)</p>
-                        <p className="mt-2 text-[11px] text-slate-400">Please select a valid PDF file (Max 10MB)</p>
+                      <label htmlFor="trade-license-file" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); attachTradeLicense(event.dataTransfer.files?.[0]); }} className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed bg-white p-5 transition-colors hover:border-sky-400 hover:bg-sky-50 ${errors.tradeLicense ? 'border-rose-400 bg-rose-50/15' : 'border-slate-300'}`}>
+                        <p className="font-sans text-sm font-medium leading-relaxed text-slate-600">Click to upload or drag &amp; drop your document</p>
+                        <p className="mt-2 font-sans text-sm font-medium leading-relaxed text-slate-600">PDF, JPG, or PNG · 20 KB–10 MB · Optional</p>
                       </label>
                     )}
                     {errors.tradeLicense && <InlineError message={errors.tradeLicense} />}
-                  </div>}
-                  <Field id="industry" label="Industry" select options={employerType === 'individual' ? householdIndustryOptions : industryOptions} value={form.industry} onChange={(value) => update('industry', value)} required error={errors.industry} />
-                  <Field label={employerType === 'individual' ? 'Household Members' : 'Company Size'} select options={employerType === 'individual' ? householdSizeOptions : companySizeOptions} value={form.company_size} onChange={(value) => update('company_size', value)} required />
-                  <Field id="headquarters" label={employerType === 'individual' ? 'Residence Location / Neighborhood *' : 'Headquarters Location'} value={form.location} onChange={(value) => update('location', value)} required error={errors.headquarters} placeholder={employerType === 'individual' ? 'e.g. Addis Ababa, Bole' : 'e.g. Addis Ababa, Bole (Behind Edna Mall)'} />
-                  {employerType === 'company' && <>
-                    <Field label={<><span>Website</span> <span className="ml-1 text-xs font-normal italic text-slate-400">(Optional)</span></>} type="url" value={form.website} onChange={(value) => update('website', value)} placeholder="https://example.com" />
-                    <Field label={<><span>Social Media</span> <span className="ml-1 text-xs font-normal italic text-slate-400">(Optional)</span></>} type="url" value={form.linkedin} onChange={(value) => update('linkedin', value)} placeholder="https://linkedin.com/company/..." />
-                  </>}
+                  </div>
                 </div>
               </section>
 
-              <button type="submit" disabled={isSaving} className="mt-6 flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-blue-600 px-6 py-3.5 text-base font-bold text-white shadow-lg shadow-blue-500/25 transition-all hover:bg-blue-700 active:scale-[0.99]">
-                <span>{isSaving ? 'Saving...' : 'Save & Continue'}</span><span>→</span>
-              </button>
+              <div className="mt-6 flex justify-end border-t border-slate-100 pt-6">
+                <button type="submit" disabled={isSaving} className="flex h-11 w-full items-center justify-center rounded-lg bg-sky-600 px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-sky-700 sm:w-auto disabled:cursor-not-allowed disabled:opacity-60">
+                  {isSaving ? 'Saving...' : 'Save & Continue →'}
+                </button>
+              </div>
             </form>
           </div>
         </main>
-      </div>
+        {previewDocumentUrl && (
+          <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-label="Business document preview">
+            <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
+                <p className="truncate text-sm font-bold text-slate-800">{form.trade_license_name || form.tradeLicenseName || 'Business document preview'}</p>
+                <button type="button" onClick={() => setPreviewDocumentUrl('')} className="rounded-lg px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-100" aria-label="Close document preview">
+                  Close
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3">
+                {/\.pdf$/i.test(form.tradeLicenseFile?.name || form.trade_license_name || form.tradeLicenseName || '')
+                  ? <iframe title="Business document preview" src={previewDocumentUrl} className="h-[75vh] w-full rounded-lg bg-white" />
+                  : <img src={previewDocumentUrl} alt="Business document preview" className="mx-auto max-h-[75vh] max-w-full rounded-lg object-contain" />}
+              </div>
+            </div>
+          </div>
+        )}
+        </div>
     </div>
   );
 }
 
-function Field({ id, label, value, onChange, type = 'text', select = false, options = [], required = false, placeholder, maxLength, error, readOnly = false }) {
+function Field({ id, label, value, onChange, type = 'text', select = false, options = [], required = false, placeholder, maxLength, error, readOnly = false, className = '', inputMode, onBlur, searchable = true }) {
   const errorClass = error ? 'border border-rose-300 bg-rose-50/10 ring-1 ring-rose-300/20' : '';
-  return <label className={labelClass}>{label}{select ? <select id={id} required={required} value={value} onChange={(event) => onChange(event.target.value)} className={`mt-2 ${inputClass} ${errorClass}`}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select> : <input id={id} readOnly={readOnly} required={required} maxLength={maxLength} type={type} value={value} onChange={(event) => onChange?.(event.target.value)} placeholder={placeholder} className={`mt-2 ${inputClass} ${errorClass}`} />}{error && <InlineError message={error} />}</label>;
+  return (
+    <label className={`${labelClass} ${className}`}>
+      {label}
+      {required && <span className="ml-0.5 font-normal text-rose-500">*</span>}
+      {select ? (
+        <SearchableSelect
+          id={id}
+          value={value}
+          onChange={onChange}
+          onBlur={onBlur}
+          options={options}
+          placeholder={placeholder || `Select ${String(label).toLowerCase()}...`}
+          searchable={searchable}
+          aria-invalid={Boolean(error)}
+          className={`mt-1.5 ${inputClass} ${errorClass}`}
+        />
+      ) : (
+        <input
+          id={id}
+          readOnly={readOnly}
+          required={required}
+          maxLength={maxLength}
+          inputMode={inputMode}
+          type={type}
+          value={value}
+          onChange={(event) => onChange?.(event.target.value)}
+          onBlur={onBlur}
+          placeholder={placeholder}
+          className={`mt-1.5 ${inputClass} ${errorClass}`}
+        />
+      )}
+      {error && <InlineError message={error} />}
+    </label>
+  );
 }
 
 function InlineError({ message }) {

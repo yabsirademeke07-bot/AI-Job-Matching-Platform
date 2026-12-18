@@ -6,7 +6,7 @@ export default function JobCard({ job, saved, onToggleSave }) {
     <article className="job-listing-card card-floating">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.12em] text-blue-600">{job.type || 'Full Time'}</p>
+          <p className="text-xs font-bold  tracking-[0.12em] text-blue-600">{job.type || 'Full Time'}</p>
           <h3 className="mt-2 text-xl font-bold text-slate-900">{job.title}</h3>
           <p className="mt-1 text-sm font-medium text-slate-600">{job.companyName || job.company}</p>
         </div>

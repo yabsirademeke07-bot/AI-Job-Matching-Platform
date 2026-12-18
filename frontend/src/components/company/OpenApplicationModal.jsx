@@ -108,7 +108,7 @@ export default function OpenApplicationModal({ companyId, isOpen, onClose }) {
       <div className="w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-4">
           <div>
-            <p className="text-xs font-black uppercase tracking-[0.25em] text-blue-600">Open application</p>
+            <p className="text-xs font-black  tracking-[0.25em] text-blue-600">Open application</p>
             <h2 className="mt-1 text-2xl font-black text-slate-900">Join the company talent pool</h2>
           </div>
           <button type="button" onClick={onClose} className="rounded-full p-2 text-slate-500 hover:bg-slate-200 hover:text-slate-800">

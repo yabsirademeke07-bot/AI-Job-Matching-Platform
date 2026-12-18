@@ -1,175 +1,334 @@
 const express = require('express');
+const crypto = require('node:crypto');
 const passport = require('passport');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const db = require('../connection'); // Database Connection Path
 const { validateSignUp } = require('../middleware/validateAuth');
-const { issueOtp, generateAndSendOtp } = require('../services/otpService');
+const { getJwtSecret } = require('../config/jwt');
+const { issueOtp, verifyOtp } = require('../services/otpService');
+const { notifyAdminEvent } = require('../services/telegramNotifier');
+const { isGoogleOAuthConfigured } = require('../config/googleOAuth');
+const { getOnboardingState } = require('../services/onboardingStateService');
 
 const router = express.Router();
-const LOGIN_OTP_WINDOW_MS = 2 * 60 * 1000;
-const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com']);
 const requireGoogleOAuth = (req, res, next) => {
-  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
-    return res.status(503).json({
-      success: false,
-      message: 'Google sign-in is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the backend environment, then restart the server.',
-    });
+  if (!isGoogleOAuthConfigured()) {
+    const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    return res.redirect(`${clientUrl}/login?error=google_not_configured`);
   }
   next();
 };
-const resolveEffectiveRole = (role, email) => {
-  const targetEmail = String(email || '').trim().toLowerCase();
-  if (ADMIN_EMAILS.has(targetEmail)) return 'admin';
-  const value = String(role || 'job_seeker').trim().toLowerCase();
+const resolveEffectiveRole = (role) => {
+  const value = String(role || 'job_seeker').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (value === 'superadmin') return 'super_admin';
   return ['super_admin', 'admin', 'employer', 'job_seeker'].includes(value) ? value : 'job_seeker';
+};
+const logOtpRequest = (req) => {
+  console.log('🚀 [OTP DEBUG] Received request:', {
+    path: req.originalUrl,
+    bodyKeys: Object.keys(req.body || {}),
+    emailDefined: Boolean(req.body?.email),
+  });
 };
 
 const findLoginUser = async (email) => {
   const [rows] = await db.query(
-    'SELECT id, full_name, email, password, role, is_verified, phone, is_active, last_active_page, last_state_payload FROM users WHERE email = ? LIMIT 1',
+    'SELECT id, full_name, email, password, role, is_verified, phone, is_active, auth_provider, google_id, seeker_onboarded, employer_onboarded, last_active_role, last_active_page, last_state_payload FROM users WHERE email = ? LIMIT 1',
     [email]
   );
   return rows[0] || null;
 };
 
 const getLoginUserDetails = async (user) => {
-  const [cvRows] = await db.query(
-    'SELECT id FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1',
-    [user.id]
-  );
-  const hasCv = cvRows.length > 0;
-  const { password: ignoredPassword, phone: ignoredPhone, is_active: ignoredActive, ...safeUser } = user;
+  const onboardingState = await getOnboardingState(db, user.id);
+  const { password: ignoredPassword, is_active: ignoredActive, ...safeUser } = user;
+  const role = resolveEffectiveRole(user.role);
+  const isAdmin = ['admin', 'super_admin'].includes(role);
+  const emailVerified = isAdmin || Boolean(user.is_verified);
   return {
     ...safeUser,
-    has_cv: hasCv,
-    onboarding_step: user.role === 'job_seeker' && !hasCv ? 'cv_upload' : null,
+    role,
+    is_verified: emailVerified,
+    isEmailVerified: emailVerified,
+    isVerified: emailVerified,
+    emailVerified,
+    onboardingCompleted: isAdmin || onboardingState.onboardingCompleted,
+    onboarding_completed: isAdmin || Boolean(user.onboarding_completed),
+    auth_provider: user.auth_provider || 'password',
+    isAdmin,
+    isSuperAdmin: role === 'super_admin',
+    has_cv: onboardingState.cvCompleted,
+    seeker_onboarded: role === 'job_seeker' && onboardingState.isComplete,
+    employer_onboarded: role === 'employer' && onboardingState.isComplete,
+    last_active_role: isAdmin ? (user.last_active_role || 'admin') : (user.last_active_role || 'seeker'),
+    onboarding_step: onboardingState.step,
+    onboardingState,
   };
 };
 
 const initiateLoginOtp = async (req, res) => {
+  logOtpRequest(req);
   const cleanEmail = String(req.body.email || '').trim().toLowerCase();
   if (!cleanEmail) return res.status(400).json({ success: false, message: 'Email is required.' });
+  if (!req.body.password) return res.status(400).json({ success: false, message: 'Email and password are required.' });
 
   try {
     const user = await findLoginUser(cleanEmail);
-    if (!user || !user.is_active) return res.status(404).json({ success: false, message: 'No account found with this email.' });
-    if (req.body.password && (!user.password || !(await bcrypt.compare(req.body.password, user.password)))) {
-      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        code: 'ACCOUNT_NOT_FOUND',
+        message: 'No account is registered with this email yet. Please sign up first.',
+      });
     }
+    if (!user.is_active) return res.status(403).json({ success: false, message: 'This account is currently unavailable. Please contact support.' });
+    if (!user.password || !(await bcrypt.compare(String(req.body.password), user.password))) {
+      return res.status(401).json({ success: false, message: 'Incorrect password. Please try again.' });
+    }
+    const effectiveRole = resolveEffectiveRole(user.role);
+    if (effectiveRole !== user.role) {
+      await db.query('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
+      user.role = effectiveRole;
+    }
+    const safeUser = await getLoginUserDetails(user);
+    const isAdmin = ['admin', 'super_admin'].includes(safeUser.role);
+    const onboardingState = safeUser.onboardingState;
+    if (isAdmin) {
+      const token = jwt.sign(
+        { id: user.id, email: user.email, role: 'admin', isAdmin: true },
+        getJwtSecret(),
+        { expiresIn: '7d' },
+      );
+      return res.json({
+        success: true,
+        token,
+        user: safeUser,
+        requires_otp: false,
+        requiresOtp: false,
+        otpRequired: false,
+        requires_verification: false,
+        requiresRoleSelection: false,
+        emailVerified: true,
+        onboardingCompleted: true,
+        onboarding_step: 'completed',
+        onboardingState,
+        redirect_to: '/admin/dashboard',
+      });
+    }
+
     if (!user.is_verified) {
-      await issueOtp({ dbClient: db, email: cleanEmail, phone: user.phone, purpose: 'registration', expiresInMinutes: 3 });
+      await issueOtp({ dbClient: db, email: cleanEmail, purpose: 'registration' });
       return res.status(403).json({
         success: false,
         requires_verification: true,
         email: cleanEmail,
-        message: 'Your account is not verified. A new verification code has been sent to your email.'
+        onboardingState,
+        emailDelivered: true,
+        message: 'Your account is not verified. A new verification code has been sent to your email.',
       });
     }
 
-    const [recentLoginOtps] = await db.query(
-      `SELECT created_at FROM otps
-       WHERE email = ? AND purpose = 'login' AND is_used = 0
-       ORDER BY id DESC LIMIT 1`,
-      [cleanEmail]
-    );
-    const previousRequest = recentLoginOtps[0]?.created_at ? new Date(recentLoginOtps[0].created_at).getTime() : null;
-    const elapsed = previousRequest ? Date.now() - previousRequest : LOGIN_OTP_WINDOW_MS;
-    if (previousRequest && elapsed < LOGIN_OTP_WINDOW_MS) {
-      return res.status(200).json({
-        success: true,
-        requires_otp: true,
-        email: cleanEmail,
-        retry_after_seconds: Math.ceil((LOGIN_OTP_WINDOW_MS - elapsed) / 1000),
-        message: 'A login code was already sent. Enter that code or wait before requesting another.',
-        active_code: true,
-      });
-    }
-
-    await issueOtp({ dbClient: db, email: cleanEmail, phone: user.phone, purpose: 'login', expiresInMinutes: 3 });
-    return res.json({ success: true, requires_otp: true, email: cleanEmail, message: 'OTP verification code sent to your email.' });
+    await issueOtp({ dbClient: db, email: cleanEmail, purpose: 'login' });
+    return res.json({
+      success: true,
+      requires_otp: true,
+      email: cleanEmail,
+      onboardingState,
+      emailDelivered: true,
+      message: 'OTP verification code sent to your email.',
+    });
   } catch (error) {
-    console.error('Login OTP initiation error:', error);
-    const message = process.env.NODE_ENV === 'production'
-      ? 'Unable to send login OTP.'
-      : `Unable to send login OTP: ${error.message}`;
-    return res.status(500).json({ success: false, message });
+    console.error('❌ [OTP LOGIN ERROR]:', error);
+    if (error.code === 'OTP_RATE_LIMITED') {
+      try {
+        const [activeOtps] = await db.query(
+          `SELECT expires_at FROM otps
+           WHERE email = ? AND purpose = 'login' AND is_used = 0
+           ORDER BY id DESC LIMIT 1`,
+          [cleanEmail]
+        );
+        if (activeOtps.length > 0 && new Date(activeOtps[0].expires_at).getTime() > Date.now()) {
+          const expiresAt = new Date(activeOtps[0].expires_at).getTime();
+          const loginUser = await findLoginUser(cleanEmail);
+          const onboardingState = loginUser ? await getOnboardingState(db, loginUser.id) : null;
+          return res.status(200).json({
+            success: true,
+            requires_otp: true,
+            active_code: true,
+            email: cleanEmail,
+            onboardingState,
+            retry_after_seconds: Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)),
+            message: 'A valid login code is already active. Enter that code to continue.',
+          });
+        }
+      } catch (lookupError) {
+        console.error('❌ [ACTIVE LOGIN OTP LOOKUP ERROR]:', lookupError);
+        return res.status(500).json({
+          success: false,
+          error: lookupError.message,
+          ...(process.env.NODE_ENV !== 'production' ? { stack: lookupError.stack } : {}),
+        });
+      }
+      return res.status(429).json({ success: false, message: error.message });
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to send a verification code. Please try again later.',
+    });
   }
 };
 
 router.post(['/login', '/login-init', '/send-login-otp'], initiateLoginOtp);
 
+router.post('/telegram-sso/exchange', async (req, res) => {
+  const suppliedToken = String(req.body?.token || '').trim();
+  if (!/^[A-Za-z0-9_-]{40,50}$/.test(suppliedToken)) {
+    return res.status(400).json({ success: false, message: 'Invalid or expired admin sign-in link.' });
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(suppliedToken).digest('hex');
+  let connection;
+  try {
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [[tokenRow]] = await connection.execute(
+      `SELECT user_id FROM telegram_auth_tokens
+       WHERE token_type = 'admin_sso' AND token_hash = ? AND expires_at > NOW() FOR UPDATE`,
+      [tokenHash],
+    );
+    if (!tokenRow) {
+      await connection.rollback();
+      return res.status(401).json({ success: false, message: 'Admin sign-in link expired or already used.' });
+    }
+
+    const [[user]] = await connection.execute(
+      `SELECT id, full_name, email, role, is_active
+       FROM users WHERE id = ? LIMIT 1`,
+      [tokenRow.user_id],
+    );
+    const effectiveRole = resolveEffectiveRole(user?.role);
+    if (!user || !user.is_active || !['admin', 'super_admin'].includes(effectiveRole)) {
+      await connection.execute(
+        "DELETE FROM telegram_auth_tokens WHERE token_type = 'admin_sso' AND token_hash = ?",
+        [tokenHash],
+      );
+      await connection.commit();
+      return res.status(403).json({ success: false, message: 'This account is not authorized for admin access.' });
+    }
+
+    await connection.execute(
+      "DELETE FROM telegram_auth_tokens WHERE token_type = 'admin_sso' AND token_hash = ?",
+      [tokenHash],
+    );
+    if (user.role !== effectiveRole) {
+      await connection.execute('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
+    }
+    await connection.commit();
+
+    const onboardingState = await getOnboardingState(db, user.id);
+    const safeUser = {
+      id: user.id,
+      full_name: user.full_name,
+      fullName: user.full_name,
+      email: user.email,
+      role: 'admin',
+      isAdmin: true,
+      isSuperAdmin: effectiveRole === 'super_admin',
+      is_verified: true,
+      isEmailVerified: true,
+      isVerified: true,
+      emailVerified: true,
+      onboardingCompleted: true,
+      onboarding_completed: true,
+      auth_provider: 'telegram',
+      onboardingState,
+    };
+    const sessionToken = jwt.sign(
+      { id: user.id, email: user.email, role: 'admin', isAdmin: true },
+      getJwtSecret(),
+      { expiresIn: '7d' },
+    );
+    return res.json({ success: true, token: sessionToken, user: safeUser, redirect_to: onboardingState.route });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error('Telegram admin SSO exchange failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to complete admin sign-in.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
 router.post('/verify-login-otp', async (req, res) => {
+  logOtpRequest(req);
   const cleanEmail = String(req.body.email || '').trim().toLowerCase();
-  const otpCode = String(req.body.otp_code || req.body.otp || '').trim();
-  if (!cleanEmail || !/^\d{6}$/.test(otpCode)) return res.status(400).json({ success: false, message: 'Invalid or expired OTP code.' });
+  const enteredOtp = String(req.body.otp_code || req.body.otp || '').trim();
+  if (!cleanEmail || !/^\d{6}$/.test(enteredOtp)) return res.status(400).json({ success: false, message: 'Invalid or expired OTP code.' });
 
   try {
-    const [rows] = await db.query(
-      `SELECT * FROM otps
-        WHERE email = ? AND is_used = 0 AND purpose = 'login' AND expires_at > NOW()
-       ORDER BY id DESC LIMIT 1`,
-      [cleanEmail]
-    );
-
-    if (!rows || rows.length === 0) {
+    const [roleRows] = await db.query('SELECT role FROM users WHERE email = ? LIMIT 1', [cleanEmail]);
+    if (['admin', 'super_admin'].includes(resolveEffectiveRole(roleRows[0]?.role))) {
       return res.status(400).json({
         success: false,
-        error: 'No active verification code found. Please request a new code.'
+        requires_otp: false,
+        requiresOtp: false,
+        message: 'Admin accounts sign in with their password and do not use login OTP.',
       });
     }
 
-    const otpRecord = rows[0];
-    if (new Date() > new Date(otpRecord.expires_at)) {
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-      return res.status(400).json({ success: false, error: 'This OTP code has expired. Please request a new one.' });
-    }
+    await verifyOtp({ dbClient: db, email: cleanEmail, otpCode: enteredOtp, purpose: 'login' });
 
-    if (Number(otpRecord.attempts || 0) >= 4) {
-      return res.status(429).json({ success: false, error: 'Too many failed attempts. For your security, please wait 15 minutes before requesting a new code.' });
-    }
-
-    if (String(otpRecord.otp_code).trim() !== otpCode) {
-      const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-      await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-      const remaining = 4 - nextAttempts;
-
-      if (remaining <= 0) {
-        return res.status(429).json({ success: false, error: 'Too many failed attempts. Please wait 15 minutes before trying again.' });
-      }
-
-      return res.status(400).json({ success: false, error: `Invalid OTP code. You have ${remaining} attempt(s) remaining.` });
-    }
-
-    await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-    console.log('--> [SUCCESS] OTP marked as is_used = 1 in database for ID:', otpRecord.id);
     const user = await findLoginUser(cleanEmail);
     if (!user || !user.is_active) return res.status(404).json({ success: false, message: 'No account found with this email.' });
+    if (!user.is_verified) return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
+    const effectiveRole = resolveEffectiveRole(user.role);
+    if (effectiveRole !== user.role) {
+      await db.query('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
+      user.role = effectiveRole;
+    }
     const safeUser = await getLoginUserDetails(user);
-    await db.query("INSERT INTO user_activity_log (user_id, activity_type) VALUES (?, 'login')", [user.id]);
-    const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, process.env.JWT_SECRET || 'your_secret_key', { expiresIn: '7d' });
+    const isAdmin = ['admin', 'super_admin'].includes(safeUser.role);
+    if (isAdmin && safeUser.last_active_role !== 'admin') {
+      await db.query("UPDATE users SET last_active_role = 'admin' WHERE id = ?", [user.id]);
+      safeUser.last_active_role = 'admin';
+    }
+    await db.query(`
+      INSERT INTO user_activity_log
+        (user_id, activity_type, description, details, ip_address, user_agent)
+      VALUES (?, 'login', 'User signed in', ?, ?, ?)
+    `, [user.id, JSON.stringify({ recordId: user.id, oldValues: null, newValues: { signedIn: true }, ipAddress: req.ip, userAgent: req.get('user-agent') }), req.ip, req.get('user-agent')]).catch((error) => console.warn('Login audit log skipped:', error.message));
+    const token = jwt.sign(
+      { id: user.id, email: user.email, role: isAdmin ? 'admin' : safeUser.role, isAdmin },
+      getJwtSecret(),
+      { expiresIn: '7d' },
+    );
     return res.json({
       success: true,
       token,
       user: safeUser,
-      requiresRoleSelection: true,
-      onboarding_step: 'role_selection',
-      redirect_to: '/select-role',
+      requiresRoleSelection: !isAdmin && !safeUser.onboardingState.roleSelected,
+      onboarding_step: safeUser.onboardingState.step,
+      redirect_to: safeUser.onboardingState.route,
     });
   } catch (error) {
-    console.error('Login OTP verification error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to verify login OTP.' });
+    console.error('❌ [LOGIN OTP VERIFY ERROR]:', error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify login OTP.',
+    });
   }
 });
 
 // ==========================================
-// 1. የ Nodemailer Email Transporter ማዘጋጀት
+// Configure the Nodemailer email transporter.
 // ==========================================
-router.post('/signup', validateSignUp, async (req, res) => {
+router.post(['/signup', '/register'], validateSignUp, async (req, res) => {
   const { fullName, email, password, phone, role } = req.body;
-  const selectedRole = ADMIN_EMAILS.has(String(email || '').trim().toLowerCase())
-    ? 'admin'
-    : (role === 'employer' || role === 'job_seeker' ? role : 'job_seeker');
+  const selectedRole = role === 'employer' || role === 'job_seeker' ? role : 'job_seeker';
 
   if (!fullName || !email || !password) {
     return res.status(400).json({ success: false, message: 'Full name, email, and password are required' });
@@ -183,87 +342,69 @@ router.post('/signup', validateSignUp, async (req, res) => {
     await connection.beginTransaction();
 
     const [existingUsers] = await connection.execute(
-      'SELECT id, email, is_verified FROM users WHERE email = ? FOR UPDATE',
+      'SELECT id FROM users WHERE email = ? FOR UPDATE',
       [cleanEmail]
     );
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-    let targetUserId = null;
-
     if (existingUsers.length > 0) {
-      const existingUser = existingUsers[0];
-
-      if (existingUser.is_verified === 1 || existingUser.is_verified === true) {
-        await connection.rollback();
-        return res.status(409).json({
-          success: false,
-          isAlreadyVerified: true,
-          message: 'ይህ ኢሜይል አስቀድሞ ተመዝግቧል። እባክዎ በቀጥታ ይግቡ (Email is already registered. Please login).'
-        });
-      }
-
-      targetUserId = existingUser.id;
-      await connection.execute(
-        `UPDATE users
-         SET full_name = ?, phone = ?, password = ?, role = ?, is_verified = FALSE, auth_status = 'pending_verification', is_active = TRUE
-         WHERE id = ?`,
-        [cleanName, phone || null, hashedPassword, selectedRole, targetUserId]
-      );
-
-      await connection.execute(
-        'UPDATE otps SET is_used = TRUE WHERE email = ? AND is_used = FALSE',
-        [cleanEmail]
-      );
-
-      console.log(`🔄 [UNVERIFIED USER UPDATED]: Re-initiating registration for ${cleanEmail} (ID: ${targetUserId})`);
-    } else {
-      const [result] = await connection.execute(
-        `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
-         VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
-        [cleanName, cleanEmail, phone || null, hashedPassword, selectedRole]
-      );
-
-      targetUserId = result.insertId;
-      console.log(`✨ [NEW USER INSERTED]: Created pending user ${cleanEmail} (ID: ${targetUserId})`);
+      await connection.rollback();
+      return res.status(409).json({
+        success: false,
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'You are already registered with this email. Please log in to continue.',
+      });
     }
 
-    await generateAndSendOtp({
-      dbClient: connection,
-      email: cleanEmail,
-      phone,
-      purpose: 'registration',
-      recipientName: cleanName,
-    });
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const [result] = await connection.execute(
+      `INSERT INTO users (full_name, email, phone, password, role, is_verified, auth_status, is_active)
+       VALUES (?, ?, ?, ?, ?, FALSE, 'pending_verification', TRUE)`,
+      [cleanName, cleanEmail, phone || null, hashedPassword, selectedRole]
+    );
+    const targetUserId = result.insertId;
 
     await connection.commit();
+    await issueOtp({
+      dbClient: db,
+      email: cleanEmail,
+      purpose: 'registration',
+    });
+    const onboardingState = await getOnboardingState(db, targetUserId);
 
-    return res.status(existingUsers.length > 0 ? 201 : 201).json({
+    return res.status(201).json({
       success: true,
-      requiresOtp: true,
+      requiresVerification: true,
+      requires_otp: true,
       email: cleanEmail,
       userId: targetUserId,
-      role: selectedRole,
-      message: existingUsers.length > 0
-        ? 'ያልተጠናቀቀ ምዝገባ ተገኝቷል። አዲስ የማረጋገጫ ኮድ ተልኳል።'
-        : 'የማረጋገጫ ኮድ ወደ ኢሜይልዎ ተልኳል! (Verification code sent to your email)'
+      onboardingState,
+      emailDelivered: true,
+      message: 'Account created. A verification code has been sent to your email.',
     });
   } catch (error) {
     if (connection) await connection.rollback();
     console.error('Signup Error:', error);
-    return res.status(500).json({ success: false, message: error.message || 'Server error' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to create your account. Please try again later.',
+    });
   } finally {
     if (connection) connection.release();
   }
 });
 
 // ==========================================
-// 2. የ Google Login ማስጀመሪያ Route
+// Start Google login.
 // ==========================================
 router.get('/google', requireGoogleOAuth, (req, res, next) => {
   const role = req.query.role || 'pending';
+  const loginHint = String(req.query.login_hint || '').trim();
   passport.authenticate('google', { 
     scope: ['profile', 'email'],
-    state: role
+    state: role,
+    ...(loginHint ? { loginHint } : {}),
   })(req, res, next);
 });
 
@@ -272,10 +413,26 @@ router.get('/google', requireGoogleOAuth, (req, res, next) => {
 router.get(
   '/google/callback',
   requireGoogleOAuth,
-  passport.authenticate('google', {
-    failureRedirect: `${process.env.CLIENT_URL || 'http://localhost:5173'}/login?error=auth_failed`,
-    session: false,
-  }),
+  (req, res, next) => {
+    passport.authenticate('google', { session: false }, (error, user) => {
+      if (error) {
+        const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+        const databaseUnavailable = ['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND'].includes(error.code);
+        console.error('Google OAuth callback failed:', error);
+        return res.redirect(
+          `${clientUrl}/login?error=${databaseUnavailable ? 'database_unavailable' : 'server_error'}`
+        );
+      }
+
+      if (!user) {
+        const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+        return res.redirect(`${clientUrl}/login?error=auth_failed`);
+      }
+
+      req.user = user;
+      return next();
+    })(req, res, next);
+  },
   async (req, res) => {
     try {
       const user = req.user;
@@ -285,44 +442,19 @@ router.get(
         return res.redirect(`${clientUrl}/login?error=no_user_found`);
       }
 
-      const normalizedRole = String(user.role || 'job_seeker').trim().toLowerCase().replace(/[\s-]+/g, '_');
-      const seekerRoles = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'];
-      const employerRoles = ['employer', 'company', 'recruiter'];
-
-      const [cvRows] = await db.query('SELECT id FROM cvs WHERE user_id = ? LIMIT 1', [user.id]);
-      const [profileRows] = await db.query('SELECT id, profile_completion_percentage, headline, bio, location, city FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [user.id]);
-      const [companyRows] = await db.query('SELECT id, company_name, industry, headquarters_location AS location, about_company AS description FROM employers WHERE user_id = ? OR userId = ? LIMIT 1', [user.id, user.id]);
-      const [householdRows] = await db.query('SELECT id, household_name AS company_name, industry, residence_location AS location, about_household AS description FROM household_employers WHERE user_id = ? LIMIT 1', [user.id]);
-      const hasCv = cvRows.length > 0 || Boolean(user.cvFileName || user.resumeName);
-      const seekerProfile = profileRows[0];
-      const companyProfile = companyRows[0] || householdRows[0];
-      const roleWasSelected = Boolean(user.googleNewUser === false || seekerProfile || companyProfile);
-      const hasProfile = Boolean(
-        user.onboardingProfileCompleted ||
-        user.profileComplete ||
-        (seekerProfile && (Number(seekerProfile.profile_completion_percentage) >= 80 || (seekerProfile.headline && seekerProfile.bio && (seekerProfile.location || seekerProfile.city)))) ||
-        (companyProfile && companyProfile.company_name && companyProfile.industry && companyProfile.location && companyProfile.description)
-      );
-
-      let redirectStep = 'select_role';
-
-      if (!roleWasSelected) {
-        redirectStep = 'select_role';
-      } else if (employerRoles.includes(normalizedRole)) {
-        redirectStep = hasProfile ? 'employer/dashboard' : 'employer/onboarding';
-      } else if (seekerRoles.includes(normalizedRole)) {
-        if (!hasCv) {
-          redirectStep = 'seeker/cv-upload';
-        } else if (!hasProfile) {
-          redirectStep = 'seeker/personal-info';
-        } else {
-          redirectStep = 'seeker/dashboard';
-        }
+      const normalizedRole = resolveEffectiveRole(user.role);
+      if (normalizedRole !== user.role) {
+        await db.query('UPDATE users SET role = ? WHERE id = ?', [normalizedRole, user.id]);
+        user.role = normalizedRole;
       }
+      const isAdmin = ['admin', 'super_admin'].includes(normalizedRole);
+      const onboardingState = await getOnboardingState(db, user.id);
+      const hasProfile = onboardingState.profileCompleted;
+      const hasCv = onboardingState.cvCompleted;
 
       const token = jwt.sign(
-        { id: user.id, email: user.email, role: user.role || 'job_seeker' },
-        process.env.JWT_SECRET || 'your_secret_key',
+        { id: user.id, email: user.email, role: isAdmin ? 'admin' : normalizedRole, isAdmin },
+        getJwtSecret(),
         { expiresIn: '7d' }
       );
 
@@ -330,18 +462,28 @@ router.get(
         id: user.id,
         fullName: user.full_name,
         email: user.email,
-        role: user.role || 'job_seeker',
+        role: isAdmin ? 'admin' : normalizedRole,
+        isAdmin,
+        isSuperAdmin: normalizedRole === 'super_admin',
         isVerified: true,
         is_verified: true,
-        onboardingRoleSelected: roleWasSelected,
+        isEmailVerified: true,
+        emailVerified: true,
+        ...(isAdmin ? { requiresOtp: false, otpRequired: false } : {}),
+        onboardingCompleted: isAdmin || onboardingState.onboardingCompleted,
+        onboarding_completed: isAdmin || onboardingState.onboardingCompleted,
+        avatar_url: user.avatar_url || user.profile_picture_url || null,
+        onboardingRoleSelected: onboardingState.roleSelected,
         onboardingCvUploaded: hasCv,
         onboardingProfileCompleted: hasProfile,
         auth_provider: user.auth_provider || 'google',
         googleNewUser: Boolean(user.googleNewUser),
+        onboarding_step: isAdmin ? 'completed' : onboardingState.step,
+        onboardingState,
       }));
 
       return res.redirect(
-        `${clientUrl}/auth/callback?token=${token}&user=${serializedUser}&step=${redirectStep}`
+        `${clientUrl}/auth/callback?token=${token}&user=${serializedUser}`
       );
     } catch (error) {
       console.error('OAuth Callback Error:', error);
@@ -351,158 +493,170 @@ router.get(
 );
 
 // ==========================================
-// 4. የተላከውን OTP ማረጋገጫ Route
+// Verify the submitted OTP.
 // ==========================================
 router.post('/verify-otp', async (req, res) => {
+  logOtpRequest(req);
   const { email, otp, role } = req.body;
+  const enteredOtp = String(req.body.otp_code || req.body.otp || '').trim();
   const selectedRole = role === 'employer' || role === 'job_seeker' ? role : null;
 
   try {
-    if (!email || !otp) {
+    if (!email || !enteredOtp) {
       return res.status(400).json({ success: false, message: 'Email and OTP are required.' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
-    const cleanOtp = String(otp).trim();
 
-    const [rows] = await db.query(
-      `SELECT * FROM otps
-       WHERE email = ? AND is_used = 0 AND expires_at > NOW()
-       ORDER BY id DESC LIMIT 1`,
-      [cleanEmail]
-    );
-
-    if (!rows || rows.length === 0) {
-      return res.status(400).json({ success: false, error: 'No active verification code found. Please request a new code.' });
+    if (!/^\d{6}$/.test(enteredOtp)) {
+      return res.status(400).json({ success: false, message: 'OTP must be a 6-digit number.' });
     }
-
-    const otpRecord = rows[0];
-    if (new Date() > new Date(otpRecord.expires_at)) {
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-      return res.status(400).json({ success: false, error: 'This OTP code has expired. Please request a new one.' });
-    }
-
-    if (Number(otpRecord.attempts || 0) >= 4) {
-      return res.status(429).json({ success: false, error: 'Too many failed attempts. For your security, please wait 15 minutes before requesting a new code.' });
-    }
-
-    if (String(otpRecord.otp_code).trim() !== cleanOtp) {
-      const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-      await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-      const remaining = 4 - nextAttempts;
-
-      if (remaining <= 0) {
-        return res.status(429).json({ success: false, error: 'Too many failed attempts. Please wait 15 minutes before trying again.' });
-      }
-
-      return res.status(400).json({ success: false, error: `Invalid OTP code. You have ${remaining} attempt(s) remaining.` });
-    }
-
-    await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-    console.log('--> [SUCCESS] OTP marked as is_used = 1 in database for ID:', otpRecord.id);
 
     const [userRows] = await db.query(
-      'SELECT id, full_name, email, role, is_active, last_active_page, last_state_payload FROM users WHERE email = ? LIMIT 1',
+      `SELECT id, full_name, email, role, is_active, is_verified, phone,
+              auth_provider, avatar_url, profile_picture_url,
+              seeker_onboarded, employer_onboarded, last_active_role,
+              last_active_page, last_state_payload
+       FROM users WHERE email = ? LIMIT 1`,
       [cleanEmail]
     );
-    if (userRows.length === 0) {
-      return res.status(404).json({ success: false, message: 'User not found / ተጠቃሚው አልተገኘም' });
+    if (!userRows || userRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
     }
-
     const user = userRows[0];
-    const effectiveRole = resolveEffectiveRole(user.role, user.email);
-
-    if (selectedRole && selectedRole !== user.role) {
-      await db.execute("UPDATE users SET role = ?, is_verified = TRUE, auth_status = 'active' WHERE id = ?", [selectedRole, user.id]);
-      user.role = selectedRole;
-    } else {
-      await db.execute("UPDATE users SET role = ?, is_verified = TRUE, auth_status = 'active' WHERE id = ?", [effectiveRole, user.id]);
-      user.role = effectiveRole;
+    if (!user.is_active) {
+      return res.status(403).json({ success: false, message: 'This account is inactive.' });
     }
 
-    const [cvRows] = await db.query(
-      'SELECT id, is_active FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1',
-      [user.id]
-    );
-    user.has_cv = cvRows.length > 0;
-    user.onboarding_step = user.role === 'job_seeker' && !user.has_cv ? 'cv_upload' : null;
+    await verifyOtp({
+      dbClient: db,
+      email: cleanEmail,
+      otpCode: enteredOtp,
+      purpose: ['registration', 'email-verification'],
+    });
+
+    const effectiveRole = resolveEffectiveRole(user.role || selectedRole || 'job_seeker');
+    const finalRole = ['admin', 'super_admin'].includes(effectiveRole)
+      ? effectiveRole
+      : selectedRole && selectedRole !== user.role
+        ? selectedRole
+        : effectiveRole;
+    await db.execute("UPDATE users SET role = ?, is_verified = TRUE, auth_status = 'active' WHERE id = ?", [finalRole, user.id]);
+    if (['admin', 'super_admin'].includes(finalRole)) {
+      await db.execute("UPDATE users SET last_active_role = 'admin' WHERE id = ?", [user.id]);
+      user.last_active_role = 'admin';
+    }
+    if (['employer', 'recruiter'].includes(String(finalRole).toLowerCase())) {
+      try {
+        await notifyAdminEvent('ADMIN_NEW_REGISTRATION', {
+          userId: user.id,
+        });
+      } catch (telegramError) {
+        console.error('Telegram employer registration alert failed:', telegramError.message);
+      }
+    }
+
+    const onboardingState = await getOnboardingState(db, user.id);
+
+    const hydratedUser = {
+      ...user,
+      role: finalRole,
+      auth_provider: user.auth_provider || 'password',
+      avatar_url: user.avatar_url || user.profile_picture_url || null,
+      has_cv: onboardingState.cvCompleted,
+      seeker_onboarded: finalRole === 'job_seeker' && onboardingState.isComplete,
+      employer_onboarded: finalRole === 'employer' && onboardingState.isComplete,
+      last_active_role: user.last_active_role || (
+        ['admin', 'super_admin'].includes(finalRole) ? 'admin' : finalRole === 'employer' ? 'employer' : 'seeker'
+      ),
+      is_verified: true,
+      isEmailVerified: true,
+      isAdmin: finalRole === 'admin' || finalRole === 'super_admin',
+      isSuperAdmin: finalRole === 'super_admin',
+      onboarding_step: onboardingState.step,
+      onboardingState,
+    };
 
     const token = jwt.sign(
-      { id: user.id, role: user.role, email: user.email },
-      process.env.JWT_SECRET || 'your_secret_key',
+      {
+        id: user.id,
+        role: ['admin', 'super_admin'].includes(finalRole) ? 'admin' : finalRole,
+        email: user.email,
+        isAdmin: ['admin', 'super_admin'].includes(finalRole),
+      },
+      getJwtSecret(),
       { expiresIn: '7d' }
     );
-
-    const requiresRoleSelection = !user.role || user.role === 'pending';
-    user.onboardingRoleSelected = !requiresRoleSelection;
-    user.onboardingCvUploaded = user.has_cv;
 
     return res.status(200).json({
       success: true,
       message: 'OTP verified successfully!',
       token,
-      user: { ...user, is_verified: true, isEmailVerified: true },
-      requiresRoleSelection
+      user: hydratedUser,
+      requiresRoleSelection: !['admin', 'super_admin'].includes(finalRole) && !onboardingState.roleSelected,
+      onboarding_step: onboardingState.step,
+      onboardingState,
+      redirect_to: onboardingState.route,
     });
-
   } catch (error) {
-    console.error('OTP Verification Error:', error);
-    return res.status(500).json({ success: false, message: error.message || 'Server error' });
+    console.error('❌ [OTP VERIFY ERROR]:', error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify the code. Please try again later.',
+    });
   }
 });
 
 // ==========================================
 // 5. RESEND OTP ROUTE
 // ==========================================
-router.post('/resend-otp', async (req, res) => {
+const resendOtp = async (req, res) => {
+  logOtpRequest(req);
   const { email, purpose = 'registration' } = req.body;
 
   if (!email) {
-    return res.status(400).json({ success: false, message: 'Email is required / እባክዎ ኢሜይል ያስገቡ' });
+    return res.status(400).json({ success: false, message: 'Email is required.' });
   }
 
   try {
-    const [users] = await db.query('SELECT phone FROM users WHERE email = ? LIMIT 1', [email.trim().toLowerCase()]);
+    const cleanEmail = String(email).trim().toLowerCase();
+    const [users] = await db.query('SELECT id, role FROM users WHERE email = ? LIMIT 1', [cleanEmail]);
     if (users.length === 0) {
       return res.status(404).json({ success: false, message: 'Account not found.' });
     }
-    const cleanEmail = email.trim().toLowerCase();
-    const [recentLoginOtps] = purpose === 'login'
-      ? await db.query(
-        `SELECT created_at FROM otps
-         WHERE email = ? AND purpose = 'login' AND is_used = 0
-         ORDER BY id DESC LIMIT 1`,
-        [cleanEmail]
-      )
-      : [[]];
-    const previousRequest = recentLoginOtps[0]?.created_at ? new Date(recentLoginOtps[0].created_at).getTime() : null;
-    const elapsed = previousRequest ? Date.now() - previousRequest : LOGIN_OTP_WINDOW_MS;
-    if (previousRequest && elapsed < LOGIN_OTP_WINDOW_MS) {
-      return res.status(200).json({
-        success: true,
-        requires_otp: true,
-        email: cleanEmail,
-        retry_after_seconds: Math.ceil((LOGIN_OTP_WINDOW_MS - elapsed) / 1000),
-        message: 'A login code was already sent. Enter that code or wait before requesting another.',
-        active_code: true,
+    if (String(purpose).toLowerCase() === 'login'
+      && ['admin', 'super_admin'].includes(resolveEffectiveRole(users[0].role))) {
+      return res.status(400).json({
+        success: false,
+        requires_otp: false,
+        requiresOtp: false,
+        message: 'Admin accounts sign in with their password and do not use login OTP.',
       });
     }
-    const { delivery } = await issueOtp({ dbClient: db, email: cleanEmail, phone: users[0].phone, purpose, expiresInMinutes: 3 });
-
-    res.status(200).json({ 
+    await issueOtp({ dbClient: db, email: cleanEmail, purpose });
+    return res.status(200).json({
       success: true,
-      delivery: { emailSent: delivery.email, smsSent: delivery.sms },
-      message: 'A new OTP has been sent to your email / አዲስ OTP ወደ ኢሜይልዎ ተልኳል!' 
+      delivery: { emailSent: true, smsSent: false },
+      emailDelivered: true,
+      message: 'A new OTP has been sent to your email.',
     });
-
   } catch (error) {
-    console.error('Resend OTP Error:', error);
+    console.error('❌ [OTP RESEND ERROR]:', error);
     if (error.code === 'OTP_RATE_LIMITED') {
       return res.status(429).json({ success: false, message: error.message });
     }
-    res.status(500).json({ success: false, message: 'Failed to resend OTP.' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to resend the verification code. Please try again later.',
+    });
   }
-});
+};
+
+router.post(['/send-otp', '/resend-otp'], resendOtp);
 
 // ==========================================
 // 5. PASSWORD RESET FLOW
@@ -515,7 +669,7 @@ router.post('/forgot-password', async (req, res) => {
   }
 
   try {
-    const [userRows] = await db.query('SELECT id, phone, is_active FROM users WHERE email = ? LIMIT 1', [email]);
+    const [userRows] = await db.query('SELECT id, is_active FROM users WHERE email = ? LIMIT 1', [email]);
 
     if (!userRows || userRows.length === 0 || !userRows[0].is_active) {
       return res.status(200).json({
@@ -528,9 +682,7 @@ router.post('/forgot-password', async (req, res) => {
     await issueOtp({
       dbClient: db,
       email,
-      phone: user.phone,
       purpose: 'password-reset',
-      expiresInMinutes: 3,
     });
 
     return res.status(200).json({
@@ -539,9 +691,11 @@ router.post('/forgot-password', async (req, res) => {
     });
   } catch (error) {
     console.error('Forgot password error:', error);
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: 'Unable to send a reset code right now. Please try again later.'
+      message: error.code === 'OTP_EMAIL_DELIVERY_FAILED'
+        ? error.message
+        : 'Unable to send a reset code right now. Please try again later.',
     });
   }
 });
@@ -555,47 +709,11 @@ router.post('/verify-reset-otp', async (req, res) => {
   }
 
   try {
-    const [rows] = await db.query(
-      `SELECT * FROM otps
-       WHERE email = ? AND purpose = 'password-reset' AND is_used = 0 AND expires_at > NOW()
-       ORDER BY id DESC LIMIT 1`,
-      [email]
-    );
-
-    if (!rows || rows.length === 0) {
-      return res.status(400).json({ success: false, message: 'No active reset code found. Please request a new one.' });
-    }
-
-    const otpRecord = rows[0];
-    if (new Date() > new Date(otpRecord.expires_at)) {
-      await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
-      return res.status(400).json({ success: false, message: 'This reset code has expired. Please request a new one.' });
-    }
-
-    if (Number(otpRecord.attempts || 0) >= 4) {
-      return res.status(429).json({ success: false, message: 'Too many failed attempts. Please wait before requesting a new code.' });
-    }
-
-    if (String(otpRecord.otp_code).trim() !== otpCode) {
-      const nextAttempts = Number(otpRecord.attempts || 0) + 1;
-      await db.query('UPDATE otps SET attempts = ? WHERE id = ?', [nextAttempts, otpRecord.id]);
-      const remaining = 4 - nextAttempts;
-
-      if (remaining <= 0) {
-        return res.status(429).json({ success: false, message: 'Too many failed attempts. Please wait before trying again.' });
-      }
-
-      return res.status(400).json({
-        success: false,
-        message: `Invalid code. You have ${remaining} attempt(s) remaining.`
-      });
-    }
-
-    await db.query('UPDATE otps SET is_used = 1 WHERE id = ?', [otpRecord.id]);
+    await verifyOtp({ dbClient: db, email, otpCode, purpose: 'password-reset' });
 
     const resetToken = jwt.sign(
       { email, purpose: 'password-reset' },
-      process.env.JWT_SECRET || 'your_secret_key',
+      getJwtSecret(),
       { expiresIn: '30m' }
     );
 
@@ -606,7 +724,12 @@ router.post('/verify-reset-otp', async (req, res) => {
     });
   } catch (error) {
     console.error('Verify reset OTP error:', error);
-    return res.status(500).json({ success: false, message: 'Unable to verify the reset code.' });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.code?.startsWith('OTP_')
+        ? error.message
+        : 'Unable to verify the reset code.',
+    });
   }
 });
 
@@ -633,7 +756,7 @@ router.post('/reset-password', async (req, res) => {
   }
 
   try {
-    const decoded = jwt.verify(resetToken, process.env.JWT_SECRET || 'your_secret_key');
+    const decoded = jwt.verify(resetToken, getJwtSecret());
 
     if (!decoded || decoded.purpose !== 'password-reset' || !decoded.email) {
       return res.status(401).json({ success: false, message: 'Your reset session is invalid or expired.' });
@@ -666,15 +789,15 @@ router.post('/reset-password', async (req, res) => {
 });
 
 // ==========================================
-// 6. የተጠቃሚውን Role መምረጫ Route (ለ Select Role Page)
+// Update a user's selected role.
 // ==========================================
 router.post(['/select-role', '/set-role'], async (req, res) => {
-  const { userId, email, role, companyName } = req.body;
+  const { userId, email, role: requestedRole, companyName } = req.body;
 
   let connection;
   try {
-    if (!role || !['employer', 'job_seeker'].includes(role)) {
-      return res.status(422).json({ success: false, message: 'እባክዎ ትክክለኛ ሚና ይምረጡ (Please select either Job Seeker or Employer).' });
+  if (!requestedRole || !['employer', 'job_seeker'].includes(requestedRole)) {
+      return res.status(422).json({ success: false, message: 'Please select either Job Seeker or Employer.' });
     }
     if (!userId && !email) {
       return res.status(400).json({ success: false, message: 'User identifier is required.' });
@@ -683,12 +806,12 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [users] = await connection.execute(
-      userId ? 'SELECT id, full_name, email, role, is_verified FROM users WHERE id = ? FOR UPDATE' : 'SELECT id, full_name, email, role, is_verified FROM users WHERE email = ? FOR UPDATE',
+      userId ? 'SELECT id, full_name, email, phone, role, is_verified, auth_provider, avatar_url, profile_picture_url, seeker_onboarded, employer_onboarded, last_active_role FROM users WHERE id = ? FOR UPDATE' : 'SELECT id, full_name, email, phone, role, is_verified, auth_provider, avatar_url, profile_picture_url, seeker_onboarded, employer_onboarded, last_active_role FROM users WHERE email = ? FOR UPDATE',
       [userId || String(email).trim().toLowerCase()]
     );
     if (users.length === 0) {
       await connection.rollback();
-      return res.status(404).json({ success: false, message: 'ተጠቃሚው አልተገኘም (User not found).' });
+      return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
     const targetUser = users[0];
@@ -697,65 +820,93 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
       return res.status(403).json({ success: false, message: 'Please verify your email before selecting a role.' });
     }
 
-    await connection.execute('UPDATE users SET role = ? WHERE id = ?', [role, targetUser.id]);
+    const existingRole = resolveEffectiveRole(targetUser.role);
+    const role = ['admin', 'super_admin'].includes(existingRole)
+      ? existingRole
+      : resolveEffectiveRole(requestedRole);
+    await connection.execute('UPDATE users SET role = ?, last_active_role = ? WHERE id = ?', [
+      role,
+      role === 'employer' ? 'employer' : role === 'job_seeker' ? 'seeker' : 'admin',
+      targetUser.id,
+    ]);
 
     if (role === 'employer') {
       await connection.execute(
         `INSERT INTO company_profiles (employer_id, company_name) VALUES (?, ?)
          ON DUPLICATE KEY UPDATE company_name = VALUES(company_name)`,
-        [targetUser.id, companyName?.trim() || `${targetUser.full_name}'s Company`]
+        [targetUser.id, companyName?.trim() || 'Company']
       );
-    } else {
+    } else if (role === 'job_seeker') {
       await connection.execute(
         'INSERT INTO job_seeker_profiles (user_id) VALUES (?) ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)',
         [targetUser.id]
       );
     }
 
-    await connection.execute(
-      "INSERT INTO user_activity_log (user_id, activity_type) VALUES (?, 'role_selected')",
-      [targetUser.id]
-    );
+    await connection.execute(`
+      INSERT INTO user_activity_log
+        (user_id, activity_type, description, details, ip_address, user_agent)
+      VALUES (?, 'role_selected', ?, ?, ?, ?)
+    `, [targetUser.id, `User selected ${role.replaceAll('_', ' ')} role`, JSON.stringify({ recordId: targetUser.id, oldValues: { role: targetUser.role }, newValues: { role }, ipAddress: req.ip, userAgent: req.get('user-agent') }), req.ip, req.get('user-agent')]).catch((error) => console.warn('Role selection audit log skipped:', error.message));
 
-    let redirect_to = null;
-    let onboarding_step = null;
+    const onboardingState = await getOnboardingState(connection, targetUser.id);
     if (role === 'job_seeker') {
-      const [cvRows] = await connection.execute('SELECT id FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1', [targetUser.id]);
-      const [profileRows] = await connection.execute('SELECT id, headline, bio, location, city FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [targetUser.id]);
-      if (cvRows.length === 0) {
-        redirect_to = '/seeker/cv-upload';
-        onboarding_step = 'cv_upload';
-      } else if (!profileRows.length || !profileRows[0].headline || !profileRows[0].bio || !profileRows[0].location || !profileRows[0].city) {
-        redirect_to = '/seeker/personal-info';
-        onboarding_step = 'personal_info';
-      } else {
-        redirect_to = '/seeker/dashboard';
-        onboarding_step = null;
-      }
+      await connection.execute(
+        `UPDATE job_seeker_profiles
+         SET onboarding_step = ?, onboarding_step_completed = ?
+         WHERE user_id = ?`,
+        [
+          onboardingState.databaseStep,
+          onboardingState.profileCompleted
+            ? 'completed'
+            : onboardingState.step === 'cv_upload' ? 'cv_upload' : 'manual_profile',
+          targetUser.id,
+        ],
+      );
     } else if (role === 'employer') {
-      const [companyRows] = await connection.execute('SELECT id, company_name, tin_number, trade_license_document FROM employers WHERE user_id = ? OR userId = ? LIMIT 1', [targetUser.id, targetUser.id]);
-      const [householdRows] = await connection.execute('SELECT id, household_name FROM household_employers WHERE user_id = ? LIMIT 1', [targetUser.id]);
-      const employerProfile = companyRows[0] || householdRows[0];
-      if (!employerProfile || (!employerProfile.company_name && !employerProfile.household_name) || (role === 'employer' && !householdRows.length && (!employerProfile.tin_number || !employerProfile.trade_license_document))) {
-        redirect_to = '/employer/onboarding';
-        onboarding_step = 'company_legal';
-      } else {
-        redirect_to = '/employer/dashboard';
-        onboarding_step = null;
-      }
+      await connection.execute(
+        'UPDATE company_profiles SET onboarding_step = ? WHERE employer_id = ?',
+        [onboardingState.databaseStep, targetUser.id],
+      );
     }
+    await connection.execute(
+      `UPDATE users
+       SET onboarding_step = ?, onboarding_completed = ?, is_profile_complete = ?,
+           onboarding_step_completed = ?,
+           seeker_onboarded = ?, employer_onboarded = ?
+       WHERE id = ?`,
+      [
+        onboardingState.databaseStep,
+        onboardingState.isComplete,
+        role === 'job_seeker' && onboardingState.profileCompleted,
+        onboardingState.profileCompleted
+          ? 'completed'
+          : onboardingState.step === 'cv_upload' ? 'cv_upload' : 'manual_profile',
+        role === 'job_seeker' && onboardingState.isComplete,
+        role === 'employer' && onboardingState.isComplete,
+        targetUser.id,
+      ],
+    );
+    const hasCv = onboardingState.cvCompleted;
+    const seekerOnboarded = role === 'job_seeker' && onboardingState.isComplete;
+    const employerOnboarded = role === 'employer' && onboardingState.isComplete;
 
     await connection.commit();
 
     const token = jwt.sign(
-      { id: targetUser.id, role, email: targetUser.email },
-      process.env.JWT_SECRET || 'your_secret_key',
+      {
+        id: targetUser.id,
+        role: ['admin', 'super_admin'].includes(role) ? 'admin' : role,
+        email: targetUser.email,
+        isAdmin: ['admin', 'super_admin'].includes(role),
+      },
+      getJwtSecret(),
       { expiresIn: '7d' }
     );
 
     res.status(200).json({
       success: true, 
-      message: 'ሚናዎ በተሳካ ሁኔታ ተመዝግቧል! (Role updated successfully)',
+      message: 'Role updated successfully.',
       user: {
         id: targetUser.id,
         fullName: targetUser.full_name,
@@ -763,10 +914,22 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
         email: targetUser.email,
         role,
         is_verified: Boolean(targetUser.is_verified),
+        phone: targetUser.phone || null,
+        auth_provider: targetUser.auth_provider || 'password',
+        avatar_url: targetUser.avatar_url || targetUser.profile_picture_url || null,
+        has_cv: hasCv,
+        seeker_onboarded: seekerOnboarded,
+        employer_onboarded: employerOnboarded,
+        onboarding_step: onboardingState.step,
+        onboardingState,
+        last_active_role: role === 'employer' ? 'employer' : role === 'job_seeker' ? 'seeker' : 'admin',
+        isAdmin: role === 'admin' || role === 'super_admin',
+        isSuperAdmin: role === 'super_admin',
       },
       token,
-      redirect_to,
-      onboarding_step,
+      redirect_to: onboardingState.route,
+      onboarding_step: onboardingState.step,
+      onboardingState,
     });
 
   } catch (error) {

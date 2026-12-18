@@ -1,29 +1,121 @@
 const fs = require('fs/promises');
+const os = require('os');
 const path = require('path');
 const mammoth = require('mammoth');
+const JSZip = require('jszip');
+const { DOMParser } = require('@xmldom/xmldom');
+const WordExtractor = require('word-extractor');
+const parseRTF = require('rtf-parser');
+const { calculateUnifiedMatch } = require('./unifiedMatchingService');
 
 const CV_FIELDS = ['fullName', 'email', 'phone', 'headline', 'skills', 'experience', 'education', 'certifications', 'languages'];
 const INVALID_MARKERS = ['invoice', 'electric bill', 'utility bill', 'receipt', 'bank statement', 'purchase order', 'table of contents'];
 const SECTION_MARKERS = ['resume', 'curriculum vitae', 'professional summary', 'summary', 'experience', 'employment', 'work history', 'career', 'projects', 'professional background', 'internship', 'roles', 'education', 'academic', 'university', 'college', 'degree', 'bsc', 'msc', 'diploma', 'studies', 'school', 'certifications', 'skills', 'technologies', 'tools', 'competencies', 'proficiencies', 'expertise', 'stack', 'languages', 'abilities', 'objective'];
 const LOCATION_WORDS = ['addis ababa', 'ethiopia', 'nairobi', 'kenya', 'lagos', 'nigeria', 'kigali', 'rwanda', 'dire dawa', 'bahir dar'];
+const AI_ANALYSIS_TIMEOUT_MS = 12000;
+const MAX_OCR_PDF_PAGES = 10;
 const SKILL_CATALOG = {
   technical: ['javascript', 'typescript', 'react', 'next.js', 'node.js', 'nodejs', 'express', 'python', 'java', 'c#', 'c++', 'sql', 'mysql', 'postgresql', 'mongodb', 'redis', 'aws', 'azure', 'gcp', 'docker', 'kubernetes', 'git', 'html', 'css', 'tailwind', 'php', 'laravel', 'django', 'flask', 'spring', 'machine learning', 'data analysis', 'networking', 'linux', 'cisco packet tracer', 'rest api', 'graphql', 'terraform', 'jenkins', 'figma', 'excel', 'power bi'],
   soft: ['communication', 'leadership', 'teamwork', 'problem solving', 'time management', 'adaptability', 'collaboration', 'critical thinking', 'team leadership', 'project management'],
 };
 
 async function extractText(file) {
-  const buffer = await fs.readFile(file.path);
+  const buffer = file.buffer || await fs.readFile(file.path);
   const extension = path.extname(file.originalname).toLowerCase();
   if (extension === '.txt') return normalizeExtractedText(buffer.toString('utf8'));
   if (extension === '.docx') {
     const result = await mammoth.extractRawText({ buffer });
     return normalizeExtractedText(result.value);
   }
+  if (extension === '.doc') {
+    const extractor = new WordExtractor();
+    if (file.path) {
+      const document = await extractor.extract(file.path);
+      return normalizeExtractedText(document.getBody());
+    }
+    const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'jobmatch-cv-'));
+    const temporaryPath = path.join(temporaryDirectory, 'upload.doc');
+    try {
+      await fs.writeFile(temporaryPath, buffer);
+      const document = await extractor.extract(temporaryPath);
+      return normalizeExtractedText(document.getBody());
+    } finally {
+      await fs.rm(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+  if (extension === '.rtf') {
+    const document = await new Promise((resolve, reject) => {
+      parseRTF.string(buffer.toString('latin1'), (error, parsedDocument) => {
+        if (error) return reject(error);
+        resolve(parsedDocument);
+      });
+    });
+    const text = document.content
+      .map((item) => (Array.isArray(item.content)
+        ? item.content.map((span) => span.value || '').join('')
+        : item.value || ''))
+      .join('\n');
+    return normalizeExtractedText(text);
+  }
+  if (extension === '.odt') {
+    const archive = await JSZip.loadAsync(buffer);
+    const contentFile = archive.file('content.xml');
+    if (!contentFile) throw new Error('Could not read the ODT document content.');
+    const xmlDocument = new DOMParser().parseFromString(await contentFile.async('string'), 'text/xml');
+    const text = Array.from(xmlDocument.getElementsByTagName('*'))
+      .filter((element) => element.nodeName === 'text:p' || element.nodeName === 'text:h')
+      .map((element) => element.textContent)
+      .join('\n');
+    return normalizeExtractedText(text);
+  }
   if (extension === '.pdf') {
-    const parserModule = require('pdf-parse');
-    if (typeof parserModule === 'function') return normalizeExtractedText((await parserModule(buffer)).text || '');
-    const parser = new parserModule.PDFParse({ data: buffer });
-    try { return normalizeExtractedText((await parser.getText()).text || ''); } finally { await parser.destroy(); }
+    let parser;
+    let parserModule;
+    try {
+      parserModule = await import('pdf-parse');
+      const pdfParser = parserModule.default || parserModule;
+      if (typeof pdfParser === 'function') {
+        const result = await pdfParser(buffer);
+        const parsedText = normalizeExtractedText(result?.text || '');
+        return parsedText || extractPdfLiteralText(buffer) || extractPdfPrintableText(buffer);
+      }
+      if (typeof pdfParser.PDFParse !== 'function') {
+        throw new Error('The installed pdf-parse module exposes no supported parser.');
+      }
+      parser = new pdfParser.PDFParse({ data: buffer });
+      let parsedText = normalizeExtractedText((await parser.getText()).text || '');
+      if (parsedText.split(/\s+/).filter(Boolean).length < 20) {
+        try {
+          const ocrText = await extractPdfOcrText(parser);
+          if (ocrText.split(/\s+/).filter(Boolean).length > parsedText.split(/\s+/).filter(Boolean).length) {
+            parsedText = ocrText;
+          }
+        } catch (error) {
+          console.warn('PDF OCR fallback failed:', error.message);
+        }
+      }
+      return parsedText || extractPdfLiteralText(buffer) || extractPdfPrintableText(buffer);
+    } catch (error) {
+      if (parserModule?.PasswordException && error instanceof parserModule.PasswordException) {
+        throw Object.assign(new Error('This PDF is password-protected. Remove the password and upload it again.'), { statusCode: 422 });
+      }
+      const fallbackText = extractPdfLiteralText(buffer) || extractPdfPrintableText(buffer);
+      if (fallbackText) return fallbackText;
+      if ([parserModule?.InvalidPDFException, parserModule?.FormatError]
+        .some((ErrorType) => typeof ErrorType === 'function' && error instanceof ErrorType)) {
+        throw Object.assign(new Error('We could not read this PDF. Please save or export it again as a standard PDF and retry.'), { statusCode: 422 });
+      }
+      console.warn('PDF parse failed:', error.message);
+      throw error;
+    } finally {
+      if (parser) {
+        try {
+          await parser.destroy();
+        } catch (error) {
+          console.warn('Unable to release PDF parser resources:', error.message);
+        }
+      }
+    }
   }
   if (['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
     const { createWorker } = require('tesseract.js');
@@ -31,6 +123,48 @@ async function extractText(file) {
     try { return ((await worker.recognize(buffer)).data.text || '').trim(); } finally { await worker.terminate(); }
   }
   throw new Error('Unsupported CV file type.');
+}
+
+async function extractPdfOcrText(parser) {
+  const screenshots = await parser.getScreenshot({ first: MAX_OCR_PDF_PAGES, scale: 1.5 });
+  if (!screenshots.pages.length) return '';
+
+  const { createWorker } = require('tesseract.js');
+  const worker = await createWorker('eng');
+  try {
+    const pages = [];
+    for (const page of screenshots.pages) {
+      const result = await worker.recognize(Buffer.from(page.data));
+      const text = normalizeExtractedText(result.data.text);
+      if (text) pages.push(text);
+    }
+    return pages.join('\n');
+  } finally {
+    await worker.terminate();
+  }
+}
+
+function extractPdfLiteralText(buffer) {
+  const source = buffer.toString('latin1');
+  const fragments = [];
+  const literalPattern = /\(((?:\\.|[^\\)])*)\)/g;
+  let match;
+  while ((match = literalPattern.exec(source))) {
+    const fragment = match[1]
+      .replace(/\\([()\\])/g, '$1')
+      .replace(/\\([0-7]{1,3})/g, (_escape, octal) => String.fromCharCode(parseInt(octal, 8)))
+      .replace(/\\r/g, '\r')
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, '\t')
+      .replace(/\\(?:\r\n|\r|\n)/g, '');
+    if (/[A-Za-z]{2}/.test(fragment)) fragments.push(fragment);
+  }
+  return normalizeExtractedText(fragments.join('\n'));
+}
+
+function extractPdfPrintableText(buffer) {
+  const printableRuns = buffer.toString('binary').match(/[a-zA-Z0-9@+.,\s-]{4,}/g) || [];
+  return normalizeExtractedText(printableRuns.join(' '));
 }
 
 function normalizeExtractedText(value) {
@@ -213,6 +347,66 @@ function cleanAnalysis(value) {
   const lastName = labeledName.lastName || analysis.lastName || name.lastName;
   const education = Array.isArray(analysis.education) ? analysis.education.map((item) => ({ school_name: item.institution || item.school_name || null, degree: item.degree || null, field_of_study: item.field_of_study || null, start_date: item.start_date || null, end_date: item.end_date || null, graduationYear: item.graduationYear || null, gpa: item.gpa || null, is_current: Boolean(item.is_current), description: item.description || null })) : [];
   const experience = Array.isArray(analysis.experience) ? analysis.experience.map((item) => ({ company_name: item.company || item.company_name || null, job_title: item.role || item.job_title || null, employment_type: item.employment_type || 'contract', location: item.location || null, start_date: item.start_date || null, end_date: item.end_date || null, duration: item.duration || null, is_current: Boolean(item.is_current || /present|current/i.test(item.duration || '')), description: Array.isArray(item.responsibilities) ? item.responsibilities.join('\n') : item.description || null, responsibilities: Array.isArray(item.responsibilities) ? item.responsibilities : [], years_of_experience: item.years_of_experience ?? null })) : [];
+  const reportedYears = Number(analysis.yearsOfExperience ?? analysis.years_of_experience);
+  const yearsOfExperience = Number.isFinite(reportedYears) && reportedYears >= 0
+    ? reportedYears
+    : estimateYearsOfExperience(experience, analysis.rawText);
+  const experienceLevel = normalizeExperienceLevel(
+    analysis.experienceLevel || analysis.experience_level,
+    yearsOfExperience,
+    analysis.professional_title || analysis.headline,
+  );
+  const technicalSkills = [...new Set([
+    ...(skillGroups.technical || []),
+    ...(skillGroups.tools || []),
+    ...(Array.isArray(analysis.technical_skills) ? analysis.technical_skills : []),
+    ...skills.filter((item) => item.skill_category !== 'soft').map((item) => item.skill_name),
+  ].map((item) => String(item || '').trim()).filter(Boolean))];
+  const softSkills = [...new Set([
+    ...(skillGroups.soft || []),
+    ...(Array.isArray(analysis.soft_skills) ? analysis.soft_skills : []),
+    ...skills.filter((item) => item.skill_category === 'soft').map((item) => item.skill_name),
+  ].map((item) => String(item || '').trim()).filter(Boolean))];
+  const jobTitles = [...new Set([
+    ...(Array.isArray(analysis.job_titles) ? analysis.job_titles : []),
+    analysis.professional_title || analysis.headline,
+    ...experience.map((item) => item.job_title),
+  ].map((item) => String(item || '').trim()).filter(Boolean))];
+  const educationField = String(
+    analysis.education_field
+      || education.find((item) => item.field_of_study)?.field_of_study
+      || '',
+  ).trim();
+  const sectorText = [
+    analysis.sector,
+    ...jobTitles,
+    educationField,
+    ...technicalSkills,
+  ].join(' ').toLowerCase();
+  const inferredSector = /\b(agriculture|horticulture|agronomy|agronomist|farming|crop production)\b/.test(sectorText)
+    ? 'Agriculture & Horticulture'
+    : /\b(accounting|accountant|finance|banking|auditing|bookkeeping)\b/.test(sectorText)
+      ? 'Accounting & Finance'
+      : /\b(marketing|advertising|public relations|brand management)\b/.test(sectorText)
+        ? 'Marketing'
+        : /\b(healthcare|nursing|nurse|medical|pharmacy|public health)\b/.test(sectorText)
+          ? 'Healthcare'
+          : /\b(education|teacher|teaching|lecturer|professor)\b/.test(sectorText)
+            ? 'Education'
+            : /\b(engineering|engineer|construction|architecture)\b/.test(sectorText)
+              ? 'Engineering'
+              : /\b(human resources|recruitment|talent acquisition)\b/.test(sectorText)
+                ? 'Human Resources'
+                : /\b(software|developer|programming|computer science|technology|information technology|data science|cybersecurity)\b/.test(sectorText)
+                  ? 'Technology & Software'
+                  : String(analysis.sector || '').trim();
+  const summary = String(analysis.extractedSummary || analysis.summary || [
+    inferredSector && `Field: ${inferredSector}`,
+    jobTitles.length && `Roles: ${jobTitles.join(', ')}`,
+    technicalSkills.length && `Technical skills: ${technicalSkills.join(', ')}`,
+    `Experience: ${yearsOfExperience} years`,
+    educationField && `Education: ${educationField}`,
+  ].filter(Boolean).join('. ')).trim();
   return {
     is_cv: analysis.is_cv === true,
     full_name: name.fullName,
@@ -226,14 +420,56 @@ function cleanAnalysis(value) {
     location: String(analysis.location || '').trim(),
     skills,
     skillGroups: { technical: skills.filter((item) => item.skill_category === 'technical').map((item) => item.skill_name), tools: skills.filter((item) => item.skill_category === 'tools').map((item) => item.skill_name), soft: skills.filter((item) => item.skill_category === 'soft').map((item) => item.skill_name) },
+    sector: inferredSector,
+    job_titles: jobTitles,
+    technical_skills: technicalSkills,
+    soft_skills: softSkills,
     experience,
+    yearsOfExperience,
+    experience_years: yearsOfExperience,
+    experience_level: experienceLevel,
     education,
+    education_level: analysis.education_level || analysis.educationLevel || '',
+    education_field: educationField,
     certifications: Array.isArray(analysis.certifications) ? analysis.certifications : [],
     languages: Array.isArray(analysis.languages) ? analysis.languages : [],
     recommendations: Array.isArray(analysis.recommendations) ? analysis.recommendations : [],
-    extractedSummary: String(analysis.extractedSummary || analysis.summary || '').trim(),
+    summary,
+    extractedSummary: summary,
     rawText: String(analysis.rawText || '').trim(),
   };
+}
+
+function estimateYearsOfExperience(experience, rawText = '') {
+  const reported = String(rawText).match(/\b(\d+(?:\.\d+)?)\+?\s+years?\s+(?:of\s+)?experience\b/i);
+  if (reported) return Number(reported[1]);
+
+  const ranges = experience.map((item) => {
+    const duration = String(item.duration || '');
+    const years = [...duration.matchAll(/\b(?:19|20)\d{2}\b/g)].map((match) => Number(match[0]));
+    if (years.length >= 2) return Math.max(0, years[years.length - 1] - years[0]);
+    if (years.length === 1 && item.is_current) return Math.max(0, new Date().getFullYear() - years[0]);
+    const statedDuration = duration.match(/(\d+(?:\.\d+)?)\s+years?/i);
+    return statedDuration ? Number(statedDuration[1]) : 0;
+  });
+  const explicitYears = experience.map((item) => Number(item.years_of_experience)).filter((years) => Number.isFinite(years) && years >= 0);
+  return Math.max(0, ...ranges, ...explicitYears);
+}
+
+function normalizeExperienceLevel(value, yearsOfExperience, title = '') {
+  const normalized = String(value || '').toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+  if (/\bexecutive|director|chief\b/.test(normalized)) return 'executive';
+  if (/\bsenior|lead|principal\b/.test(normalized)) return 'senior-level';
+  if (/\bmid|intermediate\b/.test(normalized)) return 'mid-level';
+  if (/\bentry|junior|intern|graduate\b/.test(normalized)) return 'entry-level';
+
+  const titleText = String(title || '').toLowerCase();
+  if (/\bexecutive|director|chief\b/.test(titleText)) return 'executive';
+  if (/\bsenior|lead|principal\b/.test(titleText)) return 'senior-level';
+  if (yearsOfExperience >= 8) return 'executive';
+  if (yearsOfExperience >= 5) return 'senior-level';
+  if (yearsOfExperience >= 2) return 'mid-level';
+  return 'entry-level';
 }
 
 function dateFromText(value) {
@@ -272,194 +508,177 @@ function calculateScores(analysis, text) {
   return { cvScore, readability, keywordMatch, profileCompletion };
 }
 
-function calculateRealJobMatch(candidateSkills = [], activeJobs = []) {
-  if (!candidateSkills.length || !activeJobs.length) return 0;
-  const normalizedCandidateSkills = candidateSkills
-    .map((skill) => (typeof skill === 'string' ? skill : skill.skill_name))
-    .filter(Boolean)
-    .map((skill) => skill.toLowerCase().trim());
-  let totalMatch = 0;
-  let evaluatedJobs = 0;
-
-  for (const job of activeJobs) {
-    const jobSkills = Array.isArray(job.required_skills)
-      ? job.required_skills
-      : typeof job.required_skills === 'string'
-        ? (() => {
-          try { return JSON.parse(job.required_skills); } catch { return job.required_skills.split(','); }
-        })()
-        : [];
-    const normalizedJobSkills = jobSkills
-      .map((skill) => (typeof skill === 'string' ? skill : skill.skill_name))
-      .filter(Boolean)
-      .map((skill) => skill.toLowerCase().trim());
-    if (!normalizedJobSkills.length) continue;
-    const matched = normalizedJobSkills.filter((skill) => normalizedCandidateSkills.includes(skill));
-    totalMatch += (matched.length / normalizedJobSkills.length) * 100;
-    evaluatedJobs += 1;
-  }
-
-  return evaluatedJobs ? Math.round(totalMatch / evaluatedJobs) : 0;
-}
-
-function normalizeMatchText(value) {
-  return String(value || '').toLowerCase().replace(/nodejs/g, 'node.js').replace(/[^a-z0-9+#.]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function toSkillNames(skills) {
-  return new Set((Array.isArray(skills) ? skills : []).map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)).filter(Boolean));
+function flattenSkills(value) {
+  if (Array.isArray(value)) return value.flatMap(flattenSkills);
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object') return [];
+  if (value.skill_name || value.name) return [value];
+  return Object.values(value).flatMap(flattenSkills);
 }
 
 function parseJobSkills(value) {
-  if (Array.isArray(value)) return value;
+  if (Array.isArray(value) || (value && typeof value === 'object')) return flattenSkills(value);
   if (!value) return [];
-  try { return JSON.parse(value); } catch { return String(value).split(','); }
-}
-
-function scoreEducationMatcher(candidateEducation, requiredEducation) {
-  if (!requiredEducation || String(requiredEducation).toLowerCase() === 'any') return 1;
-  const required = String(requiredEducation).toLowerCase();
-  const candidateText = normalizeMatchText(candidateEducation || '');
-  const rank = { 'high-school': 1, secondary: 1, 'associate': 2, 'diploma': 2, 'certificate': 2, 'bachelor': 3, 'degree': 3, 'master': 4, 'postgraduate': 4, 'phd': 5 };
-  const requiredRank = rank[required] || Object.keys(rank).find((level) => required.includes(level)) ? rank[Object.keys(rank).find((level) => required.includes(level))] : 0;
-  if (!requiredRank) return candidateText.includes(required) ? 1 : 0.2;
-  const bestCandidateRank = Object.keys(rank).reduce((best, level) => candidateText.includes(level) && rank[level] > best ? rank[level] : best, 0);
-  return requiredRank <= bestCandidateRank ? 1 : Math.max(0.2, 1 - (requiredRank - bestCandidateRank) * 0.25);
-}
-
-function scoreExperienceMatcher(candidateYears, jobExperience) {
-  const candidateText = normalizeMatchText(candidateYears || '');
-  const jobText = normalizeMatchText(jobExperience || '');
-  if (!jobText || jobText === 'all' || jobText.includes('any')) return 1;
-  const candidateValue = Number((candidateText.match(/(\d+(?:\.\d+)?)/) || [])[0] || 0);
-  const requiredValue = Number((jobText.match(/(\d+(?:\.\d+)?)/) || [])[0] || 0);
-  if (!requiredValue) return 1;
-  if (candidateValue) return candidateValue >= requiredValue ? 1 : Math.max(0.2, candidateValue / Math.max(requiredValue, 1));
-  return candidateText.includes('senior') || candidateText.includes('expert') ? 0.9 : 0.7;
-}
-
-function scoreLocationCompatibility(candidateLocation, jobLocation) {
-  if (!candidateLocation && !jobLocation) return 1;
-  const candidateText = normalizeMatchText(candidateLocation || '');
-  const jobText = normalizeMatchText(jobLocation || '');
-  if (!candidateText || !jobText) return 0.7;
-  if (jobText.includes('remote') || jobText.includes('international')) return candidateText.includes('remote') || candidateText.includes('ethiopia') || candidateText.includes('addis') ? 1 : 0.75;
-  if (candidateText.includes(jobText) || jobText.includes(candidateText)) return 1;
-  const cityMatch = ['addis ababa', 'addis', 'hawassa', 'bahir dar', 'dire dawa', 'adama', 'mekelle', 'bishoftu'].some((city) => candidateText.includes(city) && jobText.includes(city));
-  return cityMatch ? 1 : 0.5;
-}
-
-function scoreWorkModeCompatibility(candidateSetup, jobWorkMode) {
-  if (!candidateSetup || !jobWorkMode) return 1;
-  const candidate = normalizeMatchText(candidateSetup);
-  const job = normalizeMatchText(jobWorkMode);
-  if (job.includes('remote') && (candidate.includes('remote') || candidate.includes('hybrid'))) return 1;
-  if (job.includes('hybrid') && (candidate.includes('hybrid') || candidate.includes('remote') || candidate.includes('any'))) return 0.95;
-  if (job.includes('on-site') && candidate.includes('on-site')) return 1;
-  if (candidate.includes('any') || candidate.includes('flexible')) return 0.85;
-  return 0.7;
-}
-
-function buildJobMatchBreakdown(profile, job) {
-  const candidateSkillNames = toSkillNames(profile?.skills || []);
-  const requiredSkills = parseJobSkills(job.required_skills || job.requiredSkills || job.tags || []).map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)).filter(Boolean);
-  const uniqueRequiredSkills = [...new Set(requiredSkills)];
-  const matchedSkills = uniqueRequiredSkills.filter((skill) => candidateSkillNames.has(skill));
-  const skillScore = uniqueRequiredSkills.length ? matchedSkills.length / uniqueRequiredSkills.length : 0.5;
-
-  const jobTitle = normalizeMatchText(job.title || '');
-  const profileTitle = normalizeMatchText(profile?.headline || profile?.preferredJob || profile?.professional_title || '');
-  const titleTokens = new Set(jobTitle.split(' ').filter((token) => token.length > 2));
-  const candidateTokens = new Set(profileTitle.split(' ').filter((token) => token.length > 2));
-  const titleScore = titleTokens.size ? [...titleTokens].filter((token) => candidateTokens.has(token)).length / titleTokens.size : 0.5;
-
-  const educationScore = scoreEducationMatcher(profile?.educationLevel || profile?.education || '', job.required_education || job.education || 'any');
-  const experienceScore = scoreExperienceMatcher(profile?.experienceLevel || profile?.experience || '', job.experienceLevel || '');
-  const locationScore = scoreLocationCompatibility(profile?.location || profile?.city || '', job.location || job.locationValue || '');
-  const workModeScore = scoreWorkModeCompatibility(profile?.preferredWorkSetup || profile?.workSetup || '', job.workplace || job.work_mode || '');
-
-  const weightedScore = skillScore * 0.46 + titleScore * 0.18 + educationScore * 0.14 + experienceScore * 0.12 + locationScore * 0.06 + workModeScore * 0.04;
-  const score = Math.max(20, Math.min(98, Math.round(weightedScore * 100)));
-
-  return {
-    score,
-    reason: matchedSkills.length ? `${matchedSkills.slice(0, 3).join(', ')} align with this opening.` : 'Strong role fit based on your profile and experience.',
-    breakdown: {
-      skills: Math.round(skillScore * 100),
-      title: Math.round(titleScore * 100),
-      education: Math.round(educationScore * 100),
-      experience: Math.round(experienceScore * 100),
-      location: Math.round(locationScore * 100),
-      workplace: Math.round(workModeScore * 100),
-    },
-    matchedSkills,
-  };
+  try { return flattenSkills(JSON.parse(value)); } catch { return String(value).split(','); }
 }
 
 function calculateJobMatches(candidate, activeJobs = []) {
-  const candidateSkillNames = toSkillNames(candidate?.skills);
-  const candidateTitle = normalizeMatchText([
-    candidate?.headline,
-    candidate?.professional_title,
-    ...(candidate?.experience || []).map((item) => item?.job_title || item?.role),
-  ].join(' '));
-  const candidateEducation = normalizeMatchText((candidate?.education || []).map((item) => [item?.degree, item?.field_of_study, item?.institution].join(' ')).join(' '));
-  const educationRank = { 'high-school': 1, associate: 2, bachelor: 3, master: 4, phd: 5 };
-
   return activeJobs.map((job) => {
-    const requiredSkills = parseJobSkills(job.required_skills).map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill?.skill_name)).filter(Boolean);
-    const uniqueRequiredSkills = [...new Set(requiredSkills)];
-    const matchedSkills = uniqueRequiredSkills.filter((skill) => candidateSkillNames.has(skill));
-    const skillScore = uniqueRequiredSkills.length ? matchedSkills.length / uniqueRequiredSkills.length : 0;
-    const jobTitleTokens = new Set(normalizeMatchText(job.title).split(' ').filter((token) => token.length > 2));
-    const candidateTitleTokens = new Set(candidateTitle.split(' ').filter((token) => token.length > 2));
-    const titleScore = jobTitleTokens.size ? [...jobTitleTokens].filter((token) => candidateTitleTokens.has(token)).length / jobTitleTokens.size : 0;
-    const requiredEducation = String(job.required_education || 'any').toLowerCase();
-    const educationScore = requiredEducation === 'any' ? 1 : (() => {
-      const neededLevel = Object.keys(educationRank).find((level) => requiredEducation.includes(level));
-      if (!neededLevel) return candidateEducation.includes(requiredEducation) ? 1 : 0.2;
-      const bestMatch = Object.keys(educationRank).reduce((best, level) => candidateEducation.includes(level) && educationRank[level] > best ? educationRank[level] : best, 0);
-      return educationRank[neededLevel] <= bestMatch ? 1 : Math.max(0.2, 1 - (educationRank[neededLevel] - bestMatch) * 0.25);
-    })();
-    const score = Math.max(20, Math.min(98, Math.round((skillScore * 60 + titleScore * 25 + educationScore * 15) * 100)));
-    return { ...job, required_skills: uniqueRequiredSkills, matched_skills: matchedSkills, match_breakdown: { skills: Math.round(skillScore * 100), title: Math.round(titleScore * 100), education: Math.round(educationScore * 100) }, match_score: score, aiMatchScore: score, matchReason: matchedSkills.length ? `${matchedSkills.slice(0, 3).join(', ')} align with this opening.` : 'This role is a strong fit based on your profile.' };
-  }).sort((left, right) => right.match_score - left.match_score || left.id - right.id);
+    const match = calculateUnifiedMatch(candidate, job);
+    return {
+      ...job,
+      required_skills: [...new Set([
+        ...parseJobSkills(job.required_skills),
+        ...parseJobSkills(job.additional_required_skills),
+      ])],
+      matched_skills: match.matchedSkills,
+      missing_skills: match.missingSkills,
+      match_breakdown: match.breakdown,
+      match_score: match.matchScore,
+      matchScore: match.matchScore,
+      matchTier: match.matchTier,
+      isRelevantDomain: match.isRelevantDomain,
+      matchSummary: match.matchSummary,
+    };
+  }).sort((left, right) => (
+    (right.match_score ?? -1) - (left.match_score ?? -1)
+      || Number(left.id || 0) - Number(right.id || 0)
+  ));
+}
+
+function calculateAtsMatch(candidateProfile = {}, targetJob = {}) {
+  const match = calculateUnifiedMatch(candidateProfile, targetJob);
+  return {
+    score: match.matchScore,
+    matchTier: match.matchTier,
+    isRelevantDomain: match.isRelevantDomain,
+    matchedSkills: match.matchedSkills,
+    missingSkills: match.missingSkills,
+    breakdown: match.breakdown,
+    matchSummary: match.matchSummary,
+  };
 }
 
 function buildPrompt(text) {
-  return `You are a conservative CV extraction engine. Return ONLY valid JSON matching this schema. Never invent data. Never use "Not specified" or "Unknown"; use null or []. A city/country is never a person's name. Choose fullName from an explicit name heading or corroborate it with the email prefix; reject headings such as Addis Ababa, Ethiopia, Resume, or Curriculum Vitae. Normalize every skill to lowercase and put it in technical, tools, or soft. Keep real company and institution names only; for missing values use null.\nSchema: {"is_cv":true,"fullName":"string","email":"string","phone":"string","location":"string","headline":"string","education":[{"degree":"string|null","institution":"string|null","graduationYear":"string|null","gpa":"string|null"}],"experience":[{"role":"string|null","company":"string|null","duration":"string|null","responsibilities":["string"]}],"skills":{"technical":["string"],"tools":["string"],"soft":["string"]},"extractedSummary":"string"}.\nDOCUMENT:\n${text.slice(0, 50000)}`;
-}
-
-async function analyzeWithOpenAI(text) {
-  const response = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: process.env.OPENAI_CV_MODEL || 'gpt-4o-mini', temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: 'Return conservative resume JSON only.' }, { role: 'user', content: buildPrompt(text) }] }) });
-  if (!response.ok) throw new Error(`OpenAI returned HTTP ${response.status}`);
-  const payload = await response.json();
-  return cleanAnalysis(JSON.parse(payload.choices?.[0]?.message?.content || '{}'));
+  return `You are a conservative CV extraction engine. Return ONLY valid JSON matching this schema. Never invent data. Never use "Not specified" or "Unknown"; use null or []. A city/country is never a person's name. Choose fullName from an explicit name heading or corroborate it with the email prefix; reject headings such as Addis Ababa, Ethiopia, Resume, or Curriculum Vitae. Normalize every skill to lowercase and put it in technical, tools, or soft. Keep real company and institution names only; for missing values use null. Estimate yearsOfExperience only when supported by dates or explicit duration; use null when unknown. Set experienceLevel to entry-level, mid-level, senior-level, or executive only when supported by the CV. Set sector to the best-supported primary industry. Include job_titles evidenced by work history/headline, separate technical_skills from soft_skills, and give education_level as high_school, certificate, diploma, bachelor, master, phd, or null plus education_field when explicit.\nSchema: {"is_cv":true,"fullName":"string","email":"string","phone":"string","location":"string","headline":"string","sector":"string|null","job_titles":["string"],"technical_skills":["string"],"soft_skills":["string"],"yearsOfExperience":"number|null","experienceLevel":"entry-level|mid-level|senior-level|executive|null","education_level":"high_school|certificate|diploma|bachelor|master|phd|null","education_field":"string|null","education":[{"degree":"string|null","institution":"string|null","graduationYear":"string|null","gpa":"string|null","field_of_study":"string|null"}],"experience":[{"role":"string|null","company":"string|null","duration":"string|null","responsibilities":["string"]}],"skills":{"technical":["string"],"tools":["string"],"soft":["string"]},"extractedSummary":"string"}.\nDOCUMENT:\n${text.slice(0, 50000)}`;
 }
 
 async function analyzeWithGemini(text) {
   const { GoogleGenAI } = require('@google/genai');
   const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const response = await client.models.generateContent({ model: process.env.GEMINI_CV_MODEL || 'gemini-2.0-flash', contents: buildPrompt(text), config: { temperature: 0, responseMimeType: 'application/json' } });
+  const response = await client.models.generateContent({ model: process.env.GEMINI_CV_MODEL || process.env.GEMINI_MATCHING_MODEL || 'gemini-2.5-flash', contents: buildPrompt(text), config: { temperature: 0, responseMimeType: 'application/json' } });
   const content = typeof response.text === 'function' ? response.text() : response.text;
   return cleanAnalysis(JSON.parse(content || '{}'));
 }
 
+function normalizeEvidenceText(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
+function isGroundedInText(value, source) {
+  const normalizedValue = normalizeEvidenceText(value);
+  return Boolean(normalizedValue) && normalizeEvidenceText(source).includes(normalizedValue);
+}
+
+function keepGroundedFields(item, fields, source) {
+  if (!item || typeof item !== 'object') return null;
+  const grounded = {};
+  fields.forEach((field) => {
+    const value = item[field];
+    if (typeof value === 'string' && isGroundedInText(value, source)) grounded[field] = value;
+    else if (Array.isArray(value)) {
+      const entries = value.filter((entry) => typeof entry === 'string' && isGroundedInText(entry, source));
+      if (entries.length) grounded[field] = entries;
+    } else if (typeof value === 'number' && isGroundedInText(value, source)) grounded[field] = value;
+  });
+  return Object.keys(grounded).length ? grounded : null;
+}
+
+function mergeGroundedAnalysis(local, aiAnalysis, source) {
+  const groundedSkills = aiAnalysis.skills.filter((skill) => isGroundedInText(skill.skill_name, source));
+  const skills = [...local.skills, ...groundedSkills]
+    .filter((skill, index, list) => list.findIndex((item) => item.skill_name === skill.skill_name) === index);
+  const education = local.education.length
+    ? local.education
+    : aiAnalysis.education
+      .map((item) => keepGroundedFields(item, ['school_name', 'degree', 'field_of_study', 'graduationYear', 'gpa', 'description'], source))
+      .filter(Boolean);
+  const experience = local.experience.length
+    ? local.experience
+    : aiAnalysis.experience
+      .map((item) => keepGroundedFields(item, ['company_name', 'job_title', 'location', 'start_date', 'end_date', 'duration', 'description', 'responsibilities'], source))
+      .filter(Boolean);
+  const certifications = [...local.certifications, ...aiAnalysis.certifications
+    .map((item) => keepGroundedFields(item, ['name', 'issuer', 'date'], source))
+    .filter(Boolean)]
+    .filter((item, index, list) => list.findIndex((candidate) => JSON.stringify(candidate) === JSON.stringify(item)) === index);
+  const languages = [...local.languages, ...aiAnalysis.languages
+    .map((item) => keepGroundedFields(item, ['language_name', 'language', 'proficiency'], source))
+    .filter(Boolean)]
+    .filter((item, index, list) => list.findIndex((candidate) => JSON.stringify(candidate) === JSON.stringify(item)) === index);
+  const groundedName = isGroundedInText(aiAnalysis.fullName, source) ? aiAnalysis.fullName : local.fullName;
+  const groundedLocation = isGroundedInText(aiAnalysis.location, source) ? aiAnalysis.location : local.location;
+  const groundedHeadline = isGroundedInText(aiAnalysis.headline || aiAnalysis.professional_title, source)
+    ? aiAnalysis.headline || aiAnalysis.professional_title
+    : local.headline || local.professional_title;
+
+  return cleanAnalysis({
+    ...aiAnalysis,
+    sector: isGroundedInText(aiAnalysis.sector, source) ? aiAnalysis.sector : local.sector || '',
+    job_titles: Array.isArray(aiAnalysis.job_titles)
+      ? aiAnalysis.job_titles.filter((title) => isGroundedInText(title, source))
+      : [],
+    technical_skills: Array.isArray(aiAnalysis.technical_skills)
+      ? aiAnalysis.technical_skills.filter((skill) => isGroundedInText(skill, source))
+      : [],
+    soft_skills: Array.isArray(aiAnalysis.soft_skills)
+      ? aiAnalysis.soft_skills.filter((skill) => isGroundedInText(skill, source))
+      : [],
+    education_field: isGroundedInText(aiAnalysis.education_field, source) ? aiAnalysis.education_field : '',
+    fullName: local.fullName || groundedName,
+    full_name: local.fullName || groundedName,
+    email: local.email || '',
+    phone: local.phone || '',
+    location: local.location || groundedLocation,
+    headline: groundedHeadline,
+    professional_title: groundedHeadline,
+    education_level: isGroundedInText(aiAnalysis.education_level, source)
+      ? aiAnalysis.education_level : local.education_level || '',
+    experience_level: isGroundedInText(aiAnalysis.experienceLevel || aiAnalysis.experience_level, source)
+      ? aiAnalysis.experienceLevel || aiAnalysis.experience_level : local.experience_level || '',
+    skills,
+    education,
+    experience,
+    certifications,
+    languages,
+    yearsOfExperience: local.yearsOfExperience,
+    experience_level: local.experience_level,
+    rawText: source,
+    is_cv: aiAnalysis.is_cv === true || local.is_cv,
+  });
+}
+
 async function classifyAndExtract(text) {
   const local = localParse(text);
-  if (!local.is_cv) return { ...local, ai_provider: 'fallback_parser', is_fallback: true };
-  const providers = [];
-  if (process.env.OPENAI_API_KEY) providers.push(['openai', analyzeWithOpenAI]);
-  if (process.env.GEMINI_API_KEY) providers.push(['gemini', analyzeWithGemini]);
-  for (const [provider, analyzer] of providers) {
+  if (process.env.GEMINI_API_KEY) {
     try {
-      const analysis = await analyzer(text);
-      return cleanAnalysis({ ...analysis, rawText: text, is_cv: analysis.is_cv === true || local.is_cv, ai_provider: provider, is_fallback: false });
+      let timeout;
+      const analysis = await Promise.race([
+        analyzeWithGemini(text),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Gemini CV analysis timed out')), AI_ANALYSIS_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timeout));
+      return {
+        ...mergeGroundedAnalysis(local, analysis, text),
+        ai_provider: 'gemini',
+        is_fallback: false,
+      };
     } catch (error) {
-      console.error(`${provider} CV analysis failed; trying fallback:`, error.message);
+      console.warn('Gemini CV extraction failed; using deterministic local extraction:', error.message);
     }
   }
   return { ...local, ai_provider: 'fallback_parser', is_fallback: true };
 }
 
-module.exports = { extractText, classifyAndExtract, calculateScores, calculateRealJobMatch, calculateJobMatches, buildJobMatchBreakdown, validateCandidateProfile, validateCvContent, CV_CONTENT_ERROR, localParse };
+module.exports = { extractText, classifyAndExtract, calculateScores, calculateJobMatches, calculateAtsMatch, validateCvContent, CV_CONTENT_ERROR, localParse };

@@ -1,68 +1,15 @@
-import React from "react";
-import { Menu, ArrowLeft, Globe, Send } from "lucide-react";
 import {
   ArrowRight,
   BriefcaseBusiness,
   Code2,
   Database,
-  Download,
   Gauge,
   Mail,
+  Menu,
   Rocket,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-
-const sectionTitles = {
-  about: {
-    title: "About Me & Overview",
-    titleAm: "ስለ እኔ እና አጠቃላይ ገለጻ",
-    subtitle: "Professional journey, philosophy & engineering values",
-    subtitleAm: "የሙያ ታሪክ፣ ፍልስፍና እና የሶፍትዌር ምህንድስና እሴቶች",
-  },
-  experience: {
-    title: "Career & Experience",
-    titleAm: "የስራ ልምድ እና ጉዞ",
-    subtitle: "Track record of high-impact engineering leadership & delivery",
-    subtitleAm: "በተለያዩ ድርጅቶች ውስጥ የተሰሩ ዋና ዋና ስራዎች",
-  },
-  skills: {
-    title: "Tech Matrix & Competencies",
-    titleAm: "የቴክኖሎጂ ክህሎቶች ማትሪክስ",
-    subtitle: "Core proficiencies across frontend, backend, AI & cloud",
-    subtitleAm: "በተለያዩ የሶፍትዌር ቴክኖሎጂዎች ላይ ያለው ዝርዝር ብቃት",
-  },
-  projects: {
-    title: "Featured Projects & Case Studies",
-    titleAm: "የተመረጡ ፕሮጀክቶች እና ስራዎች",
-    subtitle: "Production software architecture and live demonstrations",
-    subtitleAm: "የቀጥታ ማሳያዎች እና ዝርዝር የፕሮጀክት መረጃዎች",
-  },
-  services: {
-    title: "Services & Solutions",
-    titleAm: "አገልግሎቶች እና መፍትሄዎች",
-    subtitle: "Custom engineering, responsive UX & AI automation capabilities",
-    subtitleAm: "የድር ጣቢያ ልማት፣ የሞባይል ተስማሚ ዲዛይን እና የኤአይ ስራዎች",
-  },
-  jobs: {
-    title: "Find Jobs & Vacancies",
-    titleAm: "ስራዎችን ፈልግ እና ክፍት የስራ መደቦች",
-    subtitle: "Discover your next career role with multi-sector filters and instant applications",
-    subtitleAm: "በዘርፍ፣ በደመወዝ፣ በልምድ ደረጃ እና በስራ ሁኔታ የተጣሩ ክፍት የስራ እድሎች",
-  },
-  prompts: {
-    title: "Prompt Studio & Templates",
-    titleAm: "የፕሮምፕት ማመንጫ እና ቅጾች",
-    subtitle: "Ready-to-use production prompts to generate responsive applications",
-    subtitleAm: "ተመሳሳይ መተግበሪያዎችን ለመገንባት የሚያግዙ ዝግጁ የፕሮምፕት ቅጾች",
-  },
-  contact: {
-    title: "Contact & Collaboration",
-    titleAm: "አግኙኝ እና የስራ ግንኙነት",
-    subtitle: "Let’s discuss your next ambitious product or project",
-    subtitleAm: "ስለ አዳዲስ ስራዎች ወይም ፕሮጀክቶች አብረን እንወያይ",
-  },
-};
 
 const metricCards = [
   { label: "3+ Years Experience", value: "6+", icon: BriefcaseBusiness },
@@ -96,13 +43,7 @@ const competencyCards = [
 ];
 
 export default function Header({
-  currentSection,
-  onSelectSection,
-  lang,
-  onToggleLang,
-  accent,
   onOpenMobileMenu,
-  onOpenResumeModal,
 }) {
   return (
     <header className="sticky top-0 z-30 w-full border-b border-slate-200 bg-white/90 px-4 py-3.5 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-slate-900/90 sm:px-6 lg:px-8">
@@ -136,7 +77,7 @@ export function OverviewView({ onNavigate }) {
         <div className="rounded-[28px] border border-slate-800 bg-slate-900/90 p-6 shadow-2xl shadow-slate-950/60">
           <div className="grid gap-8 lg:grid-cols-[1.35fr_0.75fr]">
             <div className="space-y-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.24em] text-slate-300">
+              <div className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-medium  tracking-[0.24em] text-slate-300">
                 <Sparkles className="h-3.5 w-3.5 text-indigo-300" />
                 Overview
               </div>
@@ -183,7 +124,7 @@ export function OverviewView({ onNavigate }) {
             </div>
 
             <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-5">
-              <p className="text-xs uppercase tracking-[0.22em] text-slate-400">
+              <p className="text-xs  tracking-[0.22em] text-slate-400">
                 Current Focus
               </p>
 
@@ -211,7 +152,7 @@ export function OverviewView({ onNavigate }) {
               </div>
 
               <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-                <p className="text-xs uppercase tracking-[0.22em] text-slate-400">
+                <p className="text-xs  tracking-[0.22em] text-slate-400">
                   Availability
                 </p>
                 <p className="mt-2 text-sm leading-6 text-slate-300">
@@ -241,7 +182,7 @@ export function OverviewView({ onNavigate }) {
         <div className="mt-8">
           <div className="mb-5 flex items-center gap-3">
             <div className="h-px flex-1 bg-slate-800" />
-            <p className="text-xs uppercase tracking-[0.24em] text-slate-500">
+            <p className="text-xs  tracking-[0.24em] text-slate-500">
               Core Competencies
             </p>
             <div className="h-px flex-1 bg-slate-800" />

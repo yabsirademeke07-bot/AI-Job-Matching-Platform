@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { syncGoogleUser } = require('../config/googleAuth');
+const { getGoogleOAuthConfig, isGoogleOAuthConfigured } = require('../config/googleOAuth');
 
 (async () => {
   let createdUser = null;
@@ -34,7 +35,7 @@ const { syncGoogleUser } = require('../config/googleAuth');
     dbClient,
     profile: {
       id: 'google-123',
-      emails: [{ value: 'hello@example.com' }],
+      emails: [{ value: 'hello@example.com', verified: true }],
       displayName: 'Hello User',
       photos: [{ value: 'https://avatar.example.com/hello.png' }],
     },
@@ -43,6 +44,30 @@ const { syncGoogleUser } = require('../config/googleAuth');
   assert.equal(result.isNewUser, true);
   assert.equal(result.user.email, 'hello@example.com');
   assert.equal(result.user.auth_provider, 'google');
+
+  await assert.rejects(
+    syncGoogleUser({
+      dbClient,
+      profile: {
+        id: 'google-unverified',
+        emails: [{ value: 'unverified@example.com', verified: false }],
+      },
+    }),
+    /email is not verified/
+  );
+
+  const oauthEnv = {
+    GOOGLE_CLIENT_ID: 'client-id',
+    GOOGLE_CLIENT_SECRET: 'real-secret',
+    GOOGLE_CALLBACK_URL: 'http://localhost:5173/api/auth/google/callback',
+  };
+  assert.equal(isGoogleOAuthConfigured(oauthEnv), true);
+  assert.equal(
+    getGoogleOAuthConfig(oauthEnv).callbackURL,
+    'http://localhost:5173/api/auth/google/callback'
+  );
+  assert.equal(isGoogleOAuthConfigured({ ...oauthEnv, GOOGLE_CLIENT_SECRET: 'PASTE_YOUR_CLIENT_SECRET_HERE' }), false);
+
   console.log('googleAuth test passed');
 })().catch((error) => {
   console.error(error);

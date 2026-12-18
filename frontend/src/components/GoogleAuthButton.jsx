@@ -1,16 +1,13 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { getGoogleAuthUrl } from '../utils/googleAuth';
 
-export const GoogleAuthButton = ({ label = 'Continue with Google' }) => {
+const GoogleAuthButton = ({ label = 'Continue with Google', loginHint = '', className = '' }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   const handleGoogleAuth = () => {
     setIsLoading(true);
-    const configuredUrl = import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || '';
-    const backendUrl = configuredUrl.replace(/\/$/, '');
-    window.location.href = backendUrl.endsWith('/api')
-      ? `${backendUrl}/auth/google`
-      : `${backendUrl}/api/auth/google`;
+    window.location.href = getGoogleAuthUrl(loginHint);
   };
 
   return (
@@ -18,7 +15,7 @@ export const GoogleAuthButton = ({ label = 'Continue with Google' }) => {
       type="button"
       disabled={isLoading}
       onClick={handleGoogleAuth}
-      className="w-full h-12 bg-white hover:bg-[#f8f9fa] active:bg-[#f1f3f4] border border-[#dadce0] rounded-lg text-[#3c4043] text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 select-none"
+      className={`w-full h-12 bg-white hover:bg-[#f8f9fa] active:bg-[#f1f3f4] border border-[#dadce0] rounded-lg text-[#3c4043] text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 select-none ${className}`}
     >
       {isLoading ? (
         <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
@@ -30,7 +27,7 @@ export const GoogleAuthButton = ({ label = 'Continue with Google' }) => {
           <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
         </svg>
       )}
-      <span>{isLoading ? 'እየተገናኘ ነው...' : label}</span>
+      <span>{isLoading ? 'Connecting...' : label}</span>
     </button>
   );
 };

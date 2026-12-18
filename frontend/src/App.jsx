@@ -1,9 +1,16 @@
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { Globe2 } from 'lucide-react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
+import API from './services/api';
+import { resolveUserRole } from './utils/authSession';
 
 // Layout Components
 import Navbar from './components/navbar';
 import Footer from './components/Footer';
+import LanguageSwitcher from './components/LanguageSwitcher';
+import AdminAccessRoute from './components/AdminAccessRoute';
 
 // Auth Components & Pages
 import Login from './pages/login';
@@ -27,7 +34,7 @@ import Home from './pages/home/Home';
 import About from './pages/about';
 import Contact from './pages/contact';
 import ExploreJobs from './pages/ExploreJobs';
-import JobDetailsPage from './pages/JobDetails';
+import JobDetailsPage from './pages/Jobdetails';
 import ApplyJob from './pages/ApplyJob';
 import Companies from './pages/Companies';
 import CompanyCommunity from './pages/CompanyCommunity';
@@ -47,6 +54,7 @@ import EditProfile from './pages/EditProfile';
 import CertificatePreview from './pages/CertificatePreview';
 import MyApplications from './pages/MyApplications';
 import ApplicationDetails from './pages/ApplicationDetails';
+import ApplicationSubmit from './pages/ApplicationSubmit';
 import InterviewDetails from './pages/InterviewDetails';
 import SeekerModulePage from './pages/SeekerModulePage';
 import SeekerDocumentation from './pages/Seekerdocumentation';
@@ -59,7 +67,6 @@ import CvCheck from './pages/Cvcheck';
 
 // Admin Pages
 import AdminDashboard from './pages/AdminDashboard';
-import AdminApproval from './pages/AdminApproval';
 
 // Shared Pages
 import Communication from './pages/communication';
@@ -67,21 +74,212 @@ import SeekerPageLayout from './components/SeekerPageLayout';
 
 const withSeekerSidebar = (page) => <SeekerPageLayout>{page}</SeekerPageLayout>;
 
+function TelegramLandingRoute() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { setSession, isAuthenticated, user } = useAuth();
+  const searchParams = new URLSearchParams(location.search);
+  const tab = searchParams.get('tab');
+  const view = searchParams.get('view');
+  const telegramStartParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param
+    || searchParams.get('tgWebAppStartParam')
+    || '';
+  const telegramJobId = telegramStartParam.match(/^job_(\d+)$/)?.[1];
+  const jobId = searchParams.get('jobId') || telegramJobId;
+  const authToken = searchParams.get('auth_token');
+  const adminAction = searchParams.get('admin_action');
+  const processedToken = useRef('');
+  const [ssoPending, setSsoPending] = useState(Boolean(authToken));
+  const adminDestination = adminAction === 'post-job'
+    ? '/admin/jobs?intent=post'
+    : adminAction === 'application-stats'
+      ? '/admin/applications'
+      : '/admin/dashboard';
+
+  useEffect(() => {
+    if (!authToken || processedToken.current === authToken) return;
+    processedToken.current = authToken;
+
+    const cleanParams = new URLSearchParams(location.search);
+    cleanParams.delete('auth_token');
+    navigate({ pathname: '/', search: cleanParams.toString() ? `?${cleanParams.toString()}` : '' }, { replace: true });
+
+    API.post('/auth/telegram-sso/exchange', { token: authToken })
+      .then(({ data }) => {
+        if (!data?.token || !data?.user) throw new Error('Admin sign-in response was incomplete.');
+        setSession({ token: data.token, user: data.user });
+        navigate(data.redirect_to === '/admin/dashboard' ? adminDestination : '/admin/dashboard', { replace: true });
+      })
+      .catch((error) => {
+        console.error('Telegram admin sign-in failed:', error.response?.data?.message || error.message);
+        setSsoPending(false);
+        navigate('/login?error=telegram_admin_auth_failed', { replace: true });
+      });
+  }, [adminDestination, authToken, location.search, navigate, setSession]);
+
+  if (authToken || ssoPending) {
+    return <div className="flex min-h-screen items-center justify-center text-sm font-semibold text-slate-600">Signing in to the admin workspace...</div>;
+  }
+
+  const destination = (view === 'miniapp' || telegramJobId)
+    ? jobId ? `/job-details/${encodeURIComponent(jobId)}` : '/explore-jobs'
+    : tab === 'explore'
+    ? jobId ? `/job-details/${encodeURIComponent(jobId)}` : '/explore-jobs'
+    : tab === 'matrix'
+      ? '/employer/dashboard'
+    : tab === 'admin' && ['admin', 'super_admin'].includes(resolveUserRole(user))
+      ? adminDestination
+    : {
+      applications: '/applications',
+      admin: '/admin/dashboard',
+      seeker: '/seeker/dashboard',
+    }[tab];
+
+  if (!destination || (tab === 'admin' && (!isAuthenticated || !['admin', 'super_admin'].includes(resolveUserRole(user))))) {
+    return <Home />;
+  }
+  const params = new URLSearchParams(location.search);
+  params.delete('tab');
+  if (view === 'miniapp' || telegramJobId) params.set('view', 'miniapp');
+  if (telegramJobId) params.set('jobId', telegramJobId);
+  if (tab === 'matrix') params.set('view', 'applications');
+  const search = params.toString();
+  return <Navigate to={`${destination}${search ? `?${search}` : ''}`} replace />;
+}
+
 function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname === '/admin-dashboard';
+  const isTelegramMiniApp = new URLSearchParams(location.search).get('view') === 'miniapp';
+  const isStandaloneApplicationRoute = /^\/applications\/[^/]+(?:\/review)?\/?$/.test(location.pathname);
+  const isHomePage = location.pathname === '/';
+  const seekerWorkspacePaths = [
+    '/seeker',
+    '/personal-info',
+    '/personalInfo',
+    '/ai-career-matches',
+    '/ai-matching',
+    '/upload-cv',
+    '/cv-upload',
+    '/onboarding/seeker',
+    '/cv-builder',
+    '/update-cv',
+    '/seeker-dashboard',
+    '/dashboard',
+    '/ai-matches',
+    '/saved-jobs',
+    '/notifications',
+    '/settings',
+    '/seekerDashboard',
+    '/resume',
+    '/profile',
+    '/applications',
+    '/my-applications',
+    '/interviews',
+    '/match-results',
+    '/match-score-details',
+    '/career-path',
+    '/CvAnalysis',
+    '/cv-analysis',
+    '/cv-extraction',
+    '/seeker-docs',
+    '/chat',
+  ];
+  const isSeekerWorkspaceRoute = seekerWorkspacePaths.some((path) =>
+    location.pathname === path || location.pathname.startsWith(`${path}/`),
+  );
+  const seekerDashboardPaths = [
+    '/dashboard',
+    '/seeker-dashboard',
+    '/seekerDashboard',
+    '/seeker/dashboard',
+    '/seeker/profile',
+    '/ai-career-matches',
+    '/ai-matching',
+    '/cv-builder',
+    '/update-cv',
+    '/ai-matches',
+    '/saved-jobs',
+    '/notifications',
+    '/settings',
+    '/resume',
+    '/profile',
+    '/applications',
+    '/my-applications',
+    '/interviews',
+    '/match-results',
+    '/match-score-details',
+    '/career-path',
+    '/CvAnalysis',
+    '/cv-analysis',
+    '/cv-extraction',
+    '/seeker-docs',
+    '/chat',
+  ];
+  const isSeekerDashboardRoute = location.pathname !== '/profile-completion'
+    && seekerDashboardPaths.some((path) =>
+      location.pathname === path || location.pathname.startsWith(`${path}/`),
+    );
+  const isSeekerDashboardShellRoute = [
+    '/dashboard',
+    '/seeker-dashboard',
+    '/seekerDashboard',
+    '/seeker/dashboard',
+  ].includes(location.pathname);
+  const employerOnboardingPaths = [
+    '/employer-info',
+    '/employee-info',
+    '/employee-profile-completion',
+    '/employer-profile',
+    '/employer/onboarding',
+    '/onboarding/employer',
+  ];
+  const isEmployerDashboardRoute = (
+    location.pathname === '/employer-dashboard'
+    || (location.pathname.startsWith('/employer') && !employerOnboardingPaths.includes(location.pathname))
+  );
+  const isEmployerWorkspaceRoute = !location.pathname.includes('/post-job')
+    && !location.pathname.endsWith('/jobs/new')
+    && (
+      location.pathname === '/employer-dashboard'
+      || location.pathname === '/employer/dashboard'
+      || location.pathname === '/employer/ai-matching'
+      || location.pathname === '/employer/candidates'
+      || location.pathname === '/employer/jobs'
+      || /^\/employer\/jobs\/[^/]+(?:\/applicants)?$/.test(location.pathname)
+      || location.pathname === '/employer/applications'
+      || location.pathname === '/employer/messages'
+    );
+  const isDashboardRoute = isAdminRoute || isSeekerDashboardRoute || isEmployerDashboardRoute;
+  const usesRolePortalTypography = isAdminRoute
+    || location.pathname.startsWith('/employer')
+    || location.pathname.startsWith('/employee')
+    || isSeekerWorkspaceRoute;
   const continueFromProfile = (profile) => navigate('/ai-career-matches', { replace: true, state: { profile } });
+  const showPublicChrome = !isDashboardRoute && !isStandaloneApplicationRoute && !isTelegramMiniApp;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
-      {!isAdminRoute && <Navbar />}
-      <main className="flex-1 w-full">
+    <div className={`min-h-screen min-w-0 flex flex-col overflow-x-clip bg-slate-50 text-slate-900 font-sans ${usesRolePortalTypography ? 'role-portal-typography' : ''}`}>
+      {showPublicChrome && <Navbar />}
+      {isDashboardRoute && !isAdminRoute && !isEmployerWorkspaceRoute && !isSeekerDashboardShellRoute && (
+        <div className="flex min-h-14 shrink-0 items-center justify-end border-b border-slate-200 bg-white px-4 py-2 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            <button type="button" onClick={() => navigate('/')} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:text-blue-700">
+              <Globe2 className="h-4 w-4" />
+              <span>{t('Go to Site')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+      <main className={`min-w-0 flex-1 w-full ${showPublicChrome && !isHomePage ? 'pt-20 sm:pt-24' : ''}`}>
         <Routes>
           {/* ========================================== */}
           {/* 1. PUBLIC ROUTES                           */}
           {/* ========================================== */}
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={<TelegramLandingRoute />} />
           <Route path="/jobs" element={<ExploreJobs />} />
           <Route path="/explore-jobs" element={<ExploreJobs />} />
 
@@ -130,7 +328,7 @@ function AppLayout() {
           {/* 3. JOB SEEKER / EMPLOYEE PROTECTED ROUTES  */}
           {/* ========================================== */}
 
-          {/* አዲስ የተጨመሩት የ Employee Routes */}
+          {/* Employee routes */}
           <Route
             path="/employee-info"
             element={
@@ -148,6 +346,7 @@ function AppLayout() {
             }
           />
           <Route path="/employer/onboarding" element={<ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}><CompanyInfo /></ProtectedRoute>} />
+          <Route path="/onboarding/employer" element={<ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}><CompanyInfo /></ProtectedRoute>} />
           <Route
             path="/employee-profile-completion"
             element={
@@ -157,12 +356,13 @@ function AppLayout() {
             }
           />
 
-          {/* ነባር የ Seeker Routes */}
+          {/* Seeker routes */}
           {/* Legacy Personal Information URLs now continue through the CV step. */}
           <Route path="/personal-info" element={<Navigate to="/seeker/personal-info" replace />} />
           <Route path="/personalInfo" element={<Navigate to="/seeker/personal-info" replace />} />
           <Route path="/seeker/personal-info" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><Profile onContinue={continueFromProfile} /></ProtectedRoute>} />
           <Route path="/ai-career-matches" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><AICareerMatches /></ProtectedRoute>} />
+          <Route path="/ai-matching" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><AICareerMatches /></ProtectedRoute>} />
           <Route
             path="/upload-cv"
             element={
@@ -181,6 +381,7 @@ function AppLayout() {
           />
           <Route path="/seeker/upload-cv" element={<Navigate to="/seeker/cv-upload" replace />} />
           <Route path="/seeker/cv-upload" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><CvUploadScreen /></ProtectedRoute>} />
+          <Route path="/onboarding/seeker" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><CvUploadScreen /></ProtectedRoute>} />
           <Route
             path="/cv-builder"
             element={
@@ -241,7 +442,9 @@ function AppLayout() {
           <Route path="/profile/edit" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}>{withSeekerSidebar(<EditProfile />)}</ProtectedRoute>} />
           <Route path="/profile/certificates/:id" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}>{withSeekerSidebar(<CertificatePreview />)}</ProtectedRoute>} />
           <Route path="/applications" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}>{withSeekerSidebar(<MyApplications />)}</ProtectedRoute>} />
-          <Route path="/applications/:id" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}>{withSeekerSidebar(<ApplicationDetails />)}</ProtectedRoute>} />
+          <Route path="/my-applications" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}>{withSeekerSidebar(<MyApplications />)}</ProtectedRoute>} />
+          <Route path="/applications/:id/review" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><ApplicationSubmit /></ProtectedRoute>} />
+          <Route path="/applications/:id" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><ApplicationDetails /></ProtectedRoute>} />
           <Route path="/interviews/:id" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}>{withSeekerSidebar(<InterviewDetails />)}</ProtectedRoute>} />
           <Route
             path="/match-results"
@@ -269,6 +472,7 @@ function AppLayout() {
           />
           <Route path="/CvAnalysis" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><CvAnalysis /></ProtectedRoute>} />
           <Route path="/cv-analysis" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><CvAnalysis /></ProtectedRoute>} />
+          <Route path="/cv-extraction" element={<ProtectedRoute allowedRoles={["job_seeker", "seeker", "jobseeker", "user", "employee"]}><CvAnalysis /></ProtectedRoute>} />
           <Route
             path="/seeker-docs"
             element={
@@ -299,6 +503,14 @@ function AppLayout() {
           />
           <Route
             path="/employer/dashboard"
+            element={
+              <ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}>
+                <EmployerWorkspace />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/employer/ai-matching"
             element={
               <ProtectedRoute allowedRoles={["employer", "company", "recruiter"]}>
                 <EmployerWorkspace />
@@ -390,25 +602,27 @@ function AppLayout() {
           {/* ========================================== */}
           {/* 5. ADMIN PROTECTED ROUTES                  */}
           {/* ========================================== */}
-          <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/users" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/employers" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/jobs" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/applications" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/ai-matching" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/analytics" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/activity-log" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/reports" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/notifications" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin/settings" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><AdminDashboard /></ProtectedRoute>} />
-          <Route path="/admin-dashboard" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><Navigate to="/admin/dashboard" replace /></ProtectedRoute>} />
-          <Route path="/admin/desk" element={<ProtectedRoute allowedRoles={["admin", "super_admin"]}><Navigate to="/admin/dashboard" replace /></ProtectedRoute>} />
+          <Route path="/admin" element={<AdminAccessRoute><Navigate to="/admin/dashboard" replace /></AdminAccessRoute>} />
+          <Route path="/admin/dashboard" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/users" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/employers" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/jobs" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/applications" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/ai-matching" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/analytics" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/activity-log" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/reports" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/messages" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/notifications" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin/settings" element={<AdminAccessRoute><AdminDashboard /></AdminAccessRoute>} />
+          <Route path="/admin-dashboard" element={<AdminAccessRoute><Navigate to="/admin/dashboard" replace /></AdminAccessRoute>} />
+          <Route path="/admin/desk" element={<AdminAccessRoute><Navigate to="/admin/dashboard" replace /></AdminAccessRoute>} />
           <Route
             path="/admin-approval"
             element={
-              <ProtectedRoute allowedRoles={["admin"]}>
-                <AdminApproval />
-              </ProtectedRoute>
+              <AdminAccessRoute>
+                <Navigate to="/admin/jobs?status=pending" replace />
+              </AdminAccessRoute>
             }
           />
 
@@ -454,7 +668,7 @@ function AppLayout() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
-      {!isAdminRoute && <Footer />}
+      {showPublicChrome && <Footer />}
     </div>
   );
 }
@@ -462,9 +676,11 @@ function AppLayout() {
 function App() {
   return (
     <AuthProvider>
-      <Router>
-        <AppLayout />
-      </Router>
+      <LanguageProvider>
+        <Router>
+          <AppLayout />
+        </Router>
+      </LanguageProvider>
     </AuthProvider>
   );
 }

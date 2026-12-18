@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Building2, Save, Upload } from 'lucide-react';
 
@@ -38,15 +38,27 @@ const EmployerProfile = () => {
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
   const [toast, setToast] = useState({ show: false, message: '', type: 'error' });
+  const validationTimerRef = useRef(null);
 
   const triggerValidationAlert = (message, newErrors) => {
     setErrors(newErrors);
     setToast({ show: true, message, type: 'error' });
-    window.setTimeout(() => {
+    if (validationTimerRef.current) window.clearTimeout(validationTimerRef.current);
+    validationTimerRef.current = window.setTimeout(() => {
       setErrors({});
       setToast((previous) => ({ ...previous, show: false }));
+      validationTimerRef.current = null;
     }, 10000);
   };
+  const dismissValidationAlert = () => {
+    if (validationTimerRef.current) window.clearTimeout(validationTimerRef.current);
+    validationTimerRef.current = null;
+    setToast((previous) => ({ ...previous, show: false }));
+  };
+
+  useEffect(() => () => {
+    if (validationTimerRef.current) window.clearTimeout(validationTimerRef.current);
+  }, []);
 
   useEffect(() => {
     const loadProfile = async () => {
@@ -181,7 +193,7 @@ const EmployerProfile = () => {
               <span className="text-lg">{toast.type === 'error' ? '⚠️' : '✓'}</span>
               <p className="text-xs font-semibold sm:text-sm">{toast.message}</p>
             </div>
-            <button type="button" onClick={() => setToast((previous) => ({ ...previous, show: false }))} className="text-xs font-bold text-white/80 hover:text-white" aria-label="Dismiss notification">✕</button>
+            <button type="button" onClick={dismissValidationAlert} className="text-xs font-bold text-white/80 hover:text-white" aria-label="Dismiss notification">✕</button>
           </div>
           <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/20"><div className="h-full w-full bg-white" style={{ animation: 'toastCountdown 10000ms linear forwards', transformOrigin: 'left center' }} /></div>
         </div>
@@ -191,7 +203,7 @@ const EmployerProfile = () => {
           <div className="flex items-center gap-3">
             <Building2 className="h-10 w-10 text-blue-600" />
             <div>
-              <p className="text-sm font-bold uppercase tracking-wider text-blue-600">Employer Profile Setup</p>
+              <p className="text-sm font-bold  tracking-wider text-blue-600">Employer Profile Setup</p>
               <h1 className="text-4xl font-bold text-slate-900">Complete Your Company Profile</h1>
               <p className="mt-2 text-base text-slate-500">Add detailed information candidates should know about your company.</p>
             </div>

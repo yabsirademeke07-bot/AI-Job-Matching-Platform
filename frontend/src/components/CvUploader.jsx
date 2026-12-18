@@ -10,8 +10,7 @@ const CvUploader = ({
   isParsing: externalIsParsing,
   setIsParsing: externalSetIsParsing,
   parsedAnalysis: externalParsedAnalysis,
-  onNext,
-  onSkip
+  onNext
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -109,6 +108,7 @@ const CvUploader = ({
 
     const uploadData = new FormData();
     uploadData.append('cv', file);
+    if (applicationJobId) uploadData.append('jobId', applicationJobId);
     setIsParsing(true);
     let analyzedData;
     try {
@@ -119,20 +119,41 @@ const CvUploader = ({
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || 'Unable to analyze CV');
-      analyzedData = result.data;
+      const profile = result.data || result.profile;
+      const hasExtractedDetails = profile && (
+        profile.fullName || profile.full_name || profile.name ||
+        profile.email || profile.phone || profile.headline ||
+        profile.professional_title || profile.skills?.length ||
+        profile.education?.length || profile.experience?.length
+      );
+      if (!result.success || !hasExtractedDetails || result.is_cv === false || profile.is_cv === false) {
+        throw new Error(result.message || 'CV analysis response was incomplete.');
+      }
+      analyzedData = {
+        ...profile,
+        atsScore: profile.atsScore ?? result.atsScore,
+      };
       if (analyzedData?.id) localStorage.setItem('lastAnalyzedCvId', String(analyzedData.id));
-    } catch {
-      setContinueError('Unable to save your CV. Please try again.');
+    } catch (uploadError) {
+      setContinueError(uploadError.message || 'Unable to save your CV. Please try again.');
       setIsParsing(false);
       return;
     }
 
     saveResumeToStorage(file);
     const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
-    const updatedUser = { ...currentUser, onboardingCvUploaded: true, cv_status: 'uploaded', cvSkipped: false, onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile' };
+    const updatedUser = { ...currentUser, onboardingCvUploaded: true, cv_status: 'uploaded', onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile' };
     if (analyzedData) {
       const activeProfile = { ...analyzedData, verified: true, skills: analyzedData.skills || [], education: analyzedData.education || [], experience: analyzedData.experience || [] };
       localStorage.setItem('activeSeekerProfile', JSON.stringify(activeProfile));
+      sessionStorage.setItem('extracted_cv_data', JSON.stringify(analyzedData));
+      sessionStorage.setItem('candidate_profile', JSON.stringify(analyzedData));
+      const matchScore = analyzedData.matchScore ?? analyzedData.atsScore;
+      if (matchScore !== null && matchScore !== undefined && matchScore !== '' && Number.isFinite(Number(matchScore))) {
+        sessionStorage.setItem('ats_score', String(matchScore));
+      } else {
+        sessionStorage.removeItem('ats_score');
+      }
     }
     localStorage.setItem('user', JSON.stringify(updatedUser));
     localStorage.setItem('currentUser', JSON.stringify(updatedUser));
@@ -225,7 +246,7 @@ const CvUploader = ({
           <div className="space-y-6">
             {hasExistingCv && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">Your Current Resume</p>
+                <p className="text-xs font-bold  tracking-[0.2em] text-slate-500">Your Current Resume</p>
                 <div className="mt-3 flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand-deep)]">
                     <FileText className="h-5 w-5" />
@@ -290,14 +311,6 @@ const CvUploader = ({
 
             <div className="flex flex-col items-center justify-between gap-4 border-t border-slate-100 pt-6 sm:flex-row">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-500"><ShieldCheck className="h-4 w-4 text-emerald-600" /> Your CV stays private and secure</div>
-              <button
-                type="button"
-                onClick={onSkip || (() => navigate('/profile'))}
-                disabled={isParsing}
-                className="rounded-xl border border-slate-300 px-5 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Skip for Now / ለጊዜው እለፈው
-              </button>
               <button
                 type="button"
                 onClick={handleContinue}

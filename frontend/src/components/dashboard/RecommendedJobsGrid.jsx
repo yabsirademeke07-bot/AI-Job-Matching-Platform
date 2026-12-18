@@ -5,7 +5,7 @@ export default function RecommendedJobsGrid({ jobs, onViewDetails, isLoading, er
     <section aria-labelledby="recommended-jobs-heading">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-[var(--brand-deep)]">Worth exploring</p>
+          <p className="text-xs font-bold  tracking-wider text-[var(--brand-deep)]">Worth exploring</p>
           <h2 id="recommended-jobs-heading" className="mt-1 text-xl font-black text-slate-900">Recommended jobs</h2>
         </div>
         <BriefcaseBusiness className="h-6 w-6 text-[var(--brand-primary)]" />

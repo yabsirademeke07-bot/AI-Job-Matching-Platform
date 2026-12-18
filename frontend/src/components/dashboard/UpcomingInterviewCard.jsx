@@ -25,7 +25,7 @@ export default function UpcomingInterviewCard({ interview, onViewDetails, isLoad
         <div className="rounded-xl bg-[var(--brand-soft)] p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-[var(--brand-deep)]">{interview.date}</p>
+              <p className="text-xs font-bold  tracking-wide text-[var(--brand-deep)]">{interview.date}</p>
               <h3 className="mt-1 text-lg font-black text-slate-900">{interview.jobTitle}</h3>
               <p className="text-sm font-semibold text-slate-600">{interview.company}</p>
             </div>

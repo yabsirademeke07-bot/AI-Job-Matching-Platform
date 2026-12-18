@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { SlidersHorizontal, Loader2, Sparkles, CheckCircle2 } from 'lucide-react';
+import { SlidersHorizontal, Loader2, Sparkles, CheckCircle2, X } from 'lucide-react';
 import JobSearchBar from '../components/jobs/JobSearchBar';
 import JobFilters from '../components/jobs/JobFilters';
 import FilterDrawerModal from '../components/jobs/FilterDrawerModal';
@@ -24,16 +24,25 @@ export default function FindJobs() {
   const [jobs, setJobs] = useState([]);
   const [savedJobs, setSavedJobs] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
-    setSavedJobs(getSavedJobsState());
-  }, []);
+    let active = true;
+    if (!isAuthenticated) {
+      setSavedJobs([]);
+      return () => { active = false; };
+    }
+    getSavedJobsState()
+      .then((saved) => active && setSavedJobs(saved))
+      .catch((error) => active && setLoadError(error.response?.data?.message || 'Unable to load saved jobs.'));
+    return () => { active = false; };
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(''), 2400);
+    const timer = window.setTimeout(() => setToast(''), 10000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -49,6 +58,7 @@ export default function FindJobs() {
 
   const runSearch = async (nextQuery = query, nextFilters = filters) => {
     setIsLoading(true);
+    setLoadError('');
     try {
       const result = await searchJobs({
         q: nextQuery,
@@ -61,6 +71,7 @@ export default function FindJobs() {
     } catch (error) {
       console.error('Failed to load jobs', error);
       setJobs([]);
+      setLoadError(error.response?.data?.message || 'Unable to load jobs. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -110,9 +121,10 @@ export default function FindJobs() {
   return (
     <div className="jobs-page min-h-screen bg-slate-50 px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
+        {loadError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{loadError}</p>}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-600">Find jobs</p>
+            <p className="text-xs font-bold  tracking-[0.14em] text-blue-600">Find jobs</p>
             <h1 className="mt-1 text-3xl font-black text-slate-900">Explore opportunities</h1>
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
@@ -196,7 +208,10 @@ export default function FindJobs() {
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-xl">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-            {toast}
+            <span className="flex-1">{toast}</span>
+            <button type="button" onClick={() => setToast('')} aria-label="Dismiss notification" className="text-slate-300 hover:text-white">
+              <X className="h-4 w-4" />
+            </button>
           </div>
         )}
       </div>
