@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../hooks/useToast.js';
 import { scrollToFeedback } from '../../utils/scrollHelper.js';
@@ -10,23 +8,6 @@ import PhoneInputWithCountry from '../common/PhoneInputWithCountry.jsx';
 import { getPhoneParts, phoneCountries } from '../common/phoneCountries.js';
 
 const hiringVolumeOptions = ['1-5 Hires', '6-20 Hires', '20+ Scaled Hiring', 'Continuous Talent Pool'];
-const tradeLicenseKeywords = [
-  'ንግድ ፈቃድ',
-  'የንግድ',
-  'ንግድ',
-  'trade license',
-  'commercial registration',
-  'ministry of trade',
-  'የንግድ ሚኒስቴር',
-  'tin',
-  'taxpayer',
-  'revenue',
-  'certificate of registration',
-  'business license',
-  'fdre',
-  'federal democratic republic',
-];
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 const companySizeOptions = ['1-10', '11-50', '51-200', '201-500', '500+'];
 const industryOptions = [
   'Agriculture',
@@ -94,8 +75,8 @@ const isRejectedTin = (value) => {
   )));
 };
 
-const inputClass = 'h-14 w-full rounded-2xl border border-slate-300 bg-white px-5 py-3.5 pr-12 text-base font-normal text-slate-900 placeholder:text-sm placeholder:font-normal placeholder:text-slate-400 shadow-xs outline-none transition-all hover:border-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
-const labelClass = 'mb-3.5 block font-sans text-[18px] font-semibold tracking-tight text-slate-900';
+const inputClass = 'h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-normal text-slate-800 placeholder:text-slate-400 shadow-none outline-none transition-colors hover:border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20';
+const labelClass = 'mb-1.5 block font-sans text-xs font-semibold text-slate-700 sm:text-sm';
 
 const formatFileSize = (bytes) => {
   const size = Number(bytes || 0);
@@ -142,6 +123,9 @@ export default function CompanyInfo({ user, onComplete }) {
     trade_license_size_bytes: null,
     trade_license_uploaded_at: null,
     trade_license_official_document: null,
+    verification_status: 'pending',
+    verification_source: '',
+    verification_notes: '',
     tradeLicenseName: '',
     website: '',
     linkedin: '',
@@ -154,7 +138,6 @@ export default function CompanyInfo({ user, onComplete }) {
   const [toast, setToast] = useState({ show: false, message: '', type: 'error' });
   const validationTimerRef = useRef(null);
   const tradeLicenseInputRef = useRef(null);
-  const tradeLicenseScanIdRef = useRef(0);
   const [tradeLicenseScanStatus, setTradeLicenseScanStatus] = useState('idle');
   const [previewDocumentUrl, setPreviewDocumentUrl] = useState('');
   const [previewDocumentError, setPreviewDocumentError] = useState('');
@@ -237,6 +220,9 @@ export default function CompanyInfo({ user, onComplete }) {
           trade_license_size_bytes: profile.trade_license_size_bytes ?? current.trade_license_size_bytes,
           trade_license_uploaded_at: profile.trade_license_uploaded_at || current.trade_license_uploaded_at,
           trade_license_official_document: profile.trade_license_official_document ?? current.trade_license_official_document,
+          verification_status: profile.verification_status || profile.verificationStatus || current.verification_status,
+          verification_source: profile.verification_source || profile.verificationSource || current.verification_source,
+          verification_notes: profile.verification_notes || profile.verificationNotes || current.verification_notes,
           tradeLicenseName: profile.trade_license_name || profile.trade_license_url || profile.tradeLicenseUrl || profile.licenseDocumentUrl || current.tradeLicenseName,
           website: profile.website || current.website,
           linkedin: profile.linkedin || current.linkedin,
@@ -244,10 +230,12 @@ export default function CompanyInfo({ user, onComplete }) {
           hiring_volume: profile.hiring_volume || current.hiring_volume,
           employer_type: profile.employer_type || current.employer_type,
         }));
+        const verificationStatus = String(profile.verification_status || profile.verificationStatus || '').toLowerCase();
         setTradeLicenseScanStatus(
-          profile.trade_license_official_document === true ? 'verified'
-            : profile.trade_license_official_document === false ? 'unverified'
-              : 'idle'
+          ['auto_verified', 'verified'].includes(verificationStatus) ? 'verified'
+            : verificationStatus === 'flagged' ? 'flagged'
+              : verificationStatus === 'tin_checked' ? 'unavailable'
+                : 'idle'
         );
         if (savedPhoneParts) {
           setPhoneCountryId(savedPhoneParts.country.id);
@@ -288,7 +276,7 @@ export default function CompanyInfo({ user, onComplete }) {
     setToast((current) => ({ ...current, show: false }));
   };
 
-  const attachTradeLicense = async (file) => {
+  const attachTradeLicense = (file) => {
     if (!file) return;
     const allowedTypes = {
       '.pdf': 'application/pdf',
@@ -311,8 +299,6 @@ export default function CompanyInfo({ user, onComplete }) {
       setErrors((current) => ({ ...current, tradeLicense: 'Please upload a valid document (PDF, PNG, or JPG between 20KB and 10MB).' }));
       return;
     }
-    const scanId = ++tradeLicenseScanIdRef.current;
-    const isPdf = extension === '.pdf';
     setForm((current) => ({
       ...current,
       trade_license_url: '',
@@ -325,35 +311,7 @@ export default function CompanyInfo({ user, onComplete }) {
     }));
     setErrors((current) => ({ ...current, tradeLicense: '' }));
     setPreviewDocumentError('');
-    if (!isPdf) {
-      setTradeLicenseScanStatus('idle');
-      return;
-    }
-    setTradeLicenseScanStatus('scanning');
-    try {
-      const loadingTask = pdfjsLib.getDocument({ data: await file.arrayBuffer() });
-      const pdf = await loadingTask.promise;
-      try {
-        const pageTexts = await Promise.all(
-          Array.from({ length: pdf.numPages }, async (_, index) => {
-            const page = await pdf.getPage(index + 1);
-            const content = await page.getTextContent();
-            return content.items.map((item) => ('str' in item ? item.str : '')).join(' ');
-          })
-        );
-        const documentText = pageTexts.join(' ').normalize('NFKC').toLowerCase();
-        const isOfficial = tradeLicenseKeywords.some((keyword) => documentText.includes(keyword.toLowerCase()));
-        if (scanId !== tradeLicenseScanIdRef.current) return;
-        setTradeLicenseScanStatus(isOfficial ? 'verified' : 'unverified');
-        setForm((current) => ({ ...current, trade_license_official_document: isOfficial }));
-      } finally {
-        await pdf.destroy();
-      }
-    } catch (scanError) {
-      if (scanId !== tradeLicenseScanIdRef.current) return;
-      console.error('Unable to inspect selected trade-license PDF:', scanError);
-      setTradeLicenseScanStatus('error');
-    }
+    setTradeLicenseScanStatus('idle');
   };
 
   const previewTradeLicense = async () => {
@@ -430,7 +388,11 @@ export default function CompanyInfo({ user, onComplete }) {
       let tradeLicenseSize = form.trade_license_size_bytes;
       let tradeLicenseUploadedAt = form.trade_license_uploaded_at;
       let tradeLicenseOfficialDocument = form.trade_license_official_document;
+      let verificationStatus = data.verificationStatus || form.verification_status;
+      let verificationSource = data.verificationSource || form.verification_source;
+      let verificationNotes = data.verificationNotes || form.verification_notes;
       if (form.tradeLicenseFile) {
+        setTradeLicenseScanStatus('scanning');
         const documentBody = new FormData();
         documentBody.append('document', form.tradeLicenseFile);
         const documentResponse = await fetchWithAuthorization(employerApiUrl('profile/trade-license'), {
@@ -454,12 +416,17 @@ export default function CompanyInfo({ user, onComplete }) {
         tradeLicenseName = documentData.fileName;
         tradeLicenseSize = documentData.fileSize;
         tradeLicenseUploadedAt = documentData.uploadedAt;
-        tradeLicenseOfficialDocument = documentData.textExtracted
-          ? documentData.officialDocument
-          : tradeLicenseOfficialDocument;
-        if (typeof tradeLicenseOfficialDocument === 'boolean') {
-          setTradeLicenseScanStatus(tradeLicenseOfficialDocument ? 'verified' : 'unverified');
-        }
+        tradeLicenseOfficialDocument = documentData.officialDocument ?? null;
+        verificationStatus = documentData.verificationStatus || verificationStatus;
+        verificationSource = documentData.verificationSource || verificationSource;
+        verificationNotes = documentData.verificationNotes || documentData.message || verificationNotes;
+        const normalizedVerificationStatus = String(verificationStatus || '').toLowerCase();
+        setTradeLicenseScanStatus(
+          ['auto_verified', 'verified'].includes(normalizedVerificationStatus) ? 'verified'
+            : normalizedVerificationStatus === 'flagged' ? 'flagged'
+              : normalizedVerificationStatus === 'tin_checked' ? 'unavailable'
+                : 'idle'
+        );
         setForm((current) => ({
           ...current,
           trade_license_url: tradeLicenseUrl,
@@ -467,6 +434,9 @@ export default function CompanyInfo({ user, onComplete }) {
           trade_license_size_bytes: tradeLicenseSize,
           trade_license_uploaded_at: tradeLicenseUploadedAt,
           trade_license_official_document: tradeLicenseOfficialDocument,
+          verification_status: verificationStatus,
+          verification_source: verificationSource,
+          verification_notes: verificationNotes,
           tradeLicenseName,
           tradeLicenseFile: null,
         }));
@@ -480,6 +450,9 @@ export default function CompanyInfo({ user, onComplete }) {
         trade_license_size_bytes: tradeLicenseSize,
         trade_license_uploaded_at: tradeLicenseUploadedAt,
         trade_license_official_document: tradeLicenseOfficialDocument,
+        verification_status: verificationStatus,
+        verification_source: verificationSource,
+        verification_notes: verificationNotes,
         tradeLicenseName,
         tradeLicenseFile: null,
       };
@@ -501,11 +474,12 @@ export default function CompanyInfo({ user, onComplete }) {
         tin_certificate_name: form.tin_certificate_file_name,
       }));
       setForm(savedForm);
-      setSuccess('Company profile saved successfully!');
+      const completionMessage = verificationNotes || data.message || 'Company profile saved successfully!';
+      setSuccess(completionMessage);
       await new Promise((resolve) => setTimeout(resolve, 700));
       if (onComplete) onComplete(savedForm);
-      else navigate('/employer/jobs/new', { replace: true, state: { step: 1, fromOnboarding: true } });
-      showSuccess('Company profile saved successfully.');
+      else navigate('/employer/dashboard', { replace: true });
+      showSuccess(completionMessage);
       scrollToFeedback('top');
     } catch (saveError) {
       setError(saveError.message || 'Unable to save company profile.');
@@ -517,13 +491,13 @@ export default function CompanyInfo({ user, onComplete }) {
   };
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-slate-50/70 py-4 sm:py-8">
-      <div className="mx-auto w-full max-w-5xl px-3 sm:px-4 lg:px-6">
-        <main className="mx-auto my-4 w-full max-w-5xl rounded-2xl border border-slate-200 bg-white p-4 text-left font-sans shadow-sm sm:my-8 sm:p-6 lg:p-10">
+    <div className="employer-profile-readable min-h-screen w-full max-w-full overflow-x-hidden bg-slate-50/70 py-4 sm:py-8">
+      <div className="mx-auto w-full max-w-4xl px-3 sm:px-4">
+        <main className="mx-auto w-full max-w-4xl rounded-xl border border-slate-200/80 bg-white p-6 text-left font-sans shadow-sm sm:p-8">
           <div className="w-full">
-            <header className="mb-8">
+            <header className="mb-6">
               <h2 className="mb-1.5 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">Employer Profile Setup</h2>
-              <p className="mb-8 mt-2 max-w-2xl text-sm font-normal leading-relaxed text-slate-600 sm:text-base">Add the essential information candidates need to understand your organization.</p>
+              <p className="mt-2 max-w-2xl text-sm font-normal leading-relaxed text-slate-600 sm:text-base">Add the essential information candidates need to understand your organization.</p>
             </header>
 
             {toast.show && (
@@ -538,34 +512,30 @@ export default function CompanyInfo({ user, onComplete }) {
 
             {success && <p className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-700" role="status">{success}</p>}
 
-            <form noValidate onSubmit={handleSave} className="space-y-7">
+            <form noValidate onSubmit={handleSave}>
               <section>
-                <div className="my-6 flex justify-center">
-                  <h3 className="inline-flex items-center justify-center rounded-full border border-blue-200/80 bg-blue-50 px-4 py-1.5 text-xs font-bold tracking-wide text-blue-900 shadow-xs sm:text-sm">Organization Details</h3>
-                </div>
-                <div className="grid grid-cols-1 gap-x-4 gap-y-7 md:grid-cols-2 md:gap-x-5">
+                <h3 className="mb-4 text-lg font-bold text-slate-900">Organization Details</h3>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
                   <Field id="industry" label="Sector" select options={industryOptions} value={form.industry} onChange={(value) => update('industry', value)} required error={errors.industry} placeholder="Select Sector..." />
                   <Field id="companySize" label="Company size" select options={companySizeOptions} value={form.company_size} onChange={(value) => update('company_size', value)} required error={errors.company_size} placeholder="Select Company Size..." searchable={false} />
                   <Field id="headquarters" label="Headquarters location" value={form.location} onChange={(value) => update('location', value)} required error={errors.headquarters} placeholder="e.g. Addis Ababa, Bole (Behind Edna Mall)" />
-                  <>
-                    <Field label={<><span>Website</span> <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>} type="url" value={form.website} onChange={(value) => update('website', value)} placeholder="https://example.com" />
+                  <Field label={<><span>Website</span> <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>} type="url" value={form.website} onChange={(value) => update('website', value)} placeholder="https://example.com" />
+                  <div className="md:col-span-2">
                     <Field label={<><span>Social Media</span> <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>} type="url" value={form.linkedin} onChange={(value) => update('linkedin', value)} placeholder="https://linkedin.com/company/..." />
-                  </>
+                  </div>
                 </div>
               </section>
 
-              <section>
-                <div className="my-6 flex justify-center">
-                  <h3 className="inline-flex items-center justify-center rounded-full border border-blue-200/80 bg-blue-50 px-4 py-1.5 text-xs font-bold tracking-wide text-blue-900 shadow-xs sm:text-sm">Representative &amp; Contact</h3>
-                </div>
-                <div className="grid grid-cols-1 gap-x-4 gap-y-7 md:grid-cols-2 md:gap-x-5">
+              <section className="mt-6 border-t border-slate-100 pt-6">
+                <h3 className="mb-4 text-lg font-bold text-slate-900">Representative &amp; Contact</h3>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
                   <Field label="Job Title / Position" value={form.representative_title} onChange={(value) => update('representative_title', value)} placeholder="Enter your role at the company (e.g. HR Manager, CEO)" />
                   <Field label="Work Email" type="email" value={form.work_email} onChange={(value) => update('work_email', value)} placeholder="e.g. hr@company.com or careers@company.com" />
                   <div className="md:col-span-2">
                     <label className={labelClass}>Phone Number</label>
                     <PhoneInputWithCountry
                       id="phone"
-                      className="mt-3.5"
+                      className="employer-profile-phone"
                       countryCode={phoneCountries.find((country) => country.id === phoneCountryId)?.dialCode || phoneCountries[0].dialCode}
                       phoneNumber={phoneNumber}
                       error={Boolean(errors.phone)}
@@ -580,11 +550,9 @@ export default function CompanyInfo({ user, onComplete }) {
                 </div>
               </section>
 
-              <section>
-                <div className="my-6 flex justify-center">
-                  <h3 className="inline-flex items-center justify-center rounded-full border border-blue-200/80 bg-blue-50 px-4 py-1.5 text-xs font-bold tracking-wide text-blue-900 shadow-xs sm:text-sm">Legal &amp; Verification</h3>
-                </div>
-                <div className="grid grid-cols-1 gap-x-4 gap-y-7 md:grid-cols-2 md:gap-x-5">
+              <section className="mt-6 border-t border-slate-100 pt-6">
+                <h3 className="mb-4 text-lg font-bold text-slate-900">Legal &amp; Verification</h3>
+                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
                   <div>
                     <Field
                       id="tinNumber"
@@ -601,7 +569,7 @@ export default function CompanyInfo({ user, onComplete }) {
                       error={tinTouched && isRejectedTin(form.tin_number) ? TIN_ERROR_MESSAGE : ''}
                     />
                   </div>
-                  <div className="md:col-span-2">
+                  <div>
                     <Field
                       id="tradeLicenseNumber"
                       label={<>Trade License Number <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></>}
@@ -627,7 +595,7 @@ export default function CompanyInfo({ user, onComplete }) {
                       }}
                     />
                     {form.tradeLicenseFile || form.trade_license_url || form.trade_license_name ? (
-                      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-none">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="flex min-w-0 items-center gap-3">
                             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-xs font-semibold text-slate-600">
@@ -650,11 +618,19 @@ export default function CompanyInfo({ user, onComplete }) {
                           </div>
                           {tradeLicenseScanStatus === 'verified' ? (
                             <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700">
-                              Verified Trade License Document
+                              Automated Review Passed
                             </span>
-                          ) : tradeLicenseScanStatus === 'unverified' || tradeLicenseScanStatus === 'error' ? null : tradeLicenseScanStatus === 'scanning' ? (
+                          ) : tradeLicenseScanStatus === 'flagged' ? (
+                            <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-800">
+                              Flagged for Admin Review
+                            </span>
+                          ) : tradeLicenseScanStatus === 'unavailable' ? (
+                            <span className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-[11px] font-bold text-sky-700">
+                              TIN Checked
+                            </span>
+                          ) : tradeLicenseScanStatus === 'scanning' ? (
                             <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] font-bold text-blue-700">
-                              Inspecting PDF…
+                              Checking Business Document...
                             </span>
                           ) : (
                             <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-700">
@@ -662,20 +638,19 @@ export default function CompanyInfo({ user, onComplete }) {
                             </span>
                           )}
                         </div>
-                        {tradeLicenseScanStatus === 'verified' && (
-                          <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 font-sans text-sm font-medium leading-relaxed text-emerald-800" role="status">
-                            Official government business registration keywords detected.
+                        {['verified', 'flagged', 'unavailable'].includes(tradeLicenseScanStatus) && (
+                          <p className={`mt-3 rounded-xl border px-3 py-2 font-sans text-sm font-medium leading-relaxed ${tradeLicenseScanStatus === 'flagged' ? 'border-amber-200 bg-amber-50 text-amber-800' : tradeLicenseScanStatus === 'unavailable' ? 'border-sky-200 bg-sky-50 text-sky-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`} role="status">
+                            {form.verification_notes || 'The server completed the available document and TIN checks.'}
                           </p>
                         )}
                         <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3">
-                          <button type="button" onClick={previewTradeLicense} className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50">
+                          <button type="button" onClick={previewTradeLicense} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50">
                             Preview Document
                           </button>
-                          <button type="button" onClick={() => tradeLicenseInputRef.current?.click()} className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50">
+                          <button type="button" onClick={() => tradeLicenseInputRef.current?.click()} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50">
                             Replace
                           </button>
                           <button type="button" onClick={() => {
-                            tradeLicenseScanIdRef.current += 1;
                             setTradeLicenseScanStatus('idle');
                             setForm((current) => ({
                               ...current,
@@ -684,25 +659,23 @@ export default function CompanyInfo({ user, onComplete }) {
                               trade_license_size_bytes: null,
                               trade_license_uploaded_at: null,
                               trade_license_official_document: null,
+                              verification_status: 'tin_checked',
+                              verification_source: 'tin_only',
+                              verification_notes: 'TIN format and uniqueness checks passed. No verification document was uploaded.',
                               tradeLicenseFile: null,
                               tradeLicenseName: '',
                             }));
                             setErrors((current) => ({ ...current, tradeLicense: '' }));
                             setPreviewDocumentUrl('');
                             setPreviewDocumentError('');
-                          }} className="rounded-xl border border-rose-200 bg-white px-2 py-2 text-xs font-bold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50">
+                          }} className="rounded-lg border border-rose-200 bg-white px-2 py-2 text-xs font-bold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-50">
                             Remove
                           </button>
                         </div>
-                        {(tradeLicenseScanStatus === 'unverified' || tradeLicenseScanStatus === 'error') && (
-                          <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600" role="alert">
-                            <span>Invalid license document. Please upload a valid Trade License.</span>
-                          </div>
-                        )}
                         {previewDocumentError && <InlineError message={previewDocumentError} />}
                       </div>
                     ) : (
-                      <label htmlFor="trade-license-file" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); attachTradeLicense(event.dataTransfer.files?.[0]); }} className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-slate-50/70 p-6 transition-all hover:border-blue-400 hover:bg-slate-50 ${errors.tradeLicense ? 'border-rose-400 bg-rose-50/15' : 'border-slate-300'}`}>
+                      <label htmlFor="trade-license-file" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); attachTradeLicense(event.dataTransfer.files?.[0]); }} className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed bg-white p-5 transition-colors hover:border-sky-400 hover:bg-sky-50 ${errors.tradeLicense ? 'border-rose-400 bg-rose-50/15' : 'border-slate-300'}`}>
                         <p className="font-sans text-sm font-medium leading-relaxed text-slate-600">Click to upload or drag &amp; drop your document</p>
                         <p className="mt-2 font-sans text-sm font-medium leading-relaxed text-slate-600">PDF, JPG, or PNG · 20 KB–10 MB · Optional</p>
                       </label>
@@ -712,9 +685,11 @@ export default function CompanyInfo({ user, onComplete }) {
                 </div>
               </section>
 
-              <button type="submit" disabled={isSaving} className="w-full rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
-                {isSaving ? 'Saving...' : 'Save & Continue →'}
-              </button>
+              <div className="mt-6 flex justify-end border-t border-slate-100 pt-6">
+                <button type="submit" disabled={isSaving} className="flex h-11 w-full items-center justify-center rounded-lg bg-sky-600 px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-sky-700 sm:w-auto disabled:cursor-not-allowed disabled:opacity-60">
+                  {isSaving ? 'Saving...' : 'Save & Continue →'}
+                </button>
+              </div>
             </form>
           </div>
         </main>
@@ -756,7 +731,7 @@ function Field({ id, label, value, onChange, type = 'text', select = false, opti
           placeholder={placeholder || `Select ${String(label).toLowerCase()}...`}
           searchable={searchable}
           aria-invalid={Boolean(error)}
-          className={`mt-3.5 ${inputClass} ${errorClass}`}
+          className={`mt-1.5 ${inputClass} ${errorClass}`}
         />
       ) : (
         <input
@@ -770,7 +745,7 @@ function Field({ id, label, value, onChange, type = 'text', select = false, opti
           onChange={(event) => onChange?.(event.target.value)}
           onBlur={onBlur}
           placeholder={placeholder}
-          className={`mt-3.5 ${inputClass} ${errorClass}`}
+          className={`mt-1.5 ${inputClass} ${errorClass}`}
         />
       )}
       {error && <InlineError message={error} />}

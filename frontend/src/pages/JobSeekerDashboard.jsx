@@ -12,6 +12,7 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   Clock3,
+  ExternalLink,
   LogOut,
   Settings,
   X,
@@ -21,6 +22,8 @@ import {
 } from "lucide-react";
 import SeekerTelegramIntegrationCard from "../components/candidate/SeekerTelegramIntegrationCard";
 import SeekerAlertsMenu from "../components/seeker/SeekerAlertsMenu";
+import LanguageSwitcher from "../components/LanguageSwitcher";
+import { useLanguage } from "../context/LanguageContext";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -61,9 +64,11 @@ function useResource(loader) {
 
 export default function JobSeekerDashboard() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const { user, token, setSession, logout } = useAuth();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isSidebarHidden, setIsSidebarHidden] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutSession, setLogoutSession] = useState(null);
   const summary = useResource(useCallback(() => getDashboardSummary(), []));
@@ -160,9 +165,9 @@ export default function JobSeekerDashboard() {
     ["Notifications", "/notifications", Bell],
   ];
   return (
-    <div className="information-page dashboard-canvas min-h-screen overflow-x-hidden bg-[#f8fafc] lg:flex lg:h-screen lg:overflow-hidden">
+    <div className="information-page dashboard-canvas min-h-screen overflow-x-clip bg-[#f8fafc] lg:flex lg:h-screen lg:overflow-hidden">
       {sidebarOpen && <button type="button" aria-label="Close seeker navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" />}
-      <aside className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-64 shrink-0 flex-col overflow-hidden border-r border-slate-200/90 bg-white transition-transform duration-200 lg:h-screen lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
+      <aside className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-64 shrink-0 flex-col overflow-hidden border-r border-slate-200/90 bg-white font-sans transition-transform duration-200 lg:h-screen ${isSidebarHidden ? "lg:-translate-x-full" : "lg:translate-x-0"} ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex min-h-0 flex-1 flex-col p-5">
           <div className="mb-7 shrink-0 border-b border-slate-100 px-2 pb-6 pt-2">
             <div className="flex items-start justify-between gap-3">
@@ -171,42 +176,52 @@ export default function JobSeekerDashboard() {
                   <img src={logoImage} alt="AI Job Matching" className="h-full w-full object-cover" />
                 </div>
                 <div className="min-w-0">
-                  <p className="truncate text-[15px] font-black text-slate-900">Job Seeker Workspace</p>
-                  <p className="mt-0.5 text-[10px] font-bold tracking-[0.18em] text-slate-400">AI Platform</p>
+                  <p className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg">{t("Job Seeker Workspace")}</p>
+                  <p className="mt-0.5 text-xs font-semibold tracking-normal text-slate-500">AI Platform</p>
                 </div>
               </div>
               <button type="button" aria-label="Close seeker navigation" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden">
                 <X className="h-5 w-5" />
               </button>
+              <button type="button" aria-label="Hide seeker sidebar" title="Hide sidebar" onClick={() => setIsSidebarHidden(true)} className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 lg:flex">
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              </button>
             </div>
           </div>
           <nav
-            className="seeker-sidebar-scroll min-h-0 flex-1 space-y-1 overflow-y-scroll"
+            className="seeker-sidebar-scroll min-h-0 flex-1 space-y-1.5 overflow-y-scroll"
             aria-label="Seeker dashboard navigation"
           >
-            {navItems.map(([label, path, Icon]) => (
-              <button
-                key={path}
-                type="button"
-                onClick={() => { navigate(path); setSidebarOpen(false); }}
-                aria-current={location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? "page" : undefined}
-                className={`relative flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[15px] font-bold transition-all ${location.pathname === path || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard"].includes(location.pathname)) ? path === "/dashboard" ? "bg-blue-600 text-white shadow-md shadow-blue-500/25" : "border border-sky-100 bg-sky-50 text-sky-700 shadow-xs" : "text-slate-700 hover:bg-blue-50/60 hover:text-blue-600"}`}
-              >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.8} />
-                <span className="whitespace-nowrap">{label}</span>
-                {path === "/applications" && applicationSummary.total > 0 && (
-                  <span className={`ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold ${location.pathname === path ? "bg-white/20 text-white" : "bg-sky-100 text-sky-700"}`}>
-                    {applicationSummary.total}
-                  </span>
-                )}
-              </button>
-            ))}
+            {navItems.map(([label, path, Icon]) => {
+              const isActive = location.pathname === path
+                || location.pathname.startsWith(`${path}/`)
+                || (path === "/dashboard" && ["/seeker-dashboard", "/seekerDashboard", "/seeker/dashboard"].includes(location.pathname))
+                || (path === "/applications" && (location.pathname === "/my-applications" || location.pathname.startsWith("/my-applications/")));
+              return (
+                <button
+                  key={path}
+                  type="button"
+                  onClick={() => { navigate(path); setSidebarOpen(false); }}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`relative flex min-h-12 w-full items-center gap-3.5 rounded-xl border-l-4 px-4 py-3 text-left text-[15px] font-semibold tracking-normal transition-colors sm:text-base ${isActive ? "border-l-sky-500 bg-sky-50 font-bold text-sky-600" : "border-l-transparent bg-slate-50/70 text-slate-600 hover:bg-slate-100/90 hover:text-slate-900"}`}
+                >
+                  <Icon className={`h-5 w-5 shrink-0 ${isActive ? "text-sky-600" : "text-slate-500"}`} strokeWidth={1.8} />
+                  <span className="whitespace-nowrap">{t(label)}</span>
+                  {path === "/applications" && applicationSummary.total > 0 && (
+                    <span className="ml-auto min-w-5 rounded-full bg-sky-100 px-1.5 py-0.5 text-center text-[10px] font-bold text-sky-700">
+                      {applicationSummary.total}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
             <button
               type="button"
               onClick={() => { navigate("/settings"); setSidebarOpen(false); }}
-              className="mt-1 flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] font-bold text-slate-600 transition-all hover:bg-slate-100/80 hover:text-slate-900"
+              aria-current={location.pathname === "/settings" || location.pathname.startsWith("/settings/") ? "page" : undefined}
+              className={`flex min-h-12 w-full items-center gap-3.5 rounded-xl border-l-4 px-4 py-3 text-left text-[15px] font-semibold tracking-normal transition-colors sm:text-base ${location.pathname === "/settings" || location.pathname.startsWith("/settings/") ? "border-l-sky-500 bg-sky-50 font-bold text-sky-600" : "border-l-transparent bg-slate-50/70 text-slate-600 hover:bg-slate-100/90 hover:text-slate-900"}`}
             >
-              <Settings className="h-4 w-4" strokeWidth={1.8} /> Settings
+              <Settings className={`h-5 w-5 shrink-0 ${location.pathname === "/settings" || location.pathname.startsWith("/settings/") ? "text-sky-600" : "text-slate-500"}`} strokeWidth={1.8} /> Settings
             </button>
           </nav>
         </div>
@@ -214,14 +229,45 @@ export default function JobSeekerDashboard() {
           <button
             type="button"
             onClick={() => { setSidebarOpen(false); handleLogout(); }}
-            className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[15px] font-bold text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
+            className="flex min-h-12 w-full items-center gap-3.5 rounded-xl px-4 py-3 text-left text-[15px] font-bold tracking-normal text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 sm:text-base"
           >
-            <LogOut className="h-4 w-4 shrink-0" />
+            <LogOut className="h-5 w-5 shrink-0 text-rose-600" />
             Logout
           </button>
         </div>
       </aside>
-      <main className="seeker-dashboard-main min-h-0 min-w-0 flex-1 bg-[#f8fafc] px-4 py-6 sm:px-6 lg:ml-64 lg:overflow-y-auto lg:scroll-smooth lg:px-8">
+      <main className={`seeker-dashboard-main min-h-0 min-w-0 flex-1 bg-[#f8fafc] px-4 pt-0 pb-6 transition-[margin] duration-300 ease-in-out sm:px-6 lg:h-screen lg:overflow-y-auto lg:scroll-smooth lg:px-8 ${isSidebarHidden ? "lg:ml-0" : "lg:ml-64"}`}>
+        <header className="seeker-dashboard-topbar sticky top-0 z-30 -mx-4 mb-6 flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+          <div className={`flex min-w-0 items-center gap-2 ${isSidebarHidden ? "flex" : "flex lg:hidden"}`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.matchMedia("(min-width: 1024px)").matches) {
+                  setIsSidebarHidden((hidden) => !hidden);
+                } else {
+                  setSidebarOpen((open) => !open);
+                }
+              }}
+              aria-label="Toggle seeker sidebar"
+              title="Toggle sidebar"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 sm:h-9 sm:w-9"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <div className={`flex min-w-0 items-center gap-2 ${isSidebarHidden ? "lg:flex" : "lg:hidden"}`}>
+              <img src={logoImage} alt="" className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover sm:h-8 sm:w-8" />
+              <span className="truncate text-xs font-semibold text-slate-800 sm:text-sm">{t("Job Seeker Workspace")}</span>
+            </div>
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+            <LanguageSwitcher />
+            <SeekerAlertsMenu compact />
+            <button type="button" onClick={() => navigate("/")} aria-label="Go to Site" title="Go to Site" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-sky-700 sm:h-9 sm:gap-2 sm:px-3 sm:text-sm">
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("Go to Site")}</span>
+            </button>
+          </div>
+        </header>
         <div className="mx-auto w-full max-w-7xl space-y-8">
           <section
             className="dashboard-header-enter rounded-3xl border border-blue-100/80 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white p-6 shadow-sm sm:p-8"
@@ -229,9 +275,6 @@ export default function JobSeekerDashboard() {
           >
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
               <div className="flex min-w-0 items-start gap-3">
-                <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open seeker navigation" className="mt-0.5 rounded-xl border border-blue-100 bg-white p-2 text-slate-700 shadow-sm hover:bg-blue-50 lg:hidden">
-                  <Menu className="h-5 w-5" />
-                </button>
                 <div className="max-w-2xl">
                 <h1 id="seeker-dashboard-title" className="text-xl font-black italic leading-snug tracking-tight text-slate-900 sm:text-2xl">
                   Find Your Next Career Move &amp; Track Applications
@@ -242,7 +285,6 @@ export default function JobSeekerDashboard() {
                 </div>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <SeekerAlertsMenu />
                 <SeekerTelegramIntegrationCard />
               </div>
             </div>
@@ -383,7 +425,7 @@ export default function JobSeekerDashboard() {
               <div>
                 <h2 id="explore-opportunities-heading" className="flex items-center gap-2.5 text-2xl font-black italic tracking-tight text-slate-900 sm:text-3xl">
                   <span className="bg-gradient-to-r from-slate-900 via-blue-600 to-indigo-900 bg-clip-text text-transparent animate-pulse">
-                    Recommended for You
+                    {t("Recommended for You")}
                   </span>
                   <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 text-blue-600 shadow-sm animate-pulse" aria-label="AI recommendations">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -456,13 +498,13 @@ export default function JobSeekerDashboard() {
               </div>
             ) : (
               <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
-                ምንም ክፍት ስራዎች አልተገኙም (No active jobs posted yet)
+                {t("No active jobs posted yet")}
               </p>
             )}
           </section>
           <RecentApplications
             className="pt-4 space-y-6"
-            title="My Applications"
+            title={t("My Applications")}
             subtitle="Track the real-time progress, employer reviews, and interview schedules for all your submitted applications in one unified place."
             applications={applicationItems}
             onViewDetails={(id) => navigate(`/applications/${id}`)}

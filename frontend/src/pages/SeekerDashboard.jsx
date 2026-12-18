@@ -1,18 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, User, Target, Search, Bookmark,
   ClipboardList, Bell, Settings, LogOut, Sparkles, CheckCircle2,
-  AlertTriangle, MapPin, Briefcase, DollarSign, Send, Globe, Lightbulb, Brain
+  AlertTriangle, MapPin, Briefcase, DollarSign, Send, Lightbulb, Brain
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import useSeekerDashboard from '../hooks/useSeekerDashboard';
 import LogoutFlowModals from '../components/LogoutFlowModals';
+import LanguageSwitcher from '../components/LanguageSwitcher';
+import { useLanguage } from '../context/LanguageContext';
 
-// የተስተካከለ Import Path (ከ pages ፎልደር ወጥቶ ወደ components/seeker ይሄዳል)
 import CvAnalysisPage from '../components/seeker/CvAnalysis';
 
 export default function SeekerDashboard() {
+  const { t } = useLanguage();
   const { user: sessionUser, token, setSession, logout } = useAuth();
   const {
     profile,
@@ -24,7 +26,6 @@ export default function SeekerDashboard() {
     error,
     isUsingFallback,
   } = useSeekerDashboard();
-  const [language, setLanguage] = useState('EN'); // 'EN' or 'AM'
   const location = useLocation();
   const [activeTab, setActiveTab] = useState(() => location.state?.activeTab || 'dashboard');
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -40,14 +41,13 @@ export default function SeekerDashboard() {
     setLogoutOpen(true);
   };
 
-  const [chatHistory, setChatHistory] = useState([
-    {
+  const [chatHistory, setChatHistory] = useState([]);
+  useEffect(() => {
+    setChatHistory((history) => history.length ? history : [{
       sender: 'ai',
-      text: language === 'EN'
-        ? `Hello ${userName}! I'm your AI Career Assistant. How can I help you today?`
-        : `ሰላም ${userName}! እኔ የሥራ አጋር የ AI ረዳትዎ ነኝ። ዛሬ እንዴት ልረዳዎት?`
-    }
-  ]);
+      text: t("Hello {name}! I'm your AI Career Assistant. How can I help you today?", { name: userName }),
+    }]);
+  }, [t, userName]);
 
   const applications = Array.isArray(dashboardApplications) ? dashboardApplications : [];
 
@@ -64,9 +64,7 @@ export default function SeekerDashboard() {
         ...prev,
         {
           sender: 'ai',
-          text: language === 'EN'
-            ? `${recommendations.length} job matches are currently available based on your profile.`
-            : `በፕሮፋይልዎ መሠረት ${recommendations.length} የሥራ ተዛማጆች አሉ።`
+          text: t("{count} job matches are currently available based on your profile.", { count: recommendations.length })
         }
       ]);
     }, 1000);
@@ -85,21 +83,14 @@ export default function SeekerDashboard() {
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder={language === 'EN' ? "Search jobs, skills, companies..." : "ስራ፣ ክህሎት ወይም ድርጅት ፈልግ..."}
+                placeholder={t("Search jobs, skills, companies...")}
                 className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-100 border-none text-sm focus:ring-2 focus:ring-blue-600 outline-none"
               />
             </div>
           </div>
 
           <div className="flex items-center gap-4">
-            {/* Language Selector */}
-            <button
-              onClick={() => setLanguage(language === 'EN' ? 'AM' : 'EN')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
-            >
-              <Globe className="w-4 h-4 text-blue-600" />
-              <span>{language === 'EN' ? 'EN | አማርኛ' : 'አማርኛ | EN'}</span>
-            </button>
+            <LanguageSwitcher />
 
             {/* Notifications Icon */}
             <button className="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 transition">
@@ -129,10 +120,10 @@ export default function SeekerDashboard() {
           {error && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
           {!isLoading && isUsingFallback && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Dashboard API unavailable. Showing your available profile data while the service reconnects.</div>}
           {!isLoading && !error && (activeTab === 'cv' ? (
-            /* activeTab 'cv' ሲሆን የ CV Analysis ገጽ ይከፈታል */
+            /* Show the CV analysis page for the CV tab. */
             <CvAnalysisPage />
           ) : (
-            /* activeTab ሌላ (ለምሳሌ 'dashboard') ሲሆን ዋናው Dashboard ይታያል */
+            /* Show the dashboard for all other tabs. */
             <>
               {/* WELCOME BANNER & PROFILE COMPLETION */}
               <div className="dashboard-hero rounded-3xl p-6 md:p-8 text-slate-900 shadow-xl relative overflow-hidden">
@@ -140,36 +131,34 @@ export default function SeekerDashboard() {
                   <div className="space-y-2">
                     <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold">
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>{language === 'EN' ? 'AI Career Dashboard' : 'የ AI የሥራ እድል ዳሽቦርድ'}</span>
+                      <span>{t('AI Career Dashboard')}</span>
                     </div>
                     <h1 className="text-2xl md:text-3xl font-black tracking-tight">
-                      {language === 'EN' ? `Welcome, ${userName.split(' ')[0]} 👋` : `እንኳን ደህና መጡ፣ ${userName.split(' ')[0]} 👋`}
+                      {t('Welcome, {name} 👋', { name: userName.split(' ')[0] })}
                     </h1>
                     <p className="text-slate-600 text-sm max-w-xl">
-                      {language === 'EN'
-                        ? "Here are your latest job matches based on your profile and CV analysis."
-                        : "ከእርስዎ መረጃ እና CV ትንተና በመነሳት የተዘጋጁ የቅርብ ጊዜ የሥራ እድሎች ከዚህ በታች ቀርበዋል።"}
+                      {t("Here are your latest job matches based on your profile and CV analysis.")}
                     </p>
                   </div>
 
                   {/* Profile Completion & CV Status Card */}
                   <div className="bg-slate-50 border border-slate-200 p-4 md:p-5 rounded-2xl flex items-center gap-6 shrink-0">
                     <div className="space-y-1">
-                      <p className="text-xs text-slate-500 font-medium">{language === 'EN' ? 'Profile Completion' : 'የመረጃ ምልአት'}</p>
+                      <p className="text-xs text-slate-500 font-medium">{t('Profile Completion')}</p>
                       <div className="flex items-baseline gap-2">
                         <span className="text-2xl font-black text-slate-900">{user.profileCompletion}%</span>
-                        <span className="text-xs text-emerald-600 font-semibold">{language === 'EN' ? 'Complete' : 'ተጠናቋል'}</span>
+                        <span className="text-xs text-emerald-600 font-semibold">{t('Complete')}</span>
                       </div>
                       <div className="w-32 bg-slate-200 h-2 rounded-full overflow-hidden mt-1">
                         <div className="bg-emerald-400 h-full rounded-full" style={{ width: `${user.profileCompletion}%` }} />
                       </div>
                       <button onClick={() => navigate('/profile')} className="text-[11px] font-bold text-blue-700 hover:text-blue-900 hover:underline">
-                        {language === 'EN' ? 'Add your CV' : 'CVዎን ይጨምሩ'}
+                        {t('Add your CV')}
                       </button>
                     </div>
 
                     <div className="border-l border-slate-200 pl-6 space-y-1">
-                      <p className="text-xs text-slate-500 font-medium">{language === 'EN' ? 'AI CV Score' : 'የ CV ነጥብ'}</p>
+                      <p className="text-xs text-slate-500 font-medium">{t('AI CV Score')}</p>
                       <div className="flex items-center gap-2">
                         <span className="text-2xl font-black text-blue-600">{user.cvScore}/100</span>
                       </div>
@@ -184,9 +173,9 @@ export default function SeekerDashboard() {
               {/* STATS OVERVIEW CARDS */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {[
-                  { title: language === 'EN' ? 'AI Job Matches' : 'የ AI የተጣጣሙ ስራዎች', count: stats?.matches ?? 0, detail: language === 'EN' ? 'new matches' : 'አዲስ', icon: Target, color: 'text-blue-600', bg: 'bg-blue-50', path: '/ai-matches' },
-                  { title: language === 'EN' ? 'Applied Jobs' : 'ያመለከቱባቸው ስራዎች', count: stats?.applications ?? 0, detail: language === 'EN' ? 'applications' : 'ማመልከቻዎች', icon: ClipboardList, color: 'text-indigo-600', bg: 'bg-indigo-50', path: '/applications' },
-                  { title: language === 'EN' ? 'Saved Jobs' : 'ያስቀመጧቸው ስራዎች', count: stats?.savedJobs ?? 0, detail: language === 'EN' ? 'saved jobs' : 'የተቀመጡ', icon: Bookmark, color: 'text-amber-600', bg: 'bg-amber-50', path: '/saved-jobs' },
+                  { title: t('AI Job Matches'), count: stats?.matches ?? 0, detail: t('new matches'), icon: Target, color: 'text-blue-600', bg: 'bg-blue-50', path: '/ai-matches' },
+                  { title: t('Applied Jobs'), count: stats?.applications ?? 0, detail: t('applications'), icon: ClipboardList, color: 'text-indigo-600', bg: 'bg-indigo-50', path: '/applications' },
+                  { title: t('Saved Jobs'), count: stats?.savedJobs ?? 0, detail: t('saved jobs'), icon: Bookmark, color: 'text-amber-600', bg: 'bg-amber-50', path: '/saved-jobs' },
                 ].map((stat, idx) => {
                   const Icon = stat.icon;
                   return (
@@ -216,11 +205,11 @@ export default function SeekerDashboard() {
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-5 h-5 text-blue-600" />
                         <h2 className="text-xl font-bold text-slate-900">
-                          {language === 'EN' ? 'Recommended For You' : 'ለእርስዎ የተመከሩ ስራዎች'}
+                          {t('Recommended For You')}
                         </h2>
                       </div>
                       <button onClick={() => navigate('/ai-matches')} className="text-xs font-bold text-blue-600 hover:underline">
-                        {language === 'EN' ? 'View All Matches' : 'ሁሉንም ተመልከት'}
+                        {t('View All Matches')}
                       </button>
                     </div>
 
@@ -261,7 +250,7 @@ export default function SeekerDashboard() {
                           <div className="bg-blue-50/70 border border-blue-100 p-3.5 rounded-xl space-y-1.5">
                             <p className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
                               <Lightbulb className="w-4 h-4 text-blue-600" />
-                              {language === 'EN' ? 'Why this job matches you:' : 'ይህ ስራ ለእርስዎ የመረጠበት ምክንያት:'}
+                              {t('Why this job matches you:')}
                             </p>
                             <ul className="text-xs text-slate-600 space-y-1 pl-5 list-disc">
                               {job.whyMatch.map((reason, idx) => (
@@ -274,10 +263,10 @@ export default function SeekerDashboard() {
                             <span className="text-slate-400 font-medium">Posted {job.posted}</span>
                             <div className="flex gap-3">
                               <button className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold text-slate-700 transition">
-                                {language === 'EN' ? 'Save' : 'አስቀምጥ'}
+                                {t('Save')}
                               </button>
                               <button onClick={() => navigate('/explore-jobs')} className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition shadow-sm">
-                                {language === 'EN' ? 'Quick Apply' : 'በፍጥነት አመልክት'}
+                                {t('Quick Apply')}
                               </button>
                             </div>
                           </div>
@@ -291,10 +280,10 @@ export default function SeekerDashboard() {
                   <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-5">
                     <div className="flex items-center justify-between">
                       <h3 className="text-base font-bold text-slate-900">
-                        {language === 'EN' ? 'Active Applications Tracking' : 'የማመልከቻዎች ወቅታዊ ሁኔታ'}
+                        {t('Active Applications Tracking')}
                       </h3>
                       <button className="text-xs font-bold text-blue-600 hover:underline">
-                        {language === 'EN' ? 'View All' : 'ሁሉንም ተመልከት'}
+                        {t('View All')}
                       </button>
                     </div>
 
@@ -334,14 +323,12 @@ export default function SeekerDashboard() {
                     <div className="flex items-center gap-2">
                       <Brain className="w-5 h-5 text-indigo-600" />
                       <h3 className="text-base font-bold text-slate-900">
-                        {language === 'EN' ? 'AI Skill Gap Analysis' : 'የክህሎት ክፍተት ትንተና'}
+                        {t('AI Skill Gap Analysis')}
                       </h3>
                     </div>
 
                     <p className="text-xs text-slate-500 leading-relaxed">
-                      {language === 'EN'
-                        ? "Adding these missing skills can increase your eligibility for 14 new recommended jobs."
-                        : "እነዚህን ክፍተቶች በመሙላት ተጨማሪ 14 አዳዲስ የሥራ እድሎችን ማግኘት ይችላሉ።"}
+                      {t("Adding these missing skills can increase your eligibility for 14 new recommended jobs.")}
                     </p>
 
                     <div className="space-y-3">
@@ -361,7 +348,7 @@ export default function SeekerDashboard() {
                     </div>
 
                     <button className="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition">
-                      {language === 'EN' ? 'Explore Skill Courses' : 'የክህሎት ማሻሻያዎችን ተመልከት'}
+                      {t('Explore Skill Courses')}
                     </button>
                   </div>
 
@@ -390,7 +377,7 @@ export default function SeekerDashboard() {
                         type="text"
                         value={aiMessage}
                         onChange={(e) => setAiMessage(e.target.value)}
-                        placeholder={language === 'EN' ? "Ask AI for advice..." : "AI ረዳቱን ይጠይቁ..."}
+                        placeholder={t("Ask AI for advice...")}
                         className="flex-1 px-3 py-2 rounded-xl bg-slate-100 text-xs border-none outline-none"
                       />
                       <button type="submit" className="p-2 rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition">

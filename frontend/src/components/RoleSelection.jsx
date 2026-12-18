@@ -1,15 +1,22 @@
-﻿import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+﻿import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { UserSearch, Building2, Check, ArrowRight } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../context/LanguageContext";
 import API from "../services/api";
 
 const RoleSelection = () => {
+  const location = useLocation();
   const navigate = useNavigate();
   const { setSession } = useAuth();
+  const { t } = useLanguage();
   const [selectedRole, setSelectedRole] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [location.pathname]);
 
   const handleRoleCardSelect = (roleToSubmit) => {
     if (isSubmitting) return;
@@ -18,34 +25,11 @@ const RoleSelection = () => {
     handleRoleSubmit(roleToSubmit);
   };
 
-  const skipToAdminDashboard = () => {
-    const storedUser = localStorage.getItem("user");
-    const existingUser = storedUser ? JSON.parse(storedUser) : {};
-    const email = String(existingUser?.email || '').trim().toLowerCase();
-
-    if (['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com'].includes(email)) {
-      const adminUser = {
-        ...existingUser,
-        role: 'admin',
-        userType: 'admin',
-        is_verified: true,
-        onboardingRoleSelected: true,
-      };
-      localStorage.setItem('user', JSON.stringify(adminUser));
-      setSession({ token: localStorage.getItem('token'), user: adminUser });
-      navigate('/admin/dashboard', { replace: true });
-      return true;
-    }
-
-    return false;
-  };
-
   const handleRoleSubmit = async (roleToSubmit) => {
-    if (skipToAdminDashboard()) return;
     const role = roleToSubmit || selectedRole;
 
     if (!role) {
-      setError("እባክዎ ሚናዎን ይምረጡ (Please select your account type)");
+      setError(t("Please select your account type."));
       return;
     }
 
@@ -83,7 +67,7 @@ const RoleSelection = () => {
       );
     } catch (submitError) {
       console.error("Role selection failed:", submitError);
-      setError(submitError.response?.data?.message || submitError.message || "Unable to save your account type. Please try again.");
+      setError(submitError.response?.data?.message || submitError.message || t("Unable to save your account type. Please try again."));
       setIsSubmitting(false);
     }
   };
@@ -99,29 +83,29 @@ const RoleSelection = () => {
           <div className="lg:col-span-5">
             <div className="mb-6">
               <h1 className="text-3xl md:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-tight">
-                Welcome to SmartRecruit
+                {t("Welcome to SmartRecruit")}
               </h1>
               <p className="mt-2 text-[16px] md:text-[17px] text-slate-600 max-w-xl">
-                Choose how you want to use the platform. Create a polished profile, get matched with relevant roles, or post jobs and evaluate candidates using AI-powered tools.
+                {t("Choose how you want to use the platform. Create a polished profile, get matched with relevant roles, or post jobs and evaluate candidates using AI-powered tools.")}
               </p>
             </div>
 
             <div className="mt-6 space-y-4">
               <p className="text-[15px] md:text-[16px] text-slate-700 font-medium">
-                Why choose SmartRecruit?
+                {t("Why choose SmartRecruit?")}
               </p>
               <ul className="space-y-2 text-[15px] md:text-[16px] text-slate-600 list-inside">
                 <li className="flex items-start gap-3">
                   <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                  <span>AI resume parsing & matching</span>
+                  <span>{t("AI resume parsing & matching")}</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                  <span>Intelligent candidate recommendations</span>
+                  <span>{t("Intelligent candidate recommendations")}</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                  <span>Secure, fast hiring workflows</span>
+                  <span>{t("Secure, fast hiring workflows")}</span>
                 </li>
               </ul>
             </div>
@@ -166,10 +150,10 @@ const RoleSelection = () => {
                     </div>
                     <div>
                       <h3 className="text-xl md:text-2xl font-bold text-slate-900">
-                        Job Seeker
+                        {t("Job Seeker")}
                       </h3>
                       <p className="mt-1 text-[15px] text-slate-600 max-w-xs">
-                        Build your profile, upload CV, and get matched with opportunities.
+                        {t("Build your profile, upload CV, and get matched with opportunities.")}
                       </p>
                     </div>
                   </div>
@@ -177,15 +161,15 @@ const RoleSelection = () => {
                   <ul className="mt-6 space-y-3 text-[15px] text-slate-700">
                     <li className="flex items-start gap-3">
                       <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                      <span>Personal details & skill mapping</span>
+                      <span>{t("Personal details & skill mapping")}</span>
                     </li>
                     <li className="flex items-start gap-3">
                       <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                      <span>One-click CV upload & AI Analysis</span>
+                      <span>{t("One-click CV upload & AI Analysis")}</span>
                     </li>
                     <li className="flex items-start gap-3">
                       <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                      <span>Smart Job Seeker Dashboard</span>
+                      <span>{t("Smart Job Seeker Dashboard")}</span>
                     </li>
                   </ul>
                 </div>
@@ -198,9 +182,9 @@ const RoleSelection = () => {
                       handleRoleCardSelect("seeker");
                     }}
                     disabled={isSubmitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#56a2d8]/25 transition-all duration-200 brand-gradient hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-300 px-6 py-3 text-sm font-extrabold text-slate-900 shadow-lg shadow-sky-200/80 transition-all duration-200 hover:bg-sky-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
                   >
-                    <span>{isSubmitting && selectedRole === "seeker" ? "Saving..." : "Continue as Job Seeker"}</span>
+                    <span>{isSubmitting && selectedRole === "seeker" ? t("Saving...") : t("Continue as Job Seeker")}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -236,10 +220,10 @@ const RoleSelection = () => {
                     </div>
                     <div>
                       <h3 className="text-xl md:text-2xl font-bold text-slate-900">
-                        Employer / Hiring Manager
+                        {t("Employer / Hiring Manager")}
                       </h3>
                       <p className="mt-1 text-[15px] text-slate-600 max-w-xs">
-                        Post jobs, screen candidates, and leverage AI hiring insights.
+                        {t("Post jobs, screen candidates, and leverage AI hiring insights.")}
                       </p>
                     </div>
                   </div>
@@ -247,15 +231,15 @@ const RoleSelection = () => {
                   <ul className="mt-6 space-y-3 text-[15px] text-slate-700">
                     <li className="flex items-start gap-3">
                       <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                      <span>Company profile & contact details</span>
+                      <span>{t("Company profile & contact details")}</span>
                     </li>
                     <li className="flex items-start gap-3">
                       <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                      <span>Post & manage hiring requirements</span>
+                      <span>{t("Post & manage hiring requirements")}</span>
                     </li>
                     <li className="flex items-start gap-3">
                       <Check className="w-5 h-5 text-emerald-500 mt-1 shrink-0" />
-                      <span>Access Employer Dashboard</span>
+                      <span>{t("Access Employer Dashboard")}</span>
                     </li>
                   </ul>
                 </div>
@@ -268,9 +252,9 @@ const RoleSelection = () => {
                       handleRoleCardSelect("employer");
                     }}
                     disabled={isSubmitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold text-white shadow-lg shadow-[#56a2d8]/25 transition-all duration-200 brand-gradient hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-300 px-6 py-3 text-sm font-extrabold text-slate-900 shadow-lg shadow-sky-200/80 transition-all duration-200 hover:bg-sky-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
                   >
-                    <span>{isSubmitting && selectedRole === "employer" ? "Saving..." : "Continue as Employer"}</span>
+                    <span>{isSubmitting && selectedRole === "employer" ? t("Saving...") : t("Continue as Employer")}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -284,9 +268,9 @@ const RoleSelection = () => {
                 type="button"
                 onClick={() => handleRoleSubmit()}
                 disabled={isSubmitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3.5 text-base font-extrabold text-white shadow-lg shadow-[#56a2d8]/25 transition-all duration-200 brand-gradient hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-300 px-6 py-3.5 text-base font-extrabold text-slate-900 shadow-lg shadow-sky-200/80 transition-all duration-200 hover:bg-sky-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300/50 disabled:cursor-not-allowed disabled:opacity-70"
               >
-                <span>{isSubmitting ? "Saving..." : "Continue"}</span>
+                <span>{isSubmitting ? t("Saving...") : t("Continue")}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

@@ -12,7 +12,7 @@ const badge = (count) => count > 0 ? (
   </span>
 ) : null;
 
-export default function SeekerAlertsMenu() {
+export default function SeekerAlertsMenu({ compact = false }) {
   const navigate = useNavigate();
   const knownIdsRef = useRef(null);
   const previousUnreadCountsRef = useRef({ notifications: null, messages: null });
@@ -20,6 +20,7 @@ export default function SeekerAlertsMenu() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const [toast, setToast] = useState(null);
+  const buttonSize = compact ? 'h-8 w-8 sm:h-9 sm:w-9' : 'h-10 w-10';
 
   useEffect(() => {
     let mounted = true;
@@ -96,22 +97,23 @@ export default function SeekerAlertsMenu() {
     <div className="relative flex items-center gap-1">
       <button
         type="button"
-        onClick={() => navigate('/notifications')}
-        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
-        title="Notifications"
-        className="relative flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-blue-700"
-      >
-        <Bell className="h-5 w-5" />
-        {badge(unreadCount)}
-      </button>
-      <button
-        type="button"
         onClick={() => navigate('/chat')}
         aria-label={`Messages${unreadMessageCount ? `, ${unreadMessageCount} unread` : ''}`}
-        className="relative flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-blue-700"
+        title="Messages"
+        className={`relative flex ${buttonSize} items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-blue-700`}
       >
         <MessageSquareText className="h-5 w-5" />
         {badge(unreadMessageCount)}
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/notifications')}
+        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+        title="Notifications"
+        className={`relative flex ${buttonSize} items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-blue-700`}
+      >
+        <Bell className="h-5 w-5" />
+        {badge(unreadCount)}
       </button>
 
       {toast && (

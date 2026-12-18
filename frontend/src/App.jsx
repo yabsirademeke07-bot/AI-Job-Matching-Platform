@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Globe2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import API from './services/api';
 import { resolveUserRole } from './utils/authSession';
 
 // Layout Components
 import Navbar from './components/navbar';
 import Footer from './components/Footer';
+import LanguageSwitcher from './components/LanguageSwitcher';
 import AdminAccessRoute from './components/AdminAccessRoute';
 
 // Auth Components & Pages
@@ -148,6 +150,7 @@ function TelegramLandingRoute() {
 function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname === '/admin-dashboard';
   const isTelegramMiniApp = new URLSearchParams(location.search).get('view') === 'miniapp';
   const isStandaloneApplicationRoute = /^\/applications\/[^/]+(?:\/review)?\/?$/.test(location.pathname);
@@ -219,6 +222,12 @@ function AppLayout() {
     && seekerDashboardPaths.some((path) =>
       location.pathname === path || location.pathname.startsWith(`${path}/`),
     );
+  const isSeekerDashboardShellRoute = [
+    '/dashboard',
+    '/seeker-dashboard',
+    '/seekerDashboard',
+    '/seeker/dashboard',
+  ].includes(location.pathname);
   const employerOnboardingPaths = [
     '/employer-info',
     '/employee-info',
@@ -227,8 +236,22 @@ function AppLayout() {
     '/employer/onboarding',
     '/onboarding/employer',
   ];
-  const isEmployerDashboardRoute = location.pathname.startsWith('/employer')
-    && !employerOnboardingPaths.includes(location.pathname);
+  const isEmployerDashboardRoute = (
+    location.pathname === '/employer-dashboard'
+    || (location.pathname.startsWith('/employer') && !employerOnboardingPaths.includes(location.pathname))
+  );
+  const isEmployerWorkspaceRoute = !location.pathname.includes('/post-job')
+    && !location.pathname.endsWith('/jobs/new')
+    && (
+      location.pathname === '/employer-dashboard'
+      || location.pathname === '/employer/dashboard'
+      || location.pathname === '/employer/ai-matching'
+      || location.pathname === '/employer/candidates'
+      || location.pathname === '/employer/jobs'
+      || /^\/employer\/jobs\/[^/]+(?:\/applicants)?$/.test(location.pathname)
+      || location.pathname === '/employer/applications'
+      || location.pathname === '/employer/messages'
+    );
   const isDashboardRoute = isAdminRoute || isSeekerDashboardRoute || isEmployerDashboardRoute;
   const usesRolePortalTypography = isAdminRoute
     || location.pathname.startsWith('/employer')
@@ -240,12 +263,15 @@ function AppLayout() {
   return (
     <div className={`min-h-screen min-w-0 flex flex-col overflow-x-clip bg-slate-50 text-slate-900 font-sans ${usesRolePortalTypography ? 'role-portal-typography' : ''}`}>
       {showPublicChrome && <Navbar />}
-      {isDashboardRoute && (
+      {isDashboardRoute && !isAdminRoute && !isEmployerWorkspaceRoute && !isSeekerDashboardShellRoute && (
         <div className="flex min-h-14 shrink-0 items-center justify-end border-b border-slate-200 bg-white px-4 py-2 sm:px-6 lg:px-8">
-          <button type="button" onClick={() => navigate('/')} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:text-blue-700">
-            <Globe2 className="h-4 w-4" />
-            <span>Go to Site</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            <button type="button" onClick={() => navigate('/')} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:text-blue-700">
+              <Globe2 className="h-4 w-4" />
+              <span>{t('Go to Site')}</span>
+            </button>
+          </div>
         </div>
       )}
       <main className={`min-w-0 flex-1 w-full ${showPublicChrome && !isHomePage ? 'pt-20 sm:pt-24' : ''}`}>
@@ -302,7 +328,7 @@ function AppLayout() {
           {/* 3. JOB SEEKER / EMPLOYEE PROTECTED ROUTES  */}
           {/* ========================================== */}
 
-          {/* አዲስ የተጨመሩት የ Employee Routes */}
+          {/* Employee routes */}
           <Route
             path="/employee-info"
             element={
@@ -330,7 +356,7 @@ function AppLayout() {
             }
           />
 
-          {/* ነባር የ Seeker Routes */}
+          {/* Seeker routes */}
           {/* Legacy Personal Information URLs now continue through the CV step. */}
           <Route path="/personal-info" element={<Navigate to="/seeker/personal-info" replace />} />
           <Route path="/personalInfo" element={<Navigate to="/seeker/personal-info" replace />} />
@@ -650,9 +676,11 @@ function AppLayout() {
 function App() {
   return (
     <AuthProvider>
-      <Router>
-        <AppLayout />
-      </Router>
+      <LanguageProvider>
+        <Router>
+          <AppLayout />
+        </Router>
+      </LanguageProvider>
     </AuthProvider>
   );
 }

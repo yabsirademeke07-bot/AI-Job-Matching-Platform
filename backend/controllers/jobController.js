@@ -36,9 +36,21 @@ async function getJob(req, res) {
 async function createJob(req, res) {
   const { title, description, jobType } = req.body;
   if (!title || !description || !jobType) return res.status(400).json({ success: false, message: 'title, description, and jobType are required.' });
+  const sectorValue = String(req.body.sector || req.body.category || '').trim();
+  const rawSkills = req.body.requiredSkills || req.body.required_skills || req.body.skills || [];
+  const skills = (Array.isArray(rawSkills) ? rawSkills : String(rawSkills).split(/[,;|]/))
+    .map((skill) => typeof skill === 'string' ? skill.trim() : String(skill?.skill_name || skill?.name || '').trim())
+    .filter((skill) => skill.length >= 2 || /^c(?:\+\+|#)$/i.test(skill));
+  if (String(title).trim().length < 4 || String(description).trim().length < 40
+    || !sectorValue || ['general', 'other'].includes(sectorValue.toLowerCase()) || !skills.length) {
+    return res.status(400).json({
+      success: false,
+      message: 'Provide a meaningful job title and description, a specific sector, and at least one required skill.',
+    });
+  }
   const salaryPeriod = String(req.body.salary_period ?? req.body.salaryPeriod ?? req.body.salary_type ?? 'monthly').trim().toLowerCase();
   if (!['hourly', 'monthly', 'yearly'].includes(salaryPeriod)) return res.status(400).json({ success: false, message: 'Salary period must be hourly, monthly, or yearly.' });
-  const category = String(req.body.category || req.body.sector || 'General').trim().slice(0, 100) || 'General';
+  const category = sectorValue.slice(0, 100);
   const subCategory = String(req.body.sub_category || req.body.subCategory || '').trim().slice(0, 100) || null;
   const deadlineValue = req.body.deadline ?? req.body.applicationDeadline ?? req.body.application_deadline;
   const deadline = normalizeDeadlineDate(deadlineValue);
@@ -51,6 +63,7 @@ async function createJob(req, res) {
   try {
     const job = await jobModel.createJob({
       ...req.body,
+      requiredSkills: skills,
       deadline,
       category,
       sub_category: subCategory,
@@ -64,7 +77,11 @@ async function createJob(req, res) {
     }
     return res.status(201).json({ success: true, status: job.status, approval_status: job.approval_status, message: 'Job submitted for admin approval.', job });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Unable to create job.' });
+    console.error('Job create failed:', error.message);
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.statusCode ? error.message : 'Unable to create job.',
+    });
   }
 }
 

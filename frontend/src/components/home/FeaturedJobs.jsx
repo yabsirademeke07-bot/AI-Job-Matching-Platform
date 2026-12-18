@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, MapPin, Sparkles, ArrowRight, Briefcase } from 'lucide-react';
 import api from '../../services/api';
+import { useLanguage } from '../../context/LanguageContext';
 
 export default function FeaturedJobs() {
+  const { t } = useLanguage();
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -55,7 +57,7 @@ export default function FeaturedJobs() {
         {!loading && error ? <p className="col-span-full text-center text-sm text-rose-700">{error}</p> : null}
         {!loading && !error && jobs.length === 0 ? (
           <p className="col-span-full rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-            ምንም ክፍት ስራዎች አልተገኙም (No active jobs posted yet)
+            {t('No active jobs posted yet')}
           </p>
         ) : null}
         {!loading && !error && jobs.map((job) => (

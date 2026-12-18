@@ -3,25 +3,6 @@ const ACTIVE_TOKEN_KEY = 'token';
 const RECENT_ACCOUNT_KEY = 'frontendRecentLoggedOutAccount';
 const LEGACY_ACCOUNTS_KEY = 'frontendAuthAccounts';
 
-const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
-
-export const isPermanentAdmin = (user) =>
-  ADMIN_EMAILS.has(String(user?.email || '').trim().toLowerCase());
-
-export const normalizePermanentAdmin = (user) => {
-  if (!user || !isPermanentAdmin(user)) return user;
-  return {
-    ...user,
-    role: 'admin',
-    userType: 'admin',
-    isAdmin: true,
-    isSuperAdmin: true,
-    is_verified: true,
-    isEmailVerified: true,
-    isVerified: true,
-  };
-};
-
 export const normalizeRole = (role) => {
   const value = String(role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (value === 'admin') return 'admin';
@@ -29,10 +10,39 @@ export const normalizeRole = (role) => {
   return value;
 };
 
-export const resolveUserRole = (user) => {
-  const email = String(user?.email || '').trim().toLowerCase();
-  if (ADMIN_EMAILS.has(email)) return 'admin';
-  return normalizeRole(user?.role || user?.userType);
+export const resolveUserRole = (user) => normalizeRole(user?.role);
+
+export const isAdminUser = (user) => ['admin', 'super_admin'].includes(resolveUserRole(user));
+
+export const normalizeAdminUser = (user) => {
+  if (!user || !isAdminUser(user)) return user;
+  const role = resolveUserRole(user);
+  const onboardingState = {
+    ...user.onboardingState,
+    isComplete: true,
+    isVerified: true,
+    emailVerified: true,
+    role,
+    roleSelected: true,
+    step: 'completed',
+    route: '/admin/dashboard',
+    dashboardRoute: '/admin/dashboard',
+    onboardingCompleted: true,
+  };
+  return {
+    ...user,
+    role,
+    userType: 'admin',
+    isAdmin: true,
+    isSuperAdmin: role === 'super_admin',
+    is_verified: true,
+    isEmailVerified: true,
+    isVerified: true,
+    emailVerified: true,
+    onboardingCompleted: true,
+    onboarding_completed: true,
+    onboardingState,
+  };
 };
 
 export const getUserInitials = (name) => {
@@ -45,8 +55,8 @@ export const getUserInitials = (name) => {
 
 export const readStoredUser = () => {
   try {
-    const user = normalizePermanentAdmin(JSON.parse(localStorage.getItem(ACTIVE_USER_KEY) || 'null'));
-    if (user && isPermanentAdmin(user)) {
+    const user = normalizeAdminUser(JSON.parse(localStorage.getItem(ACTIVE_USER_KEY) || 'null'));
+    if (user && isAdminUser(user)) {
       localStorage.setItem(ACTIVE_USER_KEY, JSON.stringify(user));
       localStorage.setItem('currentUser', JSON.stringify(user));
     }
@@ -101,7 +111,6 @@ export const clearUserWorkspace = () => {
     'seekerResume',
     'pending_cv_data',
     'candidateProfile',
-    'cv_skipped',
     'onboarding_step',
     'cvUploaded',
     'lastAnalyzedCvId',
@@ -114,9 +123,9 @@ export const clearUserWorkspace = () => {
 };
 
 export const getUserDestination = (user) => {
-  if (user?.onboardingState?.route) return user.onboardingState.route;
   const role = resolveUserRole(user);
   if (['admin', 'super_admin'].includes(role)) return '/admin/dashboard';
+  if (user?.onboardingState?.route) return user.onboardingState.route;
   if (user?.isEmailVerified !== true && user?.is_verified !== true && user?.isVerified !== true) return '/verify-otp';
   if (!role) return '/select-role';
   if (['employer', 'company', 'recruiter'].includes(role)) return '/employer/onboarding';
@@ -135,7 +144,7 @@ export const getRoleDashboard = (user) => {
 export const persistSession = ({ token, user }) => {
   if (token) localStorage.setItem(ACTIVE_TOKEN_KEY, token);
   if (user) {
-    const normalizedUser = normalizePermanentAdmin(user);
+    const normalizedUser = normalizeAdminUser(user);
     localStorage.setItem(ACTIVE_USER_KEY, JSON.stringify(normalizedUser));
     localStorage.setItem('currentUser', JSON.stringify(normalizedUser));
   }

@@ -12,6 +12,7 @@ import {
   FileText,
   UserRound,
 } from "lucide-react";
+import { useLanguage } from "../../context/LanguageContext";
 
 const defaultNavItems = [
   { id: "overview", label: "Overview" },
@@ -29,16 +30,15 @@ export default function Sidebar({
   navItems = defaultNavItems,
   currentSection = "overview",
   setCurrentSection,
-  language = "en",
   sidebarOpen = true,
   onCloseSidebar = () => {},
   profile = {
     name: "Amanuel D.",
     role: "Product Engineer",
-    roleAm: "ፕሮዱክት መሐንዲስ",
     available: "Open to roles",
   },
 }) {
+  const { t } = useLanguage();
   const iconMap = {
     overview: Sparkles,
     experience: BriefcaseBusiness,
@@ -70,7 +70,7 @@ export default function Sidebar({
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-slate-900">{profile.name}</p>
             <p className="truncate text-xs text-slate-500">
-              {language === "am" ? profile.roleAm : profile.role}
+              {t(profile.role)}
             </p>
           </div>
         </div>
@@ -80,7 +80,7 @@ export default function Sidebar({
             Status
           </p>
           <p className="mt-2 text-sm font-semibold text-emerald-600">
-            {profile.available}
+            {t(profile.available)}
           </p>
         </div>
 
@@ -108,7 +108,7 @@ export default function Sidebar({
                     isActive ? "text-slate-900" : "text-slate-500"
                   }`}
                 />
-                <span>{item.label}</span>
+                <span>{t(item.label)}</span>
               </button>
             );
           })}

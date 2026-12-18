@@ -132,7 +132,6 @@ export default function CompanyLegal({ company, onSaveSuccess }) {
     }
     if (!tin) nextErrors.tinNumber = 'TIN number is required.';
     else if (!/^\d{10}$/.test(tin)) nextErrors.tinNumber = 'TIN must be exactly 10 digits.';
-    if (!String(data.companyRegistrationNumber || '').trim() && !String(data.licenseDocumentUrl || '').trim()) nextErrors.tradeLicense = 'Trade License PDF document is required.';
     const legalRepresentative = String(data.repFullName || '').trim();
     if (!legalRepresentative) nextErrors.fullName = 'Representative Full Name is required.';
     else if (!/^[a-zA-Z\s]+$/.test(legalRepresentative)) nextErrors.fullName = 'Must contain letters only (no numbers or symbols).';
@@ -169,7 +168,6 @@ export default function CompanyLegal({ company, onSaveSuccess }) {
     hiring_volume: data.hiringVolume,
     tinNumber: data.tinNumber,
     licenseDocumentUrl: data.licenseDocumentUrl,
-    verificationStatus: data.isVerified ? 'verified' : 'pending',
   });
 
   const persistProfile = async (data = formData, manual = false) => {
@@ -301,7 +299,7 @@ export default function CompanyLegal({ company, onSaveSuccess }) {
             <Field icon={ShieldCheck} label="TIN number" required value={formData.tinNumber} onChange={(value) => update('tinNumber', value)} error={errors.tinNumber} inputRef={(element) => { fieldRefs.current.tinNumber = element; }} />
             <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700"><ShieldCheck className="h-3 w-3" />Tax ID</span>
           </div>
-          <Field icon={FileText} label="Trade license number" required value={formData.companyRegistrationNumber} onChange={(value) => update('companyRegistrationNumber', value)} error={errors.tradeLicense} inputRef={(element) => { fieldRefs.current.tradeLicense = element; }} />
+          <Field icon={FileText} label="Trade license number" value={formData.companyRegistrationNumber} onChange={(value) => update('companyRegistrationNumber', value)} error={errors.tradeLicense} inputRef={(element) => { fieldRefs.current.tradeLicense = element; }} />
           <Field icon={FileText} label="Document attachment URL" type="url" value={formData.licenseDocumentUrl} onChange={(value) => update('licenseDocumentUrl', value)} />
         </ProfileCard>
 

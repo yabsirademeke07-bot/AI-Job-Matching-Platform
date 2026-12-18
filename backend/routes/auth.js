@@ -12,7 +12,6 @@ const { isGoogleOAuthConfigured } = require('../config/googleOAuth');
 const { getOnboardingState } = require('../services/onboardingStateService');
 
 const router = express.Router();
-const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
 const requireGoogleOAuth = (req, res, next) => {
   if (!isGoogleOAuthConfigured()) {
     const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
@@ -20,9 +19,7 @@ const requireGoogleOAuth = (req, res, next) => {
   }
   next();
 };
-const resolveEffectiveRole = (role, email) => {
-  const targetEmail = String(email || '').trim().toLowerCase();
-  if (ADMIN_EMAILS.has(targetEmail)) return 'admin';
+const resolveEffectiveRole = (role) => {
   const value = String(role || 'job_seeker').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (value === 'superadmin') return 'super_admin';
   return ['super_admin', 'admin', 'employer', 'job_seeker'].includes(value) ? value : 'job_seeker';
@@ -46,17 +43,25 @@ const findLoginUser = async (email) => {
 const getLoginUserDetails = async (user) => {
   const onboardingState = await getOnboardingState(db, user.id);
   const { password: ignoredPassword, is_active: ignoredActive, ...safeUser } = user;
-  const role = resolveEffectiveRole(user.role, user.email);
+  const role = resolveEffectiveRole(user.role);
+  const isAdmin = ['admin', 'super_admin'].includes(role);
+  const emailVerified = isAdmin || Boolean(user.is_verified);
   return {
     ...safeUser,
     role,
+    is_verified: emailVerified,
+    isEmailVerified: emailVerified,
+    isVerified: emailVerified,
+    emailVerified,
+    onboardingCompleted: isAdmin || onboardingState.onboardingCompleted,
+    onboarding_completed: isAdmin || Boolean(user.onboarding_completed),
     auth_provider: user.auth_provider || 'password',
-    isAdmin: role === 'admin' || role === 'super_admin',
-    isSuperAdmin: ADMIN_EMAILS.has(String(user.email || '').trim().toLowerCase()),
+    isAdmin,
+    isSuperAdmin: role === 'super_admin',
     has_cv: onboardingState.cvCompleted,
     seeker_onboarded: role === 'job_seeker' && onboardingState.isComplete,
     employer_onboarded: role === 'employer' && onboardingState.isComplete,
-    last_active_role: user.last_active_role || 'seeker',
+    last_active_role: isAdmin ? (user.last_active_role || 'admin') : (user.last_active_role || 'seeker'),
     onboarding_step: onboardingState.step,
     onboardingState,
   };
@@ -81,12 +86,37 @@ const initiateLoginOtp = async (req, res) => {
     if (!user.password || !(await bcrypt.compare(String(req.body.password), user.password))) {
       return res.status(401).json({ success: false, message: 'Incorrect password. Please try again.' });
     }
-    const effectiveRole = resolveEffectiveRole(user.role, user.email);
+    const effectiveRole = resolveEffectiveRole(user.role);
     if (effectiveRole !== user.role) {
       await db.query('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
       user.role = effectiveRole;
     }
-    const onboardingState = await getOnboardingState(db, user.id);
+    const safeUser = await getLoginUserDetails(user);
+    const isAdmin = ['admin', 'super_admin'].includes(safeUser.role);
+    const onboardingState = safeUser.onboardingState;
+    if (isAdmin) {
+      const token = jwt.sign(
+        { id: user.id, email: user.email, role: 'admin', isAdmin: true },
+        getJwtSecret(),
+        { expiresIn: '7d' },
+      );
+      return res.json({
+        success: true,
+        token,
+        user: safeUser,
+        requires_otp: false,
+        requiresOtp: false,
+        otpRequired: false,
+        requires_verification: false,
+        requiresRoleSelection: false,
+        emailVerified: true,
+        onboardingCompleted: true,
+        onboarding_step: 'completed',
+        onboardingState,
+        redirect_to: '/admin/dashboard',
+      });
+    }
+
     if (!user.is_verified) {
       await issueOtp({ dbClient: db, email: cleanEmail, purpose: 'registration' });
       return res.status(403).json({
@@ -179,7 +209,7 @@ router.post('/telegram-sso/exchange', async (req, res) => {
        FROM users WHERE id = ? LIMIT 1`,
       [tokenRow.user_id],
     );
-    const effectiveRole = resolveEffectiveRole(user?.role, user?.email);
+    const effectiveRole = resolveEffectiveRole(user?.role);
     if (!user || !user.is_active || !['admin', 'super_admin'].includes(effectiveRole)) {
       await connection.execute(
         "DELETE FROM telegram_auth_tokens WHERE token_type = 'admin_sso' AND token_hash = ?",
@@ -206,10 +236,13 @@ router.post('/telegram-sso/exchange', async (req, res) => {
       email: user.email,
       role: 'admin',
       isAdmin: true,
-      isSuperAdmin: ADMIN_EMAILS.has(String(user.email).trim().toLowerCase()),
+      isSuperAdmin: effectiveRole === 'super_admin',
       is_verified: true,
       isEmailVerified: true,
       isVerified: true,
+      emailVerified: true,
+      onboardingCompleted: true,
+      onboarding_completed: true,
       auth_provider: 'telegram',
       onboardingState,
     };
@@ -235,12 +268,22 @@ router.post('/verify-login-otp', async (req, res) => {
   if (!cleanEmail || !/^\d{6}$/.test(enteredOtp)) return res.status(400).json({ success: false, message: 'Invalid or expired OTP code.' });
 
   try {
+    const [roleRows] = await db.query('SELECT role FROM users WHERE email = ? LIMIT 1', [cleanEmail]);
+    if (['admin', 'super_admin'].includes(resolveEffectiveRole(roleRows[0]?.role))) {
+      return res.status(400).json({
+        success: false,
+        requires_otp: false,
+        requiresOtp: false,
+        message: 'Admin accounts sign in with their password and do not use login OTP.',
+      });
+    }
+
     await verifyOtp({ dbClient: db, email: cleanEmail, otpCode: enteredOtp, purpose: 'login' });
 
     const user = await findLoginUser(cleanEmail);
     if (!user || !user.is_active) return res.status(404).json({ success: false, message: 'No account found with this email.' });
     if (!user.is_verified) return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
-    const effectiveRole = resolveEffectiveRole(user.role, user.email);
+    const effectiveRole = resolveEffectiveRole(user.role);
     if (effectiveRole !== user.role) {
       await db.query('UPDATE users SET role = ? WHERE id = ?', [effectiveRole, user.id]);
       user.role = effectiveRole;
@@ -281,13 +324,11 @@ router.post('/verify-login-otp', async (req, res) => {
 });
 
 // ==========================================
-// 1. የ Nodemailer Email Transporter ማዘጋጀት
+// Configure the Nodemailer email transporter.
 // ==========================================
 router.post(['/signup', '/register'], validateSignUp, async (req, res) => {
   const { fullName, email, password, phone, role } = req.body;
-  const selectedRole = ADMIN_EMAILS.has(String(email || '').trim().toLowerCase())
-    ? 'admin'
-    : (role === 'employer' || role === 'job_seeker' ? role : 'job_seeker');
+  const selectedRole = role === 'employer' || role === 'job_seeker' ? role : 'job_seeker';
 
   if (!fullName || !email || !password) {
     return res.status(400).json({ success: false, message: 'Full name, email, and password are required' });
@@ -355,7 +396,7 @@ router.post(['/signup', '/register'], validateSignUp, async (req, res) => {
 });
 
 // ==========================================
-// 2. የ Google Login ማስጀመሪያ Route
+// Start Google login.
 // ==========================================
 router.get('/google', requireGoogleOAuth, (req, res, next) => {
   const role = req.query.role || 'pending';
@@ -372,10 +413,26 @@ router.get('/google', requireGoogleOAuth, (req, res, next) => {
 router.get(
   '/google/callback',
   requireGoogleOAuth,
-  passport.authenticate('google', {
-    failureRedirect: `${process.env.CLIENT_URL || 'http://localhost:5173'}/login?error=auth_failed`,
-    session: false,
-  }),
+  (req, res, next) => {
+    passport.authenticate('google', { session: false }, (error, user) => {
+      if (error) {
+        const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+        const databaseUnavailable = ['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND'].includes(error.code);
+        console.error('Google OAuth callback failed:', error);
+        return res.redirect(
+          `${clientUrl}/login?error=${databaseUnavailable ? 'database_unavailable' : 'server_error'}`
+        );
+      }
+
+      if (!user) {
+        const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+        return res.redirect(`${clientUrl}/login?error=auth_failed`);
+      }
+
+      req.user = user;
+      return next();
+    })(req, res, next);
+  },
   async (req, res) => {
     try {
       const user = req.user;
@@ -385,12 +442,11 @@ router.get(
         return res.redirect(`${clientUrl}/login?error=no_user_found`);
       }
 
-      const normalizedRole = resolveEffectiveRole(user.role, user.email);
+      const normalizedRole = resolveEffectiveRole(user.role);
       if (normalizedRole !== user.role) {
         await db.query('UPDATE users SET role = ? WHERE id = ?', [normalizedRole, user.id]);
         user.role = normalizedRole;
       }
-      const isPermanentAdmin = ADMIN_EMAILS.has(String(user.email).trim().toLowerCase());
       const isAdmin = ['admin', 'super_admin'].includes(normalizedRole);
       const onboardingState = await getOnboardingState(db, user.id);
       const hasProfile = onboardingState.profileCompleted;
@@ -408,16 +464,21 @@ router.get(
         email: user.email,
         role: isAdmin ? 'admin' : normalizedRole,
         isAdmin,
-        isSuperAdmin: isPermanentAdmin,
+        isSuperAdmin: normalizedRole === 'super_admin',
         isVerified: true,
         is_verified: true,
+        isEmailVerified: true,
+        emailVerified: true,
+        ...(isAdmin ? { requiresOtp: false, otpRequired: false } : {}),
+        onboardingCompleted: isAdmin || onboardingState.onboardingCompleted,
+        onboarding_completed: isAdmin || onboardingState.onboardingCompleted,
         avatar_url: user.avatar_url || user.profile_picture_url || null,
         onboardingRoleSelected: onboardingState.roleSelected,
         onboardingCvUploaded: hasCv,
         onboardingProfileCompleted: hasProfile,
         auth_provider: user.auth_provider || 'google',
         googleNewUser: Boolean(user.googleNewUser),
-        onboarding_step: onboardingState.step,
+        onboarding_step: isAdmin ? 'completed' : onboardingState.step,
         onboardingState,
       }));
 
@@ -432,7 +493,7 @@ router.get(
 );
 
 // ==========================================
-// 4. የተላከውን OTP ማረጋገጫ Route
+// Verify the submitted OTP.
 // ==========================================
 router.post('/verify-otp', async (req, res) => {
   logOtpRequest(req);
@@ -474,7 +535,7 @@ router.post('/verify-otp', async (req, res) => {
       purpose: ['registration', 'email-verification'],
     });
 
-    const effectiveRole = resolveEffectiveRole(user.role || selectedRole || 'job_seeker', user.email);
+    const effectiveRole = resolveEffectiveRole(user.role || selectedRole || 'job_seeker');
     const finalRole = ['admin', 'super_admin'].includes(effectiveRole)
       ? effectiveRole
       : selectedRole && selectedRole !== user.role
@@ -511,7 +572,7 @@ router.post('/verify-otp', async (req, res) => {
       is_verified: true,
       isEmailVerified: true,
       isAdmin: finalRole === 'admin' || finalRole === 'super_admin',
-      isSuperAdmin: ADMIN_EMAILS.has(String(user.email).trim().toLowerCase()),
+      isSuperAdmin: finalRole === 'super_admin',
       onboarding_step: onboardingState.step,
       onboardingState,
     };
@@ -556,14 +617,23 @@ const resendOtp = async (req, res) => {
   const { email, purpose = 'registration' } = req.body;
 
   if (!email) {
-    return res.status(400).json({ success: false, message: 'Email is required / እባክዎ ኢሜይል ያስገቡ' });
+    return res.status(400).json({ success: false, message: 'Email is required.' });
   }
 
   try {
     const cleanEmail = String(email).trim().toLowerCase();
-    const [users] = await db.query('SELECT id FROM users WHERE email = ? LIMIT 1', [cleanEmail]);
+    const [users] = await db.query('SELECT id, role FROM users WHERE email = ? LIMIT 1', [cleanEmail]);
     if (users.length === 0) {
       return res.status(404).json({ success: false, message: 'Account not found.' });
+    }
+    if (String(purpose).toLowerCase() === 'login'
+      && ['admin', 'super_admin'].includes(resolveEffectiveRole(users[0].role))) {
+      return res.status(400).json({
+        success: false,
+        requires_otp: false,
+        requiresOtp: false,
+        message: 'Admin accounts sign in with their password and do not use login OTP.',
+      });
     }
     await issueOtp({ dbClient: db, email: cleanEmail, purpose });
     return res.status(200).json({
@@ -719,7 +789,7 @@ router.post('/reset-password', async (req, res) => {
 });
 
 // ==========================================
-// 6. የተጠቃሚውን Role መምረጫ Route (ለ Select Role Page)
+// Update a user's selected role.
 // ==========================================
 router.post(['/select-role', '/set-role'], async (req, res) => {
   const { userId, email, role: requestedRole, companyName } = req.body;
@@ -727,7 +797,7 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
   let connection;
   try {
   if (!requestedRole || !['employer', 'job_seeker'].includes(requestedRole)) {
-      return res.status(422).json({ success: false, message: 'እባክዎ ትክክለኛ ሚና ይምረጡ (Please select either Job Seeker or Employer).' });
+      return res.status(422).json({ success: false, message: 'Please select either Job Seeker or Employer.' });
     }
     if (!userId && !email) {
       return res.status(400).json({ success: false, message: 'User identifier is required.' });
@@ -741,7 +811,7 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
     );
     if (users.length === 0) {
       await connection.rollback();
-      return res.status(404).json({ success: false, message: 'ተጠቃሚው አልተገኘም (User not found).' });
+      return res.status(404).json({ success: false, message: 'User not found.' });
     }
 
     const targetUser = users[0];
@@ -750,10 +820,10 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
       return res.status(403).json({ success: false, message: 'Please verify your email before selecting a role.' });
     }
 
-    const existingRole = resolveEffectiveRole(targetUser.role, targetUser.email);
+    const existingRole = resolveEffectiveRole(targetUser.role);
     const role = ['admin', 'super_admin'].includes(existingRole)
       ? existingRole
-      : resolveEffectiveRole(requestedRole, targetUser.email);
+      : resolveEffectiveRole(requestedRole);
     await connection.execute('UPDATE users SET role = ?, last_active_role = ? WHERE id = ?', [
       role,
       role === 'employer' ? 'employer' : role === 'job_seeker' ? 'seeker' : 'admin',
@@ -836,7 +906,7 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
 
     res.status(200).json({
       success: true, 
-      message: 'ሚናዎ በተሳካ ሁኔታ ተመዝግቧል! (Role updated successfully)',
+      message: 'Role updated successfully.',
       user: {
         id: targetUser.id,
         fullName: targetUser.full_name,
@@ -854,7 +924,7 @@ router.post(['/select-role', '/set-role'], async (req, res) => {
         onboardingState,
         last_active_role: role === 'employer' ? 'employer' : role === 'job_seeker' ? 'seeker' : 'admin',
         isAdmin: role === 'admin' || role === 'super_admin',
-        isSuperAdmin: ADMIN_EMAILS.has(String(targetUser.email).trim().toLowerCase()),
+        isSuperAdmin: role === 'super_admin',
       },
       token,
       redirect_to: onboardingState.route,

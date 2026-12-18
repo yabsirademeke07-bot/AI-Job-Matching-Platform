@@ -1,59 +1,59 @@
 const jwt = require('jsonwebtoken');
 const { getJwtSecret } = require('../../config/jwt');
 
-// 1. Authentication Check (Token መኖሩን እና ትክክለኛነቱን ማረጋገጫ)
+// Verify the request's authentication token.
 const protect = async (req, res, next) => {
   let token;
 
-  // Header ውስጥ Bearer Token መኖሩን ማረጋገጥ
+  // Check for a bearer token in the request header.
   if (
     req.headers.authorization &&
     req.headers.authorization.startsWith('Bearer')
   ) {
     try {
-      // Token ማውጣት
+      // Extract the token.
       token = req.headers.authorization.split(' ')[1];
 
-      // Token Verify ማድረግ
+      // Verify the token.
       const decoded = jwt.verify(token, getJwtSecret());
 
-      // User payload (userId, email, role) በ request object ላይ መጫን
+      // Attach the user payload to the request.
       req.user = decoded;
 
-      return next(); // ወደ ቀጣዩ controller ይለፈዋል
+      return next();
     } catch (error) {
       console.error('JWT Verification Error:', error.message);
       return res.status(401).json({
         success: false,
-        message: 'ተጠቃሚው አልገባም (Token የተሳሳተ ወይም የጊዜ ገደቡ ያለፈበት ነው) - እባክዎ እንደገና Login ያድርጉ!',
+        message: 'Invalid or expired token. Please log in again.',
       });
     }
   }
 
-  // Token ከሌለ
+  // Reject requests without a token.
   if (!token) {
     return res.status(401).json({
       success: false,
-      message: 'Token አልተገኘም! እባክዎ አስቀድመው ይግቡ እና Login ያድርጉ።',
+      message: 'Authentication token not found. Please log in.',
     });
   }
 };
 
-// 2. Role-Based Access Control (የተጠቃሚዎችን Role የመገደቢያ Middleware)
+// Restrict access by user role.
 const authorize = (...allowedRoles) => {
   return (req, res, next) => {
     if (!req.user || !req.user.role) {
       return res.status(403).json({
         success: false,
-        message: 'ይህንን አገልግሎት ለማግኘት የመግባት ፈቃድ የለዎትም።',
+        message: 'You are not authorized to access this resource.',
       });
     }
 
-    // የተጠቃሚው ሮል ከተፈቀዱት ሮሎች ውስጥ ከሌለ
+    // Reject roles that are not in the allowed list.
     if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
         success: false,
-        message: `የእርስዎ ሚና (${req.user.role}) ይህንን ገጽ ወይም API የመጠቀም ፈቃድ የለውም።`,
+        message: `Your role (${req.user.role}) is not authorized to access this page or API.`,
       });
     }
 

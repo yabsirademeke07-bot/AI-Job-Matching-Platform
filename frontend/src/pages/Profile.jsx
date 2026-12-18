@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getPendingApplication } from '../utils/applicationFlow';
+import { useLanguage } from '../context/LanguageContext';
 import { 
   User, Mail, Phone, GraduationCap, 
   Briefcase, Plus, Trash2, Award, Languages, Link as LinkIcon, 
@@ -8,6 +9,7 @@ import {
 } from 'lucide-react';
 
 const Profile = ({ userData = {}, cvFile = null, onContinue, onNavigateNext }) => {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
   const API_URL = import.meta.env.VITE_BACKEND_URL || '/api';
@@ -54,7 +56,7 @@ const Profile = ({ userData = {}, cvFile = null, onContinue, onNavigateNext }) =
   const [skills, setSkills] = useState(pendingSkills);
   const [newSkill, setNewSkill] = useState('');
 
-  const [languages, setLanguages] = useState(['English', 'አማርኛ']);
+  const [languages, setLanguages] = useState(['English', 'Amharic']);
   const [newLang, setNewLang] = useState('');
 
   // Personal Profile Data State
@@ -133,7 +135,7 @@ const Profile = ({ userData = {}, cvFile = null, onContinue, onNavigateNext }) =
     setLanguages(languages.filter((lang) => lang !== langToRemove));
   };
 
-  // 1. መረጃውን ለማስቀመጥ እና ወደ Dashboard ለመመለስ የተስተካከለ Handler
+  // Save the profile details and return to the dashboard.
   const handleSaveProfile = async () => {
     const fullName = `${profileData.firstName} ${profileData.lastName}`.trim();
     const payload = {
@@ -499,7 +501,7 @@ const Profile = ({ userData = {}, cvFile = null, onContinue, onNavigateNext }) =
         <div className="flex flex-wrap gap-2 py-1">
           {languages.map((lang) => (
             <span key={lang} className="px-3 py-1 rounded-full bg-purple-100 text-purple-700 text-xs font-semibold flex items-center border border-purple-200">
-              {lang}
+              {t(lang)}
             </span>
           ))}
         </div>

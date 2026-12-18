@@ -6,7 +6,7 @@ const { validateRealEmail } = require('../utils/emailValidator');
 
 const validationResponse = (res, errors) => res.status(422).json({
   success: false,
-  message: 'የተሳሳተ መረጃ ገብቷል (Validation failed)',
+  message: 'Validation failed.',
   errors,
 });
 

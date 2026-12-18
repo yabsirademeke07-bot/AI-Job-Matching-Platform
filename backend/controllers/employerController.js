@@ -4,6 +4,14 @@ const path = require('path');
 const crypto = require('crypto');
 const employerDocumentDir = path.resolve(__dirname, '..', 'private', 'employer-documents');
 const { createNotification } = require('../services/databaseNotificationService');
+const { getCandidateData, calculateCandidateMatch } = require('../services/employerMatchingService');
+const { prepareJobData } = require('../services/matchingDataService');
+const {
+  evaluateBusinessDocument,
+  inspectBusinessDocument,
+  parseStoredOcrResult,
+} = require('../services/companyDocumentVerificationService');
+const { evaluateJobModeration } = require('../services/jobModerationService');
 const { dispatchApplicationStatusWebhook } = require('../services/applicationStatusWebhook');
 const smsService = require('../services/smsService');
 const {
@@ -25,6 +33,151 @@ const isRejectedTin = (value) => {
   return [1, -1].some((step) => digits.every((digit, index) => (
     digit === (digits[0] + step * index + 10) % 10
   )));
+};
+
+const reviewCompanyDocument = async (file, company) => {
+  const inspection = await inspectBusinessDocument(file);
+  if (!inspection.available) {
+    if (inspection.error) console.warn('Gemini business-document review unavailable:', inspection.error.message);
+    return {
+      status: 'tin_checked',
+      source: 'tin_only',
+      notes: inspection.reason,
+      ocrResult: { check_status: 'unavailable', reason: inspection.reason },
+      officialDocument: null,
+      isVerified: false,
+    };
+  }
+
+  const evaluation = evaluateBusinessDocument(inspection.result, company);
+  const notes = evaluation.reason || 'Gemini confirmed the document type and matched the visible company details.';
+  return {
+    status: evaluation.status,
+    source: 'gemini',
+    notes,
+    ocrResult: { ...inspection.result, check_status: 'completed', review_summary: notes },
+    officialDocument: inspection.result.is_business_document && !inspection.result.is_blank,
+    isVerified: evaluation.status === 'auto_verified',
+  };
+};
+
+const getCompanyIdentifierConflict = async (executor, {
+  companyId,
+  tinNumber,
+  tradeLicenseNumber,
+  companyRegistrationNumber,
+}) => {
+  const [duplicateTinRows] = await executor.execute(
+    'SELECT id FROM company_profiles WHERE tin_number = ? AND id <> ? LIMIT 1',
+    [tinNumber, companyId],
+  );
+  if (duplicateTinRows.length) return 'This TIN is already registered to another company.';
+
+  const licenseNumbers = [...new Set([tradeLicenseNumber, companyRegistrationNumber].filter(Boolean))];
+  if (!licenseNumbers.length) return '';
+  const placeholders = licenseNumbers.map(() => '?').join(', ');
+  const [duplicateLicenseRows] = await executor.execute(
+    `SELECT id FROM company_profiles
+     WHERE id <> ? AND (
+       trade_license_number IN (${placeholders})
+       OR company_registration_number IN (${placeholders})
+     )
+     LIMIT 1`,
+    [companyId, ...licenseNumbers, ...licenseNumbers],
+  );
+  return duplicateLicenseRows.length
+    ? 'This trade license or registration number is already registered to another company.'
+    : '';
+};
+
+const isEmployerAllowedToPost = async (executor, employerId) => {
+  const [rows] = await executor.execute(
+    `SELECT u.is_active, cp.verification_status
+     FROM users u
+     LEFT JOIN company_profiles cp ON cp.employer_id = u.id
+     WHERE u.id = ? LIMIT 1`,
+    [employerId],
+  );
+  const employer = rows[0];
+  if (!employer || [false, 0, '0'].includes(employer.is_active)) {
+    return 'This employer account is suspended. Contact support before posting jobs.';
+  }
+  if (String(employer.verification_status || '').toLowerCase() === 'rejected') {
+    return 'Company verification was rejected. Contact support before posting jobs.';
+  }
+  return '';
+};
+
+const getJobSubmissionDecision = (job, { isSubmitting, scheduledAt = null } = {}) => {
+  if (!isSubmitting) {
+    return {
+      status: 'draft',
+      approvalStatus: 'pending',
+      isApproved: false,
+      isActive: false,
+      approvedAt: null,
+      publishedAt: null,
+      moderationStatus: 'pending',
+      moderationReason: null,
+      moderationCheckedAt: null,
+      message: 'Draft saved.',
+    };
+  }
+
+  const moderation = evaluateJobModeration(job);
+  if (moderation.flagged) {
+    return {
+      status: 'pending',
+      approvalStatus: 'pending',
+      isApproved: false,
+      isActive: false,
+      approvedAt: null,
+      publishedAt: null,
+      moderationStatus: 'flagged',
+      moderationReason: moderation.reason,
+      moderationCheckedAt: new Date(),
+      message: `Your job is under brief Admin review. ${moderation.reason}`,
+    };
+  }
+
+  return {
+    status: scheduledAt ? 'published' : 'active',
+    approvalStatus: 'approved',
+    isApproved: true,
+    isActive: !scheduledAt,
+    approvedAt: new Date(),
+    publishedAt: scheduledAt ? null : new Date(),
+    moderationStatus: 'auto_approved',
+    moderationReason: null,
+    moderationCheckedAt: new Date(),
+    message: scheduledAt ? 'Job approved and scheduled.' : 'Job approved and published.',
+  };
+};
+
+const notifyEmployerJobUnderReview = async ({ employerId, jobId, jobTitle, reason }) => {
+  try {
+    await createNotification({
+      userId: employerId,
+      type: 'JOB_STATUS',
+      title: 'Job submitted for brief review',
+      message: `Your job listing '${jobTitle}' is under brief Admin review: ${reason}`,
+      referenceType: 'JOB_STATUS',
+      referenceId: jobId,
+      relatedJobId: jobId,
+    });
+  } catch (error) {
+    console.warn('Employer job-review notification skipped:', error.message);
+  }
+};
+
+const dispatchAutoPublishedJob = async (job) => {
+  if (!job || !isPubliclyEligibleJob(job)) return null;
+  try {
+    return await dispatchPublishedJobNotifications(job);
+  } catch (error) {
+    console.warn('Auto-published job notification failed:', error.message);
+    return null;
+  }
 };
 
 const normalizeApplicationStatus = (value) => {
@@ -104,64 +257,59 @@ const parseJsonValue = (value, fallback) => {
   }
 };
 
-const enrichEmployerApplicants = (applicants, requiredSkillsByJob) => applicants.map((applicant) => {
-  const resumeSnapshot = parseJsonValue(applicant.resume_snapshot, {});
-  const extractedData = parseJsonValue(
-    applicant.ai_extracted_data,
-    resumeSnapshot.extractedData || {},
-  );
-  const profileSkills = parseJsonValue(applicant.profile_skills, []);
-  const cvSkills = parseJsonValue(
-    applicant.extracted_skills,
-    extractedData.skills || [],
-  );
-  const candidateSkills = [...new Set(
-    [...(Array.isArray(profileSkills) ? profileSkills : []), ...(Array.isArray(cvSkills) ? cvSkills : [])]
-      .map((skill) => typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)
-      .filter(Boolean),
-  )];
-  const requiredSkills = requiredSkillsByJob.get(String(applicant.job_id)) || [];
-  const matchedSkills = requiredSkills.filter((required) =>
-    candidateSkills.some((skill) => skill.toLowerCase() === required.toLowerCase()),
-  );
-  const missingSkills = requiredSkills.filter((required) =>
-    !matchedSkills.some((matched) => matched.toLowerCase() === required.toLowerCase()),
-  );
+const enrichEmployerApplicants = (applicants, requiredSkillsByJob) => applicants
+  .map((applicant) => {
+    const resumeSnapshot = parseJsonValue(applicant.resume_snapshot, {});
+    const extractedData = parseJsonValue(applicant.ai_extracted_data, resumeSnapshot.extractedData || {});
+    const requiredSkills = requiredSkillsByJob.get(String(applicant.job_id)) || [];
+    const candidate = calculateCandidateMatch(getCandidateData({
+      ...applicant,
+      candidate_id: applicant.candidate_id || applicant.job_seeker_id,
+      profile_skills: applicant.profile_skills || [],
+      profile_education: applicant.profile_education || [],
+      extracted_skills: applicant.extracted_skills || extractedData.skills || [],
+      extracted_experience: applicant.extracted_experience || extractedData.experience || [],
+      extracted_education: applicant.extracted_education || extractedData.education || [],
+      extracted_certifications: applicant.extracted_certifications || extractedData.certifications || [],
+    }), {
+      ...applicant,
+      title: applicant.job_title || applicant.title,
+      sector: applicant.job_sector || applicant.sector,
+      description: applicant.job_description || applicant.description,
+      experience_level: applicant.job_experience_level || applicant.experience_level,
+      location: applicant.job_location || applicant.location,
+      required_skills: applicant.required_skills,
+      additional_required_skills: requiredSkills,
+    });
 
-  return {
-    ...applicant,
-    candidateName: applicant.full_name,
-    candidateId: applicant.job_seeker_id,
-    jobTitle: applicant.job_title,
-    candidateLocation: applicant.candidate_location,
-    aiMatchScore: applicant.ai_match_score === null ? null : Number(applicant.ai_match_score),
-    matchScore: applicant.ai_match_score === null ? null : Number(applicant.ai_match_score),
-    skillsMatchScore: applicant.skills_match_score === null ? null : Number(applicant.skills_match_score),
-    experienceMatchScore: applicant.experience_match_score === null ? null : Number(applicant.experience_match_score),
-    domainMatchScore: applicant.domain_match_score === null ? null : Number(applicant.domain_match_score),
-    educationMatchScore: applicant.education_match_score === null ? null : Number(applicant.education_match_score),
-    softSkillsMatchScore: applicant.soft_skills_match_score === null ? null : Number(applicant.soft_skills_match_score),
-    matchedSkills,
-    candidateSkills,
-    requiredSkills,
-    missingSkills,
-    educationLevel: applicant.education_level || '',
-    experienceLevel: applicant.experience_level || '',
-    requiredEducation: applicant.required_education || '',
-    candidateSummary: applicant.headline || '',
-    aiRecommendation: applicant.ai_recommendation || '',
-    aiMatchSummary: applicant.ai_match_summary || '',
-    experience: parseJsonValue(
-      applicant.extracted_experience,
-      extractedData.experience || [],
-    ),
-    education: parseJsonValue(
-      applicant.extracted_education,
-      extractedData.education || parseJsonValue(applicant.profile_education, []),
-    ),
-    resumeUrl: applicant.file_url || null,
-  };
-});
+    return {
+      ...applicant,
+      ...candidate,
+      candidateName: applicant.full_name,
+      candidateId: applicant.candidate_id || applicant.job_seeker_id,
+      jobTitle: applicant.job_title || applicant.title,
+      candidateLocation: applicant.candidate_location || applicant.profile_location,
+      aiMatchScore: candidate.matchScore,
+      matchScore: candidate.matchScore,
+      matchTier: candidate.matchTier,
+      breakdown: candidate.breakdown,
+      isRelevantDomain: candidate.isRelevantDomain,
+      matchedSkills: candidate.matchedSkills,
+      candidateSkills: candidate.profile?.skills || [],
+      requiredSkills,
+      missingSkills: candidate.missingSkills,
+      educationLevel: applicant.education_level || '',
+      experienceLevel: applicant.experience_level || '',
+      requiredEducation: applicant.required_education || '',
+      candidateSummary: applicant.headline || '',
+      aiRecommendation: candidate.matchTier || '',
+      aiMatchSummary: candidate.matchSummary,
+      experience: parseJsonValue(applicant.extracted_experience, extractedData.experience || []),
+      education: parseJsonValue(applicant.extracted_education, extractedData.education || parseJsonValue(applicant.profile_education, [])),
+      resumeUrl: applicant.file_url || null,
+    };
+  })
+  .sort((first, second) => second.matchScore - first.matchScore || new Date(second.applied_at || 0) - new Date(first.applied_at || 0));
 
 const normalizeNullableText = (value) => {
   if (value === null || value === undefined) return null;
@@ -210,7 +358,7 @@ const normalizeJobPayload = (body = {}) => ({
   company_name: normalizeNullableText(body.company_name || body.companyName || body.company || body.employer_name) || '',
   description: normalizeNullableText(body.description),
   status: 'draft',
-  sector: normalizeNullableText(body.sector || body.category || body.department || body.categoryName) || 'General',
+  sector: normalizeNullableText(body.sector || body.category || body.department || body.categoryName) || '',
   sub_sectors: normalizeNullableText(body.sub_sectors || body.subSectors || (Array.isArray(body.sub_sectors ?? body.subSectors) ? (body.sub_sectors ?? body.subSectors)[0] : body.sub_sectors ?? body.subSectors)),
   job_type: normalizeNullableText(body.job_type || body.jobType || body.job_type_name) || 'full-time',
   experience_level: normalizeNullableText(body.experience_level || body.experienceLevel || body.experience_level_name) || 'mid-level',
@@ -250,6 +398,21 @@ const normalizeJobPayload = (body = {}) => ({
     .filter((skill) => skill.skill_name),
   required_languages: normalizeList(body.required_languages || body.requiredLanguages).map((language) => typeof language === 'string' ? { language_name: language } : language),
 });
+
+const validateMatchingRequirements = (job) => {
+  const sector = String(job.sector || '').trim();
+  if (!sector || ['general', 'other'].includes(sector.toLowerCase())) {
+    return 'Select a specific job sector.';
+  }
+  if (String(job.title || '').trim().length < 4) return 'Enter a meaningful job title (at least 4 characters).';
+  if (String(job.description || '').trim().length < 40) return 'Add a meaningful job description with at least 40 characters.';
+  const meaningfulSkills = job.required_skills.filter(({ skill_name }) => {
+    const skill = String(skill_name || '').trim();
+    return skill.length >= 2 || /^c(?:\+\+|#)$/i.test(skill);
+  });
+  if (!meaningfulSkills.length) return 'Add at least one meaningful required skill.';
+  return '';
+};
 
 const getOwnedJob = async (connection, jobId, employerId) => {
   const [rows] = await connection.execute('SELECT * FROM jobs WHERE id = ? AND employer_id = ?', [jobId, employerId]);
@@ -293,9 +456,51 @@ exports.uploadTinCertificate = async (req, res) => {
   const certificateUrl = `/api/employer/profile/tin-certificate/${path.basename(req.file.filename)}`;
   const certificateName = path.basename(req.file.originalname).replace(/[^\w.\- ]/g, '').slice(0, 255) || 'TIN certificate';
   try {
+    const [companyRows] = await db.execute(
+      `SELECT id, company_name, legal_business_name, tin_number,
+              trade_license_number, company_registration_number
+       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+      [req.user.id],
+    );
+    const company = companyRows[0];
+    if (!company) {
+      await fs.promises.unlink(req.file.path).catch((error) => console.error('Unable to remove unassociated TIN certificate:', error.message));
+      return res.status(404).json({ success: false, message: 'Save the company profile before uploading its certificate.' });
+    }
+    if (isRejectedTin(company.tin_number)) {
+      await fs.promises.unlink(req.file.path).catch((error) => console.error('Unable to remove TIN certificate for invalid TIN:', error.message));
+      return res.status(422).json({ success: false, message: 'Enter a valid 10-digit TIN before uploading its certificate.' });
+    }
+    const identifierConflict = await getCompanyIdentifierConflict(db, {
+      companyId: company.id,
+      tinNumber: company.tin_number,
+      tradeLicenseNumber: company.trade_license_number,
+      companyRegistrationNumber: company.company_registration_number,
+    });
+    if (identifierConflict) {
+      await fs.promises.unlink(req.file.path).catch((error) => console.error('Unable to remove duplicate TIN certificate:', error.message));
+      return res.status(409).json({ success: false, message: identifierConflict });
+    }
+    const verification = await reviewCompanyDocument(req.file, company);
+    const verificationMessage = verification.status === 'auto_verified'
+      ? 'Document check passed and the company was auto-verified.'
+      : verification.status === 'flagged'
+        ? `Document uploaded and flagged for Admin review: ${verification.notes}`
+        : 'TIN format and uniqueness passed. Automated document review is unavailable; the company can continue using the platform.';
     const [result] = await db.execute(
-      'UPDATE company_profiles SET tin_certificate_url = ?, tin_certificate_name = ? WHERE employer_id = ?',
-      [certificateUrl, certificateName, req.user.id]
+      `UPDATE company_profiles
+       SET tin_certificate_url = ?, tin_certificate_name = ?,
+           verification_document_url = ?, verification_requested_at = NOW(),
+           verification_reviewed_at = NULL, verification_reviewed_by = NULL,
+           verification_rejection_reason = NULL, verification_status = ?,
+           verification_source = ?, verification_notes = ?, ocr_result = ?,
+           is_verified = ?, verified_at = CASE WHEN ? = 1 THEN NOW() ELSE NULL END,
+           trade_license_official_document = ?
+       WHERE employer_id = ?`,
+      [certificateUrl, certificateName, certificateUrl,
+        verification.status, verification.source, verification.notes,
+        JSON.stringify(verification.ocrResult), verification.isVerified ? 1 : 0,
+        verification.isVerified ? 1 : 0, verification.officialDocument, req.user.id]
     );
     if (!result.affectedRows) {
       await fs.promises.unlink(req.file.path).catch((error) => {
@@ -303,7 +508,16 @@ exports.uploadTinCertificate = async (req, res) => {
       });
       return res.status(404).json({ success: false, message: 'Save the company profile before uploading its certificate.' });
     }
-    return res.status(201).json({ success: true, url: certificateUrl, fileName: certificateName });
+    return res.status(201).json({
+      success: true,
+      url: certificateUrl,
+      fileName: certificateName,
+      verificationStatus: verification.status,
+      verificationSource: verification.source,
+      verificationNotes: verification.notes,
+      ocrResult: verification.ocrResult,
+      message: verificationMessage,
+    });
   } catch (error) {
     await fs.promises.unlink(req.file.path).catch((unlinkError) => {
       console.error('Unable to remove failed TIN certificate upload:', unlinkError.message);
@@ -333,48 +547,52 @@ exports.uploadTradeLicense = async (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, message: 'A document file is required.' });
   const documentUrl = `/api/employer/profile/trade-license/${path.basename(req.file.filename)}`;
   const documentName = path.basename(req.file.originalname).replace(/[^\w.\- ]/g, '').slice(0, 255) || 'Business registration document';
-  let officialDocument = null;
-  let textExtracted = false;
-  if (path.extname(req.file.originalname).toLowerCase() === '.pdf') {
-    try {
-      const { extractText } = require('../services/cvAnalysisService');
-      const documentText = await extractText(req.file);
-      textExtracted = Boolean(documentText.trim());
-      const officialKeywords = [
-        'ንግድ ፈቃድ',
-        'የንግድ',
-        'trade license',
-        'commercial registration',
-        'ministry of trade',
-        'የንግድ ሚኒስቴር',
-        'tin',
-        'taxpayer',
-        'revenue',
-        'certificate of registration',
-        'business license',
-        'fdre',
-        'federal democratic republic',
-      ];
-      if (textExtracted) {
-        officialDocument = officialKeywords.some((keyword) =>
-          documentText.toLowerCase().includes(keyword.toLowerCase())
-        );
-      }
-    } catch (error) {
-      console.warn('Unable to extract text from uploaded trade-license PDF:', error.message);
-    }
-  }
   try {
+    const [companyRows] = await db.execute(
+      `SELECT id, company_name, legal_business_name, tin_number,
+              trade_license_number, company_registration_number
+       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+      [req.user.id],
+    );
+    const company = companyRows[0];
+    if (!company) {
+      await fs.promises.unlink(req.file.path).catch((error) => console.error('Unable to remove unassociated trade-license document:', error.message));
+      return res.status(404).json({ success: false, message: 'Save the company profile before uploading its document.' });
+    }
+    if (isRejectedTin(company.tin_number)) {
+      await fs.promises.unlink(req.file.path).catch((error) => console.error('Unable to remove document for invalid TIN:', error.message));
+      return res.status(422).json({ success: false, message: 'Enter a valid 10-digit TIN before uploading a business document.' });
+    }
+    const identifierConflict = await getCompanyIdentifierConflict(db, {
+      companyId: company.id,
+      tinNumber: company.tin_number,
+      tradeLicenseNumber: company.trade_license_number,
+      companyRegistrationNumber: company.company_registration_number,
+    });
+    if (identifierConflict) {
+      await fs.promises.unlink(req.file.path).catch((error) => console.error('Unable to remove duplicate trade-license document:', error.message));
+      return res.status(409).json({ success: false, message: identifierConflict });
+    }
+    const verification = await reviewCompanyDocument(req.file, company);
+    const verificationMessage = verification.status === 'auto_verified'
+      ? 'Document check passed and the company was auto-verified.'
+      : verification.status === 'flagged'
+        ? `Document uploaded and flagged for Admin review: ${verification.notes}`
+        : 'TIN format and uniqueness passed. Automated document review is unavailable; the company can continue using the platform.';
     const [result] = await db.execute(
       `UPDATE company_profiles
        SET trade_license_url = ?, trade_license_name = ?, trade_license_size_bytes = ?,
            trade_license_uploaded_at = NOW(), trade_license_official_document = ?,
            verification_document_url = ?, verification_requested_at = NOW(),
            verification_reviewed_at = NULL, verification_reviewed_by = NULL,
-           verification_rejection_reason = NULL, verification_status = 'pending',
-           is_verified = FALSE, verified_at = NULL
+           verification_rejection_reason = NULL, verification_status = ?,
+           verification_source = ?, verification_notes = ?, ocr_result = ?,
+           is_verified = ?, verified_at = CASE WHEN ? = 1 THEN NOW() ELSE NULL END
        WHERE employer_id = ?`,
-      [documentUrl, documentName, req.file.size, officialDocument, documentUrl, req.user.id]
+      [documentUrl, documentName, req.file.size, verification.officialDocument,
+        documentUrl, verification.status, verification.source, verification.notes,
+        JSON.stringify(verification.ocrResult), verification.isVerified ? 1 : 0,
+        verification.isVerified ? 1 : 0, req.user.id]
     );
     if (!result.affectedRows) {
       await fs.promises.unlink(req.file.path).catch((error) => {
@@ -388,8 +606,12 @@ exports.uploadTradeLicense = async (req, res) => {
       fileName: documentName,
       fileSize: req.file.size,
       uploadedAt: new Date().toISOString(),
-      officialDocument,
-      textExtracted,
+      officialDocument: verification.officialDocument,
+      verificationStatus: verification.status,
+      verificationSource: verification.source,
+      verificationNotes: verification.notes,
+      ocrResult: verification.ocrResult,
+      message: verificationMessage,
     });
   } catch (error) {
     await fs.promises.unlink(req.file.path).catch((unlinkError) => {
@@ -434,19 +656,43 @@ exports.updateCompanyProfile = async (req, res) => {
 
     console.log('--> Saving Company Profile for User:', userId);
     const companyName = nullable(data.companyName || data.company_name || data.name);
+    const [previousRows] = await db.execute(
+      `SELECT id, company_name, legal_business_name, tin_number, tin_certificate_url,
+              tin_certificate_name, trade_license_number, company_registration_number,
+              trade_license_url, trade_license_name, trade_license_size_bytes,
+              trade_license_uploaded_at, trade_license_official_document,
+              verification_document_url, verification_status, verification_source,
+              verification_notes, ocr_result, is_verified
+       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
+      [userId],
+    );
+    const previousCompany = previousRows[0] || {};
     const representativeTitle = nullable(data.jobTitle || data.position || data.representative_title);
     const companyPhone = phone;
-    const tinNumber = nullable(data.tinNumber || data.tin_number || data.taxId);
+    const tinInput = data.tinNumber ?? data.tin_number ?? data.taxId;
+    const tinNumber = typeof tinInput === 'string' ? tinInput : '';
     if (isRejectedTin(tinNumber)) {
-      return res.status(422).json({ success: false, message: 'Invalid TIN: This Tax Identification Number does not exist in the Ministry of Revenues registry.' });
+      return res.status(422).json({ success: false, message: 'TIN must be exactly 10 digits and cannot be an obvious dummy or sequential number.' });
     }
+    const currentCompanyId = Number(previousCompany.id) || 0;
     const companyRegistrationNumber = nullable(data.companyRegistrationNumber || data.company_registration_number);
     const tradeLicenseNumber = nullable(data.tradeLicenseNumber || data.trade_license_number || companyRegistrationNumber);
-    const tradeLicenseUrl = nullable(data.tradeLicenseUrl ?? data.trade_license_url ?? data.licenseDocumentUrl ?? data.license_document_url);
-    const tradeLicenseName = nullable(data.trade_license_name || data.tradeLicenseName);
-    const tradeLicenseSize = Number.isInteger(Number(data.trade_license_size_bytes)) ? Number(data.trade_license_size_bytes) || null : null;
-    const tradeLicenseUploadedAt = nullable(data.trade_license_uploaded_at);
-    const tradeLicenseOfficialDocument = typeof data.trade_license_official_document === 'boolean' ? data.trade_license_official_document : null;
+    const identifierConflict = await getCompanyIdentifierConflict(db, {
+      companyId: currentCompanyId,
+      tinNumber,
+      tradeLicenseNumber,
+      companyRegistrationNumber,
+    });
+    if (identifierConflict) {
+      return res.status(409).json({ success: false, message: identifierConflict });
+    }
+    const tinCertificateUrl = previousCompany.tin_certificate_url || null;
+    const tinCertificateName = previousCompany.tin_certificate_name || null;
+    const tradeLicenseUrl = previousCompany.trade_license_url || null;
+    const tradeLicenseName = previousCompany.trade_license_name || null;
+    const tradeLicenseSize = previousCompany.trade_license_size_bytes || null;
+    const tradeLicenseUploadedAt = previousCompany.trade_license_uploaded_at || null;
+    const tradeLicenseOfficialDocument = previousCompany.trade_license_official_document ?? null;
     const industry = nullable(data.industry);
     const companySize = nullable(data.companySize || data.company_size);
     const headquarters = nullable(data.headquarters || data.headquartersLocation || data.location);
@@ -463,12 +709,6 @@ exports.updateCompanyProfile = async (req, res) => {
     if (!companyName || !fullName || !companyPhone || !companySize || !industry || !headquarters) {
       return res.status(400).json({ success: false, message: 'Company name, representative, phone, company size, industry, and headquarters are required.' });
     }
-    const [previousRows] = await db.execute(
-      `SELECT company_name, representative_name, phone, industry, location, website, description
-       FROM company_profiles WHERE employer_id = ? LIMIT 1`,
-      [userId],
-    );
-    const previousCompany = previousRows[0] || {};
     await db.execute(
       `INSERT INTO company_profiles (
         employer_id, company_name, representative_name, representative_title, employer_type,
@@ -497,13 +737,98 @@ exports.updateCompanyProfile = async (req, res) => {
         legal_business_name = VALUES(legal_business_name), phone_operator = VALUES(phone_operator),
         updated_at = NOW()`,
       [userId, companyName, fullName, representativeTitle, employerType, workEmail, companyPhone, tinNumber,
-        nullable(data.tin_certificate_url),
-        nullable(data.tin_certificate_name),
+        tinCertificateUrl,
+        tinCertificateName,
         companyRegistrationNumber, tradeLicenseNumber, tradeLicenseUrl, tradeLicenseName,
         tradeLicenseSize, tradeLicenseUploadedAt, tradeLicenseOfficialDocument,
         industry, companySize, website, aboutCompany, aboutCompany, headquarters, socialMedia,
         nullable(data.hiringVolume || data.hiring_volume), nullable(data.linkedin),
         mission, vision, services, culture, benefits, legalBusinessName, phoneOperator]
+    );
+    const identityChanged = !previousCompany.id
+      || String(previousCompany.company_name || '').trim().toLowerCase() !== String(companyName || '').trim().toLowerCase()
+      || String(previousCompany.legal_business_name || '').trim().toLowerCase() !== String(legalBusinessName || '').trim().toLowerCase()
+      || String(previousCompany.tin_number || '') !== tinNumber
+      || String(previousCompany.trade_license_number || '') !== String(tradeLicenseNumber || '')
+      || String(previousCompany.company_registration_number || '') !== String(companyRegistrationNumber || '');
+    const hasVerificationDocument = Boolean(
+      previousCompany.trade_license_url
+      || previousCompany.tin_certificate_url
+      || previousCompany.verification_document_url
+    );
+    const storedOcrResult = parseStoredOcrResult(previousCompany.ocr_result);
+    let verification = {
+      status: 'tin_checked',
+      source: 'tin_only',
+      notes: 'TIN format and uniqueness checks passed. No verification document was uploaded.',
+      ocrResult: null,
+      isVerified: false,
+      officialDocument: null,
+    };
+
+    if (previousCompany.verification_status === 'rejected') {
+      verification = {
+        status: 'rejected',
+        source: previousCompany.verification_source || 'admin',
+        notes: previousCompany.verification_notes || 'Company verification was rejected by an administrator.',
+        ocrResult: storedOcrResult,
+        isVerified: false,
+        officialDocument: previousCompany.trade_license_official_document ?? null,
+      };
+    } else if (!identityChanged && previousCompany.verification_status) {
+      verification = {
+        status: previousCompany.verification_status,
+        source: previousCompany.verification_source || null,
+        notes: previousCompany.verification_notes || null,
+        ocrResult: storedOcrResult,
+        isVerified: Boolean(previousCompany.is_verified),
+        officialDocument: previousCompany.trade_license_official_document ?? null,
+      };
+    } else if (hasVerificationDocument && storedOcrResult?.check_status === 'completed') {
+      const evaluation = evaluateBusinessDocument(storedOcrResult, {
+        company_name: companyName,
+        legal_business_name: legalBusinessName,
+        tin_number: tinNumber,
+        trade_license_number: tradeLicenseNumber,
+        company_registration_number: companyRegistrationNumber,
+      });
+      verification = {
+        status: evaluation.status,
+        source: 'gemini',
+        notes: evaluation.reason || 'Gemini document check passed against the updated company details.',
+        ocrResult: storedOcrResult,
+        isVerified: evaluation.status === 'auto_verified',
+        officialDocument: Boolean(storedOcrResult.is_business_document && !storedOcrResult.is_blank),
+      };
+    } else if (hasVerificationDocument && storedOcrResult?.check_status === 'unavailable') {
+      verification = {
+        status: 'tin_checked',
+        source: 'tin_only',
+        notes: storedOcrResult.reason || 'TIN format and uniqueness checks passed; automated document review is unavailable.',
+        ocrResult: storedOcrResult,
+        isVerified: false,
+        officialDocument: null,
+      };
+    } else if (hasVerificationDocument) {
+      verification = {
+        status: 'flagged',
+        source: 'needs_review',
+        notes: 'The existing business document has not been checked by automated review.',
+        ocrResult: storedOcrResult,
+        isVerified: false,
+        officialDocument: previousCompany.trade_license_official_document ?? null,
+      };
+    }
+    await db.execute(
+      `UPDATE company_profiles
+       SET verification_status = ?, verification_source = ?, verification_notes = ?,
+           ocr_result = ?, is_verified = ?, verified_at = CASE WHEN ? = 1 THEN COALESCE(verified_at, NOW()) ELSE NULL END,
+           trade_license_official_document = ?
+       WHERE employer_id = ?`,
+      [verification.status, verification.source, verification.notes,
+        verification.ocrResult ? JSON.stringify(verification.ocrResult) : null,
+        verification.isVerified ? 1 : 0, verification.isVerified ? 1 : 0,
+        verification.officialDocument, userId],
     );
     await db.execute(
       `UPDATE users
@@ -516,7 +841,12 @@ exports.updateCompanyProfile = async (req, res) => {
     const companyValues = { company_name: companyName, representative_name: fullName, phone: companyPhone, industry, location: headquarters, website, description: aboutCompany };
     const changedCompanyFields = Object.keys(companyValues).filter((key) => String(previousCompany[key] ?? '') !== String(companyValues[key] ?? ''));
     await recordProfileActivity(req, { userId: req.user.id, description: `Updated company profile${changedCompanyFields.length ? `: ${changedCompanyFields.join(', ')}` : ''}`, oldValues: previousCompany, newValues: companyValues });
-    return res.json({ success: true, message: 'Company profile saved successfully!' });
+    return res.json({
+      success: true,
+      message: 'Company profile saved successfully.',
+      verificationStatus: verification.status,
+      verificationNotes: verification.notes,
+    });
   } catch (error) {
     console.error('--> [PROFILE SAVE ERROR]:', error.message);
     const message = process.env.NODE_ENV === 'production'
@@ -757,11 +1087,8 @@ exports.getEmployerApplications = async (req, res) => {
       conditions.push('a.job_id = ?');
       params.push(jobId);
     }
-    if (status && status !== 'all') {
-      if (status === 'high_match') {
-        conditions.push('a.ai_match_score >= ?');
-        params.push(80);
-      } else if (['review', 'in_review'].includes(status)) {
+    if (status && status !== 'all' && status !== 'high_match') {
+      if (['review', 'in_review'].includes(status)) {
         conditions.push("LOWER(REPLACE(a.status, '_', ' ')) IN ('review', 'in review', 'under-review', 'under review')");
       } else if (status === 'interview') {
         conditions.push("LOWER(a.status) IN ('interview', 'interviewed', 'interview-scheduled', 'interview scheduled')");
@@ -791,6 +1118,7 @@ exports.getEmployerApplications = async (req, res) => {
       'a.id AS application_id',
       'a.job_id',
       'a.job_seeker_id',
+      'a.job_seeker_id AS candidate_id',
       'a.status',
       'a.ai_match_score',
       'a.applied_at',
@@ -801,6 +1129,14 @@ exports.getEmployerApplications = async (req, res) => {
       'u.phone',
       'u.avatar_url',
       'j.title AS job_title',
+      'j.sector AS job_sector',
+      'j.description AS job_description',
+      'j.job_type',
+      'j.work_mode',
+      'j.location AS job_location',
+      'j.experience_level AS job_experience_level',
+      'j.parsed_job_data',
+      'j.job_embedding',
       'j.education_qualification AS required_education',
     ];
 
@@ -818,10 +1154,19 @@ exports.getEmployerApplications = async (req, res) => {
     if (applicationColumns.has('ai_missing_skills')) selectedApplicationFields.push('a.ai_missing_skills');
     if (profileColumns.has('headline')) selectedApplicationFields.push('jsp.headline');
     if (profileColumns.has('location')) selectedApplicationFields.push('jsp.location AS candidate_location');
+    if (profileColumns.has('city')) selectedApplicationFields.push('jsp.city');
     if (profileColumns.has('skills')) selectedApplicationFields.push('jsp.skills AS profile_skills');
     if (profileColumns.has('experience_level')) selectedApplicationFields.push('jsp.experience_level');
     if (profileColumns.has('education')) selectedApplicationFields.push('jsp.education AS profile_education');
     if (profileColumns.has('education_level')) selectedApplicationFields.push('jsp.education_level');
+    if (profileColumns.has('job_category')) selectedApplicationFields.push('jsp.job_category');
+    if (profileColumns.has('preferred_job_type')) selectedApplicationFields.push('jsp.preferred_job_type');
+    if (profileColumns.has('preferred_work_mode')) selectedApplicationFields.push('jsp.preferred_work_mode');
+    if (profileColumns.has('work_setup')) selectedApplicationFields.push('jsp.work_setup');
+    if (profileColumns.has('job_type')) selectedApplicationFields.push('jsp.job_type AS profile_job_type');
+    if (profileColumns.has('parsed_json_payload')) selectedApplicationFields.push('jsp.parsed_json_payload');
+    if (profileColumns.has('parsed_cv_data')) selectedApplicationFields.push('jsp.parsed_cv_data');
+    if (profileColumns.has('cv_embedding')) selectedApplicationFields.push('jsp.cv_embedding');
     if (profileColumns.has('candidate_summary')) selectedApplicationFields.push('jsp.candidate_summary');
     if (cvAnalysisColumns.has('extracted_skills')) selectedApplicationFields.push('ca.extracted_skills');
     if (cvAnalysisColumns.has('extracted_experience')) selectedApplicationFields.push('ca.extracted_experience');
@@ -883,13 +1228,16 @@ exports.getEmployerApplications = async (req, res) => {
         requiredSkillsByJob.set(key, [...(requiredSkillsByJob.get(key) || []), row.skill_name]);
       }
     }
-    const applications = enrichEmployerApplicants(rows, requiredSkillsByJob);
+    const scoredApplications = enrichEmployerApplicants(rows, requiredSkillsByJob);
+    const applications = status === 'high_match'
+      ? scoredApplications.filter((application) => application.matchScore >= 80)
+      : scoredApplications;
     const rawCounts = countRows[0] || {};
     const counts = {
       all: Number(rawCounts.total_count || 0),
       pending: Number(rawCounts.pending_count || 0),
       review: Number(rawCounts.review_count || 0),
-      highMatch: Number(rawCounts.high_match_count || 0),
+      highMatch: applications.filter((application) => application.matchScore >= 80).length,
       shortlisted: Number(rawCounts.shortlisted_count || 0),
       interview: Number(rawCounts.interview_count || 0),
       hired: Number(rawCounts.hired_count || 0),
@@ -910,6 +1258,8 @@ exports.createJob = async (req, res) => {
     if (!job.title || !companyName || !job.description || !job.deadline) {
       return res.status(400).json({ success: false, message: 'Title, company name, description, and a valid application deadline are required.' });
     }
+    const requirementError = validateMatchingRequirements(job);
+    if (requirementError) return res.status(400).json({ success: false, message: requirementError });
     job.company_name = companyName;
     if (job.deadline < new Date().toISOString().slice(0, 10)) return res.status(400).json({ success: false, message: 'Application deadline must be today or a future date.' });
     if (job.salary_min !== null && job.salary_min < 0 || job.salary_max !== null && job.salary_max < 0) {
@@ -919,9 +1269,20 @@ exports.createJob = async (req, res) => {
     if (job.salary_min !== null && job.salary_max !== null && job.salary_max < job.salary_min) {
       return res.status(400).json({ success: false, message: 'Maximum salary must be greater than or equal to minimum salary.' });
     }
-    const requiredSkillsText = job.required_skills.map((skill) => skill.skill_name).join(', ');
+    const postingAccessError = await isEmployerAllowedToPost(connection, req.user.id);
+    if (postingAccessError) return res.status(403).json({ success: false, message: postingAccessError });
     const requestedStatus = String(req.body.status || 'draft').trim().toLowerCase();
     const isSubmitting = ['pending', 'pending_approval', 'published', 'active', 'scheduled'].includes(requestedStatus);
+    const moderationDecision = getJobSubmissionDecision(job, {
+      isSubmitting,
+      scheduledAt: job.scheduled_date,
+    });
+    const matchingData = await prepareJobData({
+      ...job,
+      preferred_skills: req.body.preferred_skills || req.body.preferredSkills,
+      required_skills: job.required_skills.map((skill) => skill.skill_name),
+    });
+    const requiredSkillsText = job.required_skills.map((skill) => skill.skill_name).join(', ');
     await connection.beginTransaction();
     const slug = `${job.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${Date.now()}`;
     const [result] = await connection.execute(`
@@ -930,14 +1291,22 @@ exports.createJob = async (req, res) => {
         job_type, experience_level, location, work_address, state_province,
         work_mode, gender_preference, salary_min, salary_max, currency, salary_period,
         is_salary_negotiable, benefits, education_qualification, vacancies, deadline,
-        scheduled_date, is_urgent, required_skills, status, approval_status, is_approved, is_active, published_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', FALSE, FALSE, NULL)
+        scheduled_date, is_urgent, required_skills, parsed_job_data, job_embedding,
+        job_parsed_at, status, approval_status, is_approved, is_active, approved_at,
+        published_at, moderation_status, moderation_reason, moderation_checked_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?)
     `, [req.user.id, job.title, companyName, slug, job.description, job.sector, job.sub_sectors,
       job.job_type, job.experience_level, job.location, job.work_address, job.state_province,
       job.work_mode, job.gender_preference, job.salary_min, job.salary_max,
       job.currency, job.salary_period, job.is_salary_negotiable, job.benefits,
       job.education_qualification, job.vacancies, job.deadline, job.scheduled_date, job.is_urgent, requiredSkillsText,
-      isSubmitting ? 'pending' : 'draft']);
+      JSON.stringify(matchingData.parsedJobData),
+      matchingData.jobEmbedding ? JSON.stringify(matchingData.jobEmbedding) : null,
+      moderationDecision.status, moderationDecision.approvalStatus,
+      moderationDecision.isApproved, moderationDecision.isActive,
+      moderationDecision.approvedAt, moderationDecision.publishedAt,
+      moderationDecision.moderationStatus, moderationDecision.moderationReason,
+      moderationDecision.moderationCheckedAt]);
     const jobId = result.insertId;
     for (const skill of job.required_skills) if (skill.skill_name) await connection.execute('INSERT INTO job_required_skills (job_id, skill_name, proficiency_level, is_must_have) VALUES (?, ?, ?, ?)', [jobId, String(skill.skill_name).trim(), skill.proficiency_level || 'intermediate', Boolean(skill.is_must_have)]);
     for (const language of job.required_languages) if (language.language_name) await connection.execute('INSERT INTO job_required_languages (job_id, language_name, proficiency, is_must_have) VALUES (?, ?, ?, ?)', [jobId, String(language.language_name).trim(), language.proficiency || 'professional-working', Boolean(language.is_must_have)]);
@@ -945,7 +1314,13 @@ exports.createJob = async (req, res) => {
     await connection.commit();
     const [rows] = await connection.execute("SELECT *, DATE_FORMAT(scheduled_date, '%Y-%m-%dT%H:%i:%sZ') AS scheduledAt FROM jobs WHERE id = ?", [jobId]);
     let telegramNotification = { sent: false, message: 'Telegram alert was not sent.' };
-    if (isSubmitting) {
+    if (moderationDecision.moderationStatus === 'flagged') {
+      await notifyEmployerJobUnderReview({
+        employerId: req.user.id,
+        jobId,
+        jobTitle: job.title,
+        reason: moderationDecision.moderationReason,
+      });
       try {
         await notifyAdminNewJobSubmitted({ ...rows[0], jobId });
         telegramNotification = { sent: true, message: 'Job submission alert sent to the admin Telegram chat.' };
@@ -953,10 +1328,13 @@ exports.createJob = async (req, res) => {
         console.error('Telegram job submission alert failed:', telegramError.message);
         telegramNotification = { sent: false, message: 'Job saved, but the Telegram alert could not be delivered.' };
       }
+    } else if (moderationDecision.moderationStatus === 'auto_approved') {
+      telegramNotification = await dispatchAutoPublishedJob(rows[0]);
     }
     return res.status(201).json({
       success: true,
       ...rows[0],
+      message: moderationDecision.message,
       isScheduled: Boolean(job.scheduled_date),
       jobId,
       id: jobId,
@@ -1012,6 +1390,8 @@ exports.getEmployerJobs = async (req, res) => {
 exports.updateJob = async (req, res) => {
   const job = normalizeJobPayload(req.body);
   if (!job.title || !job.company_name || !job.description || !job.deadline) return res.status(400).json({ success: false, message: 'Title, company name, description, and a valid application deadline are required.' });
+  const requirementError = validateMatchingRequirements(job);
+  if (requirementError) return res.status(400).json({ success: false, message: requirementError });
   if (job.deadline < new Date().toISOString().slice(0, 10)) return res.status(400).json({ success: false, message: 'Application deadline must be today or a future date.' });
   if (job.salary_min !== null && job.salary_min < 0 || job.salary_max !== null && job.salary_max < 0) {
     return res.status(400).json({ success: false, message: 'Salary amounts cannot be negative.' });
@@ -1021,33 +1401,91 @@ exports.updateJob = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Maximum salary must be greater than or equal to minimum salary.' });
   }
   const requiredSkillsText = job.required_skills.map((skill) => skill.skill_name).join(', ');
+  let connection;
   try {
+    connection = await db.getConnection();
+    const postingAccessError = await isEmployerAllowedToPost(connection, req.user.id);
+    if (postingAccessError) return res.status(403).json({ success: false, message: postingAccessError });
     const requestedStatus = String(req.body.status || 'draft').trim().toLowerCase();
     const isSubmitting = ['pending', 'pending_approval', 'published', 'active', 'scheduled'].includes(requestedStatus);
-    const [result] = await db.execute(`UPDATE jobs
+    const moderationDecision = getJobSubmissionDecision(job, {
+      isSubmitting,
+      scheduledAt: job.scheduled_date,
+    });
+    const matchingData = await prepareJobData({
+      ...job,
+      preferred_skills: req.body.preferred_skills || req.body.preferredSkills,
+      required_skills: job.required_skills.map((skill) => skill.skill_name),
+    });
+    await connection.beginTransaction();
+    const [result] = await connection.execute(`UPDATE jobs
       SET title = ?, company_name = ?, description = ?, sector = ?, sub_sectors = ?,
           job_type = ?, experience_level = ?, location = ?, work_address = ?,
           state_province = ?, work_mode = ?, gender_preference = ?, salary_min = ?, salary_max = ?,
           currency = ?, salary_period = ?, is_salary_negotiable = ?, benefits = ?,
           education_qualification = ?, vacancies = ?, deadline = ?, scheduled_date = ?, required_skills = ?,
-          status = ?, approval_status = 'pending', is_approved = FALSE,
-          approved_by = NULL, approved_at = NULL, is_active = FALSE,
-          published_at = NULL,
+          parsed_job_data = ?, job_embedding = ?, job_parsed_at = NOW(),
+          status = ?, approval_status = ?, is_approved = ?,
+          approved_by = NULL, approved_at = ?, is_active = ?,
+          published_at = ?, moderation_status = ?, moderation_reason = ?,
+          moderation_checked_at = ?,
           closed_at = NULL, rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
       WHERE id = ? AND employer_id = ?`, [job.title, job.company_name, job.description, job.sector, job.sub_sectors,
       job.job_type, job.experience_level, job.location, job.work_address,
       job.state_province, job.work_mode, job.gender_preference, job.salary_min, job.salary_max,
       job.currency, job.salary_period, job.is_salary_negotiable, job.benefits,
       job.education_qualification, job.vacancies, job.deadline, job.scheduled_date, requiredSkillsText,
-      isSubmitting ? 'pending' : 'draft', req.params.jobId, req.user.id]);
-    if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Job not found.' });
-    const [rows] = await db.execute("SELECT *, DATE_FORMAT(scheduled_date, '%Y-%m-%dT%H:%i:%sZ') AS scheduledAt FROM jobs WHERE id = ?", [req.params.jobId]);
+      JSON.stringify(matchingData.parsedJobData),
+      matchingData.jobEmbedding ? JSON.stringify(matchingData.jobEmbedding) : null,
+      moderationDecision.status, moderationDecision.approvalStatus,
+      moderationDecision.isApproved, moderationDecision.approvedAt,
+      moderationDecision.isActive, moderationDecision.publishedAt,
+      moderationDecision.moderationStatus, moderationDecision.moderationReason,
+      moderationDecision.moderationCheckedAt, req.params.jobId, req.user.id]);
+    if (!result.affectedRows) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, message: 'Job not found.' });
+    }
+    await connection.execute('DELETE FROM job_required_skills WHERE job_id = ?', [req.params.jobId]);
+    for (const skill of job.required_skills) {
+      await connection.execute(
+        `INSERT INTO job_required_skills (job_id, skill_name, proficiency_level, is_must_have)
+         VALUES (?, ?, ?, ?)`,
+        [req.params.jobId, skill.skill_name, skill.proficiency_level || 'intermediate', Boolean(skill.is_must_have)],
+      );
+    }
+    await connection.commit();
+    const [rows] = await connection.execute("SELECT *, DATE_FORMAT(scheduled_date, '%Y-%m-%dT%H:%i:%sZ') AS scheduledAt FROM jobs WHERE id = ?", [req.params.jobId]);
+    if (moderationDecision.moderationStatus === 'flagged') {
+      await notifyEmployerJobUnderReview({
+        employerId: req.user.id,
+        jobId: Number(req.params.jobId),
+        jobTitle: job.title,
+        reason: moderationDecision.moderationReason,
+      });
+      try {
+        await notifyAdminNewJobSubmitted({ ...rows[0], jobId: Number(req.params.jobId) });
+      } catch (notificationError) {
+        console.error('Telegram job review alert failed:', notificationError.message);
+      }
+    } else if (moderationDecision.moderationStatus === 'auto_approved') {
+      await dispatchAutoPublishedJob(rows[0]);
+    }
     return res.json({
       success: true,
       ...rows[0],
+      message: moderationDecision.message,
       isScheduled: Boolean(rows[0]?.scheduled_date),
     });
-  } catch (error) { return res.status(500).json({ success: false, message: 'Failed to update job.' }); }
+  } catch (error) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rollbackError) { console.error('Job update rollback failed:', rollbackError.message); }
+    }
+    console.error('Employer job update failed:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update job.' });
+  } finally {
+    connection?.release();
+  }
 };
 
 exports.setJobStatus = async (req, res) => {
@@ -1060,47 +1498,65 @@ exports.setJobStatus = async (req, res) => {
   const isPublishing = ['published', 'active', 'approved', 'pending_approval'].includes(requestedStatus) || isScheduling;
   try {
     const [[previousJob]] = await db.execute(
-      'SELECT status, approval_status, is_approved, approved_by, approved_at, is_active, scheduled_date, published_at FROM jobs WHERE id = ? AND employer_id = ? LIMIT 1',
+      'SELECT * FROM jobs WHERE id = ? AND employer_id = ? LIMIT 1',
       [req.params.jobId, req.user.id],
     );
     if (!previousJob) return res.status(404).json({ success: false, message: 'Job not found.' });
+    if (isPublishing && !isSuperAdmin) {
+      const postingAccessError = await isEmployerAllowedToPost(db, req.user.id);
+      if (postingAccessError) return res.status(403).json({ success: false, message: postingAccessError });
+    }
     const lifecycleStatus = requestedStatus === 'pending_approval' || isScheduling
       ? 'published'
-      : requestedStatus;
+      : requestedStatus === 'approved' ? 'active' : requestedStatus;
     if (!['draft', 'published', 'active', 'paused', 'closed', 'expired'].includes(lifecycleStatus)) {
       return res.status(422).json({ success: false, message: 'Invalid job lifecycle status.' });
     }
-    const nextStatus = isPublishing && !isSuperAdmin ? 'pending'
-      : isScheduling ? 'published'
-        : isPublishing && isSuperAdmin ? 'active' : lifecycleStatus;
-    const needsReview = isPublishing && !isSuperAdmin;
-    const approvalStatus = needsReview ? 'pending'
-      : isPublishing && isSuperAdmin ? 'approved' : previousJob.approval_status || 'pending';
-    const isApproved = needsReview ? false
+    const moderationDecision = isPublishing && !isSuperAdmin
+      ? getJobSubmissionDecision(previousJob, {
+        isSubmitting: true,
+        scheduledAt: isScheduling ? requestedScheduledAt || previousJob.scheduled_date || new Date() : null,
+      })
+      : null;
+    const nextStatus = moderationDecision?.status
+      || (isPublishing && isSuperAdmin ? 'active' : lifecycleStatus);
+    const approvalStatus = moderationDecision?.approvalStatus
+      || (isPublishing && isSuperAdmin ? 'approved' : previousJob.approval_status || 'pending');
+    const isApproved = moderationDecision ? moderationDecision.isApproved
       : isPublishing && isSuperAdmin ? true : Boolean(previousJob.is_approved);
-    const isActive = isPublishing && isSuperAdmin ? true
-      : isPublishing ? false
-      : ['active', 'published'].includes(nextStatus) && approvalStatus === 'approved';
-    const approvedBy = needsReview ? null
+    const isActive = moderationDecision ? moderationDecision.isActive
+      : isPublishing && isSuperAdmin ? true
+        : ['active', 'published'].includes(nextStatus) && approvalStatus === 'approved';
+    const approvedBy = moderationDecision ? null
       : isPublishing && isSuperAdmin ? req.user.id : previousJob.approved_by;
-    const approvedAt = needsReview ? null
+    const approvedAt = moderationDecision ? moderationDecision.approvedAt
       : isPublishing && isSuperAdmin ? new Date() : previousJob.approved_at;
-    const scheduledDate = isScheduling
-      ? requestedScheduledAt || previousJob.scheduled_date || new Date()
-      : isPublishing || ['paused', 'closed', 'expired'].includes(nextStatus) ? null : previousJob.scheduled_date;
-    const publishedAt = isPublishing && isSuperAdmin && !isScheduling
-      ? previousJob.published_at || new Date()
-      : isPublishing ? null : lifecycleStatus === 'draft' ? null : previousJob.published_at;
+    const scheduledDate = moderationDecision
+      ? moderationDecision.status === 'published' ? isScheduling
+        ? requestedScheduledAt || previousJob.scheduled_date || new Date() : null
+        : null
+      : isScheduling
+        ? requestedScheduledAt || previousJob.scheduled_date || new Date()
+        : isPublishing || ['paused', 'closed', 'expired'].includes(nextStatus) ? null : previousJob.scheduled_date;
+    const publishedAt = moderationDecision ? moderationDecision.publishedAt
+      : isPublishing && isSuperAdmin && !isScheduling
+        ? previousJob.published_at || new Date()
+        : isPublishing ? null : lifecycleStatus === 'draft' ? null : previousJob.published_at;
+    const moderationStatus = moderationDecision?.moderationStatus || previousJob.moderation_status || 'pending';
+    const moderationReason = moderationDecision ? moderationDecision.moderationReason : previousJob.moderation_reason;
+    const moderationCheckedAt = moderationDecision ? moderationDecision.moderationCheckedAt : previousJob.moderation_checked_at;
     const [result] = await db.execute(`UPDATE jobs
       SET status = ?, approval_status = ?, is_approved = ?, approved_by = ?, approved_at = ?,
           is_active = ?, scheduled_date = ?, published_at = ?,
+          moderation_status = ?, moderation_reason = ?, moderation_checked_at = ?,
           rejection_reason = CASE WHEN ? = TRUE THEN NULL ELSE rejection_reason END,
           reviewed_by = CASE WHEN ? = TRUE THEN NULL ELSE reviewed_by END,
           reviewed_at = CASE WHEN ? = TRUE THEN NULL ELSE reviewed_at END,
           closed_at = CASE WHEN ? = 'closed' THEN COALESCE(closed_at, NOW()) ELSE NULL END,
           updated_at = NOW()
       WHERE id = ? AND employer_id = ?`, [nextStatus, approvalStatus, isApproved, approvedBy, approvedAt,
-      isActive, scheduledDate, publishedAt, needsReview, needsReview, needsReview, nextStatus,
+      isActive, scheduledDate, publishedAt, moderationStatus, moderationReason, moderationCheckedAt,
+      isPublishing && !isSuperAdmin, isPublishing && !isSuperAdmin, isPublishing && !isSuperAdmin, nextStatus,
       req.params.jobId, req.user.id]);
     if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Job not found.' });
     const [rows] = await db.execute('SELECT * FROM jobs WHERE id = ? AND employer_id = ?', [req.params.jobId, req.user.id]);
@@ -1108,17 +1564,37 @@ exports.setJobStatus = async (req, res) => {
     const wasPubliclyAvailable = String(previousJob.approval_status || '').toLowerCase() === 'approved'
       && ['active', 'published'].includes(String(previousJob.status || '').toLowerCase())
       && [true, 1, '1'].includes(previousJob.is_active);
-    if (isPublishing && !wasPubliclyAvailable && rows[0] && isPubliclyEligibleJob(rows[0])) {
-      telegramNotification = await dispatchPublishedJobNotifications(rows[0]);
+    if (moderationDecision?.moderationStatus === 'flagged') {
+      await notifyEmployerJobUnderReview({
+        employerId: req.user.id,
+        jobId: Number(req.params.jobId),
+        jobTitle: previousJob.title,
+        reason: moderationDecision.moderationReason,
+      });
+      try {
+        await notifyAdminNewJobSubmitted({ ...rows[0], jobId: Number(req.params.jobId) });
+      } catch (notificationError) {
+        console.error('Telegram job review alert failed:', notificationError.message);
+      }
+    } else if (isPublishing && !wasPubliclyAvailable && rows[0]) {
+      telegramNotification = await dispatchAutoPublishedJob(rows[0]);
     }
-    return res.status(200).json({ success: true, status: rows[0]?.status || nextStatus, approval_status: rows[0]?.approval_status, job: rows[0] || null, telegramNotification, ...(rows[0] || {}) });
+    return res.status(200).json({
+      success: true,
+      status: rows[0]?.status || nextStatus,
+      approval_status: rows[0]?.approval_status,
+      job: rows[0] || null,
+      telegramNotification,
+      ...(moderationDecision ? { message: moderationDecision.message } : {}),
+      ...(rows[0] || {}),
+    });
   } catch (error) { return res.status(500).json({ success: false, message: 'Failed to update job status.' }); }
 };
 
 exports.publishJobNow = async (req, res) => {
   try {
     const [[job]] = await db.execute(
-      `SELECT status, approval_status, approved_by, approved_at, deadline,
+      `SELECT *, deadline,
               (deadline IS NOT NULL AND deadline < CURRENT_DATE) AS deadline_expired
        FROM jobs WHERE id = ? AND employer_id = ? LIMIT 1`,
       [req.params.jobId, req.user.id],
@@ -1142,21 +1618,27 @@ exports.publishJobNow = async (req, res) => {
       return res.status(409).json({ success: false, message: 'This job is awaiting admin approval and cannot be published yet.' });
     }
 
-    const isSubmissionForReview = status === 'draft' && approvalStatus !== 'approved';
+    const postingAccessError = await isEmployerAllowedToPost(db, req.user.id);
+    if (postingAccessError) return res.status(403).json({ success: false, message: postingAccessError });
+    const moderationDecision = getJobSubmissionDecision(job, { isSubmitting: true });
     const [result] = await db.execute(`UPDATE jobs
       SET status = ?, approval_status = ?, is_approved = ?, approved_by = ?,
           approved_at = ?, is_active = ?, scheduled_date = NULL, published_at = ?,
+          moderation_status = ?, moderation_reason = ?, moderation_checked_at = ?,
           rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL,
           closed_at = NULL, updated_at = NOW()
       WHERE id = ? AND employer_id = ? AND status = ?`,
     [
-      isSubmissionForReview ? 'pending' : 'active',
-      isSubmissionForReview ? 'pending' : 'approved',
-      !isSubmissionForReview,
-      isSubmissionForReview ? null : job.approved_by,
-      isSubmissionForReview ? null : job.approved_at,
-      !isSubmissionForReview,
-      isSubmissionForReview ? null : new Date(),
+      moderationDecision.status,
+      moderationDecision.approvalStatus,
+      moderationDecision.isApproved,
+      null,
+      moderationDecision.approvedAt,
+      moderationDecision.isActive,
+      moderationDecision.publishedAt,
+      moderationDecision.moderationStatus,
+      moderationDecision.moderationReason,
+      moderationDecision.moderationCheckedAt,
       req.params.jobId,
       req.user.id,
       job.status,
@@ -1167,12 +1649,27 @@ exports.publishJobNow = async (req, res) => {
       'SELECT * FROM jobs WHERE id = ? AND employer_id = ?',
       [req.params.jobId, req.user.id],
     );
+    if (moderationDecision.moderationStatus === 'flagged') {
+      await notifyEmployerJobUnderReview({
+        employerId: req.user.id,
+        jobId: Number(req.params.jobId),
+        jobTitle: job.title,
+        reason: moderationDecision.moderationReason,
+      });
+      try {
+        await notifyAdminNewJobSubmitted({ ...publishedJob, jobId: Number(req.params.jobId) });
+      } catch (notificationError) {
+        console.error('Telegram job review alert failed:', notificationError.message);
+      }
+    } else {
+      await dispatchAutoPublishedJob(publishedJob);
+    }
     return res.status(200).json({
       success: true,
       status: publishedJob.status,
       approval_status: publishedJob.approval_status,
       job: publishedJob,
-      message: isSubmissionForReview ? 'Job submitted for admin review.' : 'Job is now live.',
+      message: moderationDecision.message,
     });
   } catch (error) {
     console.error('Immediate job publication failed:', error.message);
@@ -1187,7 +1684,7 @@ exports.deleteJob = async (req, res) => {
 
 exports.getJobApplicants = async (req, res) => {
   try {
-    const [job] = await db.execute('SELECT id, title, status FROM jobs WHERE id = ? AND employer_id = ?', [req.params.jobId, req.user.id]);
+    const [job] = await db.execute('SELECT * FROM jobs WHERE id = ? AND employer_id = ?', [req.params.jobId, req.user.id]);
     if (!job.length) return res.status(404).json({ success: false, message: 'Job not found.' });
     const [requiredSkillRows] = await db.execute(
       'SELECT skill_name FROM job_required_skills WHERE job_id = ? ORDER BY skill_name ASC',
@@ -1195,7 +1692,7 @@ exports.getJobApplicants = async (req, res) => {
     );
     const searchTerm = String(req.query.search || '').trim();
     const [applicants] = await db.execute(
-      `SELECT a.id AS application_id, a.job_id, a.job_seeker_id, a.status,
+      `SELECT a.id AS application_id, a.job_id, a.job_seeker_id, a.job_seeker_id AS candidate_id, a.status,
               a.ai_match_score, a.skills_match_score, a.experience_match_score,
               a.education_match_score, a.location_match_score, a.seeker_cover_letter,
               a.resume_snapshot, a.applied_at, a.employer_notes,
@@ -1204,9 +1701,15 @@ exports.getJobApplicants = async (req, res) => {
               jsp.headline, jsp.location AS candidate_location, jsp.skills AS profile_skills,
               jsp.experience_level, jsp.education AS profile_education,
               j.education_qualification AS required_education,
+              j.sector AS job_sector, j.description AS job_description, j.job_type,
+              j.work_mode, j.location AS job_location, j.experience_level AS job_experience_level,
+              j.parsed_job_data, j.job_embedding, j.required_skills,
               jsp.education_level, j.title AS job_title,
+              jsp.city, jsp.job_category, jsp.preferred_job_type, jsp.preferred_work_mode,
+              jsp.work_setup, jsp.job_type AS profile_job_type,
+              jsp.parsed_json_payload, jsp.parsed_cv_data, jsp.cv_embedding,
               c.id AS cv_id, c.file_name, c.file_url, c.ai_extracted_data,
-              ca.extracted_skills, ca.extracted_experience, ca.extracted_education,
+              ca.extracted_skills, ca.extracted_experience, ca.extracted_education, ca.extracted_certifications,
               i.id AS interview_id, i.scheduled_at AS interview_scheduled_at,
               i.interview_status, i.interview_type, i.interview_url
        FROM applications a
@@ -1220,65 +1723,14 @@ exports.getJobApplicants = async (req, res) => {
        LEFT JOIN cv_analysis ca ON ca.cv_id = c.id
        LEFT JOIN interviews i ON i.application_id = a.id
        WHERE a.job_id = ? AND j.employer_id = ?
-       ORDER BY a.ai_match_score DESC, a.applied_at DESC`,
+       ORDER BY a.applied_at DESC`,
       [req.params.jobId, req.user.id],
     );
     const requiredSkills = requiredSkillRows.map((row) => row.skill_name);
-    const enrichedApplicants = applicants.map((applicant) => {
-      const resumeSnapshot = parseJsonValue(applicant.resume_snapshot, {});
-      const extractedData = parseJsonValue(
-        applicant.ai_extracted_data,
-        resumeSnapshot.extractedData || {},
-      );
-      const profileSkills = parseJsonValue(applicant.profile_skills, []);
-      const cvSkills = parseJsonValue(
-        applicant.extracted_skills,
-        extractedData.skills || [],
-      );
-      const candidateSkills = [...new Set(
-        [...(Array.isArray(profileSkills) ? profileSkills : []), ...(Array.isArray(cvSkills) ? cvSkills : [])]
-          .map((skill) => typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)
-          .filter(Boolean),
-      )];
-      const matchedSkills = requiredSkills.filter((required) =>
-        candidateSkills.some((skill) => skill.toLowerCase() === required.toLowerCase()),
-      );
-      const missingSkills = requiredSkills.filter((required) =>
-        !matchedSkills.some((matched) => matched.toLowerCase() === required.toLowerCase()),
-      );
-
-      return {
-        ...applicant,
-        candidateName: applicant.full_name,
-        candidateId: applicant.job_seeker_id,
-        jobTitle: applicant.job_title,
-        candidateLocation: applicant.candidate_location,
-        aiMatchScore: applicant.ai_match_score === null ? null : Number(applicant.ai_match_score),
-        matchScore: applicant.ai_match_score === null ? null : Number(applicant.ai_match_score),
-        matchedSkills,
-        candidateSkills,
-        requiredSkills,
-        missingSkills,
-        educationLevel: applicant.education_level || '',
-        experienceLevel: applicant.experience_level || '',
-        requiredEducation: applicant.required_education || '',
-        candidateSummary: applicant.headline || '',
-        aiRecommendation: applicant.ai_recommendation || '',
-        aiMatchSummary: applicant.ai_match_summary || '',
-        experience: parseJsonValue(
-          applicant.extracted_experience,
-          extractedData.experience || [],
-        ),
-        education: parseJsonValue(
-          applicant.extracted_education,
-          extractedData.education || parseJsonValue(applicant.profile_education, []),
-        ),
-        resumeUrl: applicant.file_url || null,
-      };
-    });
+    const scoredApplicants = enrichEmployerApplicants(applicants, new Map([[String(req.params.jobId), requiredSkills]]));
     const normalizedSearchTerm = searchTerm.toLowerCase();
     const filteredApplicants = normalizedSearchTerm
-      ? enrichedApplicants.filter((applicant) => [
+      ? scoredApplicants.filter((applicant) => [
           applicant.candidateName,
           applicant.email,
           applicant.jobTitle,
@@ -1286,7 +1738,7 @@ exports.getJobApplicants = async (req, res) => {
           applicant.matchedSkills.join(' '),
           applicant.missingSkills.join(' '),
         ].some((value) => String(value || '').toLowerCase().includes(normalizedSearchTerm)))
-      : enrichedApplicants;
+      : scoredApplicants;
     return res.json({ success: true, job: job[0], applicants: filteredApplicants });
   } catch (error) {
     console.error('Get Employer Job Applicants Error:', error);
@@ -1327,9 +1779,44 @@ exports.saveEmployerApplicationNotes = async (req, res) => {
 
 exports.getTopCandidates = async (req, res) => {
   try {
-    const [candidates] = await db.execute(`SELECT a.id applicationId, a.job_seeker_id candidateId, u.full_name name, u.email, COALESCE(a.ai_match_score, 0) matchScore, jsp.headline currentTitle, c.file_name cvFileName, a.status FROM applications a JOIN jobs j ON j.id = a.job_id JOIN users u ON u.id = a.job_seeker_id LEFT JOIN job_seeker_profiles jsp ON jsp.user_id = u.id LEFT JOIN cvs c ON c.id = a.cv_id AND c.is_primary = TRUE WHERE a.job_id = ? AND j.employer_id = ? ORDER BY a.ai_match_score DESC, a.applied_at DESC LIMIT ?`, [req.params.jobId, req.user.id, Math.min(Number(req.query.limit) || 5, 50)]);
+    const [[job]] = await db.execute('SELECT * FROM jobs WHERE id = ? AND employer_id = ? LIMIT 1', [req.params.jobId, req.user.id]);
+    if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
+    const [rows] = await db.execute(
+      `SELECT a.id AS application_id, a.job_seeker_id AS candidate_id, a.status, a.resume_snapshot,
+              a.applied_at, a.evaluated_at, u.full_name, u.email, u.avatar_url,
+              jsp.headline, jsp.experience_level, jsp.education_level, jsp.location AS profile_location,
+              jsp.city, jsp.skills AS profile_skills, jsp.education AS profile_education,
+              jsp.preferred_work_mode, jsp.preferred_job_type, jsp.work_setup, jsp.job_type,
+              jsp.job_category, jsp.parsed_json_payload, jsp.parsed_cv_data, jsp.cv_embedding,
+              c.file_url, c.file_name, c.ai_extracted_data,
+              ca.extracted_skills, ca.extracted_experience, ca.extracted_education, ca.extracted_certifications
+       FROM applications a
+       JOIN users u ON u.id = a.job_seeker_id
+       LEFT JOIN job_seeker_profiles jsp ON jsp.user_id = u.id
+       LEFT JOIN cvs c ON c.id = a.cv_id
+       LEFT JOIN cv_analysis ca ON ca.cv_id = c.id
+       WHERE a.job_id = ?
+       ORDER BY a.applied_at DESC`,
+      [req.params.jobId],
+    );
+    const limit = Math.min(Math.max(Number(req.query.limit) || 5, 1), 50);
+    const candidates = rows.map(getCandidateData)
+      .map((candidate) => calculateCandidateMatch(candidate, job))
+      .filter((candidate) => candidate.isRelevantDomain && candidate.matchScore >= 55)
+      .sort((first, second) => second.matchScore - first.matchScore || Number(first.applicationId) - Number(second.applicationId))
+      .slice(0, limit)
+      .map((candidate) => ({
+        ...candidate,
+        candidateId: candidate.id,
+        name: candidate.name,
+        snapshot: candidate.matchSummary,
+        aiMatchScore: candidate.matchScore,
+      }));
     return res.json({ success: true, candidates });
-  } catch (error) { return res.status(500).json({ success: false, message: 'Failed to retrieve matched candidates.' }); }
+  } catch (error) {
+    console.error('Employer top-candidate matching failed:', error);
+    return res.status(500).json({ success: false, message: 'Failed to retrieve matched candidates.' });
+  }
 };
 
 exports.getTalentPool = async (req, res) => {
@@ -1543,48 +2030,55 @@ exports.getEmployerPipeline = async (req, res) => {
     if (!req.user?.id) {
       return res.status(401).json({ success: false, message: 'Unauthorized.' });
     }
-    const [applications] = await db.execute(
-      'SELECT * FROM applications WHERE employer_id = ?',
-      [req.user.id],
-    );
-    if (!applications.length) {
-      return res.json({ success: true, applications: [] });
-    }
-
-    const applicationIds = applications.map((application) => application.id);
     const [rows] = await db.execute(
-      `SELECT a.id, a.job_id AS jobId, a.job_seeker_id AS candidateId, a.status, a.ai_match_score AS aiScore, a.applied_at AS appliedAt,
-              u.full_name AS name, u.email, u.phone,
-              j.title AS jobTitle,
-              c.file_url AS resumeUrl,
-              NULL AS coverLetter
+      `SELECT a.id AS application_id, a.job_id, a.job_seeker_id, a.job_seeker_id AS candidate_id,
+              a.status, a.applied_at, a.resume_snapshot, a.seeker_cover_letter,
+              a.ai_match_score, u.full_name, u.email, u.phone, u.avatar_url,
+              j.title AS job_title, j.sector AS job_sector, j.description AS job_description,
+              j.job_type, j.work_mode, j.location AS job_location, j.experience_level AS job_experience_level,
+              j.education_qualification AS required_education, j.required_skills,
+              j.parsed_job_data, j.job_embedding,
+              jsp.headline, jsp.location AS profile_location, jsp.city, jsp.skills AS profile_skills,
+              jsp.education AS profile_education, jsp.education_level, jsp.experience_level,
+              jsp.job_category, jsp.preferred_job_type, jsp.preferred_work_mode, jsp.work_setup,
+              jsp.job_type AS profile_job_type, jsp.parsed_json_payload, jsp.parsed_cv_data, jsp.cv_embedding,
+              c.id AS cv_id, c.file_name, c.file_url, c.ai_extracted_data,
+              ca.extracted_skills, ca.extracted_experience, ca.extracted_education, ca.extracted_certifications
        FROM applications a
        JOIN jobs j ON j.id = a.job_id
        JOIN users u ON u.id = a.job_seeker_id
-       LEFT JOIN cvs c ON c.user_id = u.id AND c.is_primary = TRUE
-       WHERE a.employer_id = ? AND a.id IN (${applicationIds.map(() => '?').join(', ')})
+       LEFT JOIN job_seeker_profiles jsp ON jsp.user_id = u.id
+       LEFT JOIN cvs c ON c.id = COALESCE(
+         a.cv_id,
+         (SELECT cv.id FROM cvs cv WHERE cv.user_id = u.id AND cv.is_primary = TRUE ORDER BY cv.upload_date DESC LIMIT 1)
+       )
+       LEFT JOIN cv_analysis ca ON ca.cv_id = c.id
+       WHERE a.employer_id = ?
        ORDER BY a.applied_at DESC`,
-      [req.user.id, ...applicationIds]
+      [req.user.id]
     );
-
-    const pipeline = await Promise.all(rows.map(async (row) => {
-      const [matchedSkillsRaw] = await db.execute('SELECT skills FROM job_seeker_profiles WHERE user_id = ? LIMIT 1', [row.candidateId]);
-      const [requiredSkillsRaw] = await db.execute('SELECT skill_name FROM job_required_skills WHERE job_id = ? ORDER BY skill_name ASC', [row.jobId]);
-      let savedSkills = [];
-      try { savedSkills = Array.isArray(matchedSkillsRaw[0]?.skills) ? matchedSkillsRaw[0].skills : JSON.parse(matchedSkillsRaw[0]?.skills || '[]'); } catch { savedSkills = []; }
-      const matched = [...new Set(savedSkills.map((item) => typeof item === 'string' ? item : item?.skill_name || item?.name).filter(Boolean))].filter((skill) => requiredSkillsRaw.some((required) => required.skill_name === skill));
-      const missing = [...new Set(requiredSkillsRaw.map((item) => item.skill_name))].filter((skill) => !matched.includes(skill));
-      return {
-        ...row,
-        aiMatchScore: Number(row.aiScore || 0),
-        matchScore: Number(row.aiScore || 0),
-        appliedAt: row.appliedAt || new Date().toISOString(),
-        matchedSkills: matched,
-        missingSkills: missing,
-        status: row.status || 'applied',
-      };
+    if (!rows.length) return res.json({ success: true, applications: [] });
+    const jobIds = [...new Set(rows.map((row) => Number(row.job_id)))];
+    const [requiredSkillRows] = await db.query(
+      `SELECT job_id, skill_name FROM job_required_skills WHERE job_id IN (${jobIds.map(() => '?').join(', ')}) ORDER BY id`,
+      jobIds,
+    );
+    const requiredSkillsByJob = new Map();
+    requiredSkillRows.forEach((row) => {
+      const key = String(row.job_id);
+      requiredSkillsByJob.set(key, [...(requiredSkillsByJob.get(key) || []), row.skill_name]);
+    });
+    const pipeline = enrichEmployerApplicants(rows, requiredSkillsByJob).map((application) => ({
+      ...application,
+      id: application.application_id,
+      jobId: application.job_id,
+      candidateId: application.job_seeker_id,
+      name: application.full_name,
+      jobTitle: application.job_title,
+      resumeUrl: application.file_url || null,
+      appliedAt: application.applied_at,
+      status: application.status || 'applied',
     }));
-
     return res.json({ success: true, applications: pipeline });
   } catch (error) {
     console.error('Employer Pipeline Error:', error);

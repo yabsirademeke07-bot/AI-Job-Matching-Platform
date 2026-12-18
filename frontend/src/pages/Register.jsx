@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../hooks/useToast.js';
 import { scrollToFeedback } from '../utils/scrollHelper.js';
 import { clearUserWorkspace } from '../utils/authSession';
@@ -13,6 +14,7 @@ import registrationImage from './images/images (3).jpg';
 const Register = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { t } = useLanguage();
   const { setSession, logout } = useAuth();
   const { showSuccess, showError, showInfo } = useToast();
   const [isSmartRedirect] = useState(() => location.state?.smartRedirect === true);
@@ -83,7 +85,7 @@ const Register = () => {
     if (name === 'email') {
       const [localPart, domain] = value.trim().toLowerCase().split('@');
       const fixes = { 'gamil.com': 'gmail.com', 'gmial.com': 'gmail.com', 'gmail.con': 'gmail.com', 'gmail.co': 'gmail.com', 'yaho.com': 'yahoo.com', 'outlok.com': 'outlook.com' };
-      setEmailSuggestion(localPart && fixes[domain] ? `Did you mean ${localPart}@${fixes[domain]}?` : '');
+      setEmailSuggestion(localPart && fixes[domain] ? t('Did you mean {email}?', { email: `${localPart}@${fixes[domain]}` }) : '');
     }
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
     if (apiError) setApiError('');
@@ -100,28 +102,28 @@ const Register = () => {
     const domain = email.split('@')[1];
 
     if (!nameRegex.test(formData.fullName.trim())) {
-      newErrors.fullName = 'Full name must contain letters and spaces only, between 3 and 60 characters.';
+      newErrors.fullName = t('Full name must contain letters and spaces only, between 3 and 60 characters.');
     }
 
     if (!emailRegex.test(email)) {
-      newErrors.email = 'Please provide a valid email address.';
+      newErrors.email = t('Please provide a valid email address.');
     } else if (disposableDomains.has(domain)) {
-      newErrors.email = 'Temporary or disposable email addresses are not allowed.';
+      newErrors.email = t('Temporary or disposable email addresses are not allowed.');
     }
 
     if (!passwordRegex.test(formData.password)) {
-      newErrors.password = 'Password must be 6-32 characters and include a letter, number, and special character.';
+      newErrors.password = t('Password must be 6-32 characters and include a letter, number, and special character.');
     }
 
     if (!formData.confirmPassword) {
-      newErrors.confirmPassword = 'Please confirm your password';
+      newErrors.confirmPassword = t('Please confirm your password');
     } else if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match';
+      newErrors.confirmPassword = t('Passwords do not match');
     }
 
     setErrors(newErrors);
     if (Object.keys(newErrors).length) {
-      showError('Please correct the highlighted fields.');
+      showError(t('Please correct the highlighted fields.'));
       scrollToFeedback('error');
     }
     return Object.keys(newErrors).length === 0;
@@ -172,7 +174,7 @@ const Register = () => {
           setErrors((currentErrors) => ({ ...currentErrors, ...fieldErrors }));
         }
         if (data.code === 'EMAIL_ALREADY_REGISTERED') {
-          showInfo(data.message || 'You are already registered with this email. Please log in to continue.');
+          showInfo(t(data.message || 'You are already registered with this email. Please log in to continue.'));
           navigate('/login', {
             state: {
               prefillEmail: formData.email.trim().toLowerCase(),
@@ -183,7 +185,7 @@ const Register = () => {
           return;
         }
         if (response.status === 409 && data.isAlreadyVerified) {
-          showInfo('You are already registered with this email. Please log in to continue.');
+          showInfo(t('You are already registered with this email. Please log in to continue.'));
           navigate('/login', {
             state: {
               prefillEmail: formData.email.trim().toLowerCase(),
@@ -193,10 +195,10 @@ const Register = () => {
           });
           return;
         }
-        throw new Error(Object.values(fieldErrors)[0] || data.message || data.error || `Unable to create your account (HTTP ${response.status}).`);
+        throw new Error(t(Object.values(fieldErrors)[0] || data.message || data.error || `Unable to create your account (HTTP ${response.status}).`));
       }
 
-      if (!data.success) throw new Error(data.message || data.error || 'Unable to create your account.');
+      if (!data.success) throw new Error(t(data.message || data.error || 'Unable to create your account.'));
       const email = formData.email.trim().toLowerCase();
       logout();
       clearUserWorkspace();
@@ -208,15 +210,15 @@ const Register = () => {
           purpose: 'registration',
         },
       });
-      showSuccess('Account created. Enter the verification code sent to your email.');
+      showSuccess(t('Account created. Enter the verification code sent to your email.'));
     } catch (error) {
       console.error('Registration Error:', error);
       const isNetworkError = error instanceof TypeError && /fetch|network|failed/i.test(error.message || '');
       const message = isNetworkError
         ? 'Unable to reach the signup service. Please make sure the backend is running and try again.'
         : (error.message || 'Unable to create your account. Please try again.');
-      setApiError(message);
-      showError(message);
+      setApiError(t(message));
+      showError(t(message));
       scrollToFeedback('error');
     } finally {
       setIsLoading(false);
@@ -258,7 +260,7 @@ const Register = () => {
       navigate(roleData.redirect_to || (normalizedRole === 'employer' ? '/employer/onboarding' : '/seeker/cv-upload'), { replace: true });
     } catch (err) {
       console.error('Registration error:', err);
-      setApiError(err.message || 'Unable to create your account. Please try again.');
+      setApiError(t(err.message || 'Unable to create your account. Please try again.'));
     } finally {
       setIsLoading(false);
     }
@@ -284,13 +286,13 @@ const Register = () => {
 
           <div className="mt-10 mb-6 sm:mt-12 sm:mb-8 z-10">
             <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-white tracking-tight leading-snug mb-3">
-              {step === 1 && <>Welcome to <br /><span className="text-white/80">AI Job Matching Platform</span></>}
-              {step === 2 && <>Choose Role <br /><span className="text-white/80">Tailored Experience</span></>}
+              {step === 1 && <>{t('Welcome to')} <br /><span className="text-white/80">{t('AI Job Matching Platform')}</span></>}
+              {step === 2 && <>{t('Choose Role')} <br /><span className="text-white/80">{t('Tailored Experience')}</span></>}
             </h1>
             <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
               {step === 1
-                ? 'Create an account to get started with skill-based job matching.'
-                : 'Our AI platform matches top talents with top companies automatically using dynamic CV parsing.'}
+                ? t('Create an account to get started with skill-based job matching.')
+                  : t('Our AI platform matches top talents with top companies automatically using dynamic CV parsing.')}
             </p>
           </div>
           <img src={registrationImage} alt="Colleagues collaborating in a workplace" className="z-10 mt-6 min-h-[420px] w-full flex-1 rounded-xl object-cover object-center" />
@@ -302,15 +304,15 @@ const Register = () => {
           {step === 1 && (
             <>
               <div className="mb-6 sm:mb-8">
-                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Sign Up</h2>
-                <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1">Enter your credentials to get started</p>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">{t('Sign Up')}</h2>
+                <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1">{t('Enter your credentials to get started')}</p>
               </div>
 
               <form onSubmit={handleSubmitStep1} noValidate className="space-y-4 sm:space-y-5">
                 {/* FULL NAME */}
                 <div>
                   <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
-                    Full name
+                    {t('Full name')}
                   </label>
                   <div className="relative group flex items-center">
                     <User className="w-5 h-5 text-slate-400 group-focus-within:text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
@@ -321,23 +323,23 @@ const Register = () => {
                       value={formData.fullName}
                       onChange={handleChange}
                       spellCheck={false}
-                      placeholder="e.g. John Doe"
+                      placeholder={t('e.g. John Doe')}
                       className={`w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${errors.fullName ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
                     />
                   </div>
-                  {errors.fullName && <p className="text-xs font-bold text-red-600 mt-1">{errors.fullName}</p>}
+                  {errors.fullName && <p className="text-xs font-bold text-red-600 mt-1">{t(errors.fullName)}</p>}
                 </div>
 
                 {/* EMAIL */}
                 <div>
                   <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
-                    Email address
+                    {t('Email')}
                   </label>
                   <EmailInputWithDomains
                     value={formData.email}
                     onChange={(value) => handleChange({ target: { name: 'email', value } })}
-                    error={errors.email}
+                    error={t(errors.email)}
                     suggestion={emailSuggestion}
                     inputClassName={`w-full text-base sm:text-lg pl-12 pr-4 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.email ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''}`}
                   />
@@ -346,7 +348,7 @@ const Register = () => {
                 {/* PASSWORD */}
                 <div>
                   <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
-                    Password
+                    {t('Password')}
                   </label>
                   <div className="relative group flex items-center">
                     <Lock className="w-5 h-5 text-slate-400 group-focus-within:text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
@@ -356,25 +358,26 @@ const Register = () => {
                       value={formData.password}
                       onChange={handleChange}
                       spellCheck={false}
-                      placeholder="At least 6 characters"
+                      placeholder={t('At least 6 characters')}
                       className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.password ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={t(showPassword ? 'Hide password' : 'Show password')}
                       className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition cursor-pointer p-1"
                     >
                       {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
                   </div>
-                  {errors.password && <p className="text-xs font-bold text-red-600 mt-1">{errors.password}</p>}
+                  {errors.password && <p className="text-xs font-bold text-red-600 mt-1">{t(errors.password)}</p>}
                 </div>
 
                 {/* CONFIRM PASSWORD */}
                 <div>
                   <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
-                    Confirm password
+                    {t('Confirm password')}
                   </label>
                   <div className="relative group flex items-center">
                     <Lock className="w-5 h-5 text-slate-400 group-focus-within:text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 transition-colors pointer-events-none" />
@@ -384,19 +387,20 @@ const Register = () => {
                       value={formData.confirmPassword}
                       onChange={handleChange}
                       spellCheck={false}
-                      placeholder="Repeat password"
+                      placeholder={t('Repeat password')}
                       className={`signup-password-input w-full text-base sm:text-lg pl-12 pr-12 py-5 rounded-xl border bg-slate-100 text-slate-900 font-semibold placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-500/10 transition-all ${highlightedPrefill.password ? 'ring-2 ring-sky-400 bg-sky-50/40 duration-700' : ''} ${errors.confirmPassword ? 'border-red-500 bg-red-50/20' : 'border-slate-300 hover:border-slate-400'
                         }`}
                     />
                     <button
                       type="button"
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      aria-label={t(showConfirmPassword ? 'Hide password' : 'Show password')}
                       className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition cursor-pointer p-1"
                     >
                       {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
                   </div>
-                  {errors.confirmPassword && <p className="text-xs font-bold text-red-600 mt-1">{errors.confirmPassword}</p>}
+                  {errors.confirmPassword && <p className="text-xs font-bold text-red-600 mt-1">{t(errors.confirmPassword)}</p>}
                 </div>
 
                 {/* PRIMARY SUBMIT BUTTON */}
@@ -409,7 +413,7 @@ const Register = () => {
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <>
-                      <span>Continue</span>
+                      <span>{t('Continue')}</span>
                       <ArrowRight className="w-5 h-5" />
                     </>
                   )}
@@ -420,11 +424,11 @@ const Register = () => {
               <div className="mt-8 border-t border-slate-200 pt-6">
                 <div className="mb-5 flex items-center justify-center gap-3">
                   <div className="w-full border-t border-slate-200" />
-                  <span className="shrink-0 text-sm font-bold  tracking-widest text-slate-500">OR</span>
+                  <span className="shrink-0 text-sm font-bold  tracking-widest text-slate-500">{t('OR')}</span>
                   <div className="w-full border-t border-slate-200" />
                 </div>
                 <div className="flex flex-col gap-3">
-                  <GoogleAuthButton label="Continue with Google" />
+                  <GoogleAuthButton label={t('Continue with Google')} />
                 </div>
               </div>
 
@@ -434,9 +438,9 @@ const Register = () => {
           {/* STEP 2: Role Selection */}
           {step === 2 && (
             <div className="py-2">
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Select Account Type</h2>
+              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">{t('Select Account Type')}</h2>
               <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1 mb-6">
-                Tell us how you plan to use SmartRecruit AI
+                {t('Tell us how you plan to use SmartRecruit AI')}
               </p>
 
               <div className="grid sm:grid-cols-2 gap-4 my-6">
@@ -444,7 +448,7 @@ const Register = () => {
                 <div
                   role="button"
                   tabIndex={isLoading ? -1 : 0}
-                  aria-label="Select Job Seeker account"
+                  aria-label={t('Select Job Seeker account')}
                   onClick={() => !isLoading && handleSelectRole('jobseeker')}
                   onKeyDown={(event) => {
                     if (!isLoading && (event.key === 'Enter' || event.key === ' ')) {
@@ -458,11 +462,11 @@ const Register = () => {
                     <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center mb-4 group-hover:scale-110 transition">
                       <User className="w-6 h-6" />
                     </div>
-                    <h3 className="font-extrabold text-slate-900 text-base mb-1">Job Seeker</h3>
-                    <p className="text-xs text-slate-500 font-medium">I want to upload my CV, search for jobs, and get AI career matches.</p>
+                    <h3 className="font-extrabold text-slate-900 text-base mb-1">{t('Job Seeker')}</h3>
+                    <p className="text-xs text-slate-500 font-medium">{t('I want to upload my CV, search for jobs, and get AI career matches.')}</p>
                   </div>
                   <button type="button" disabled={isLoading} onClick={(event) => { event.stopPropagation(); handleSelectRole('jobseeker'); }} className="mt-4 flex items-center text-xs font-extrabold text-blue-600 disabled:opacity-50">
-                    <span>Select Job Seeker</span>
+                    <span>{t('Select Job Seeker')}</span>
                     <ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-1 transition" />
                   </button>
                 </div>
@@ -471,7 +475,7 @@ const Register = () => {
                 <div
                   role="button"
                   tabIndex={isLoading ? -1 : 0}
-                  aria-label="Select Employer account"
+                  aria-label={t('Select Employer account')}
                   onClick={() => !isLoading && handleSelectRole('employer')}
                   onKeyDown={(event) => {
                     if (!isLoading && (event.key === 'Enter' || event.key === ' ')) {
@@ -485,11 +489,11 @@ const Register = () => {
                     <div className="w-12 h-12 rounded-xl bg-brand-soft brand-text flex items-center justify-center mb-4 group-hover:scale-110 transition">
                       <Briefcase className="w-6 h-6" />
                     </div>
-                    <h3 className="font-extrabold text-slate-900 text-base mb-1">Employer / Hiring Manager</h3>
-                    <p className="text-xs text-slate-500 font-medium">I want to post jobs, parse candidate CVs, and hire top tech talent.</p>
+                    <h3 className="font-extrabold text-slate-900 text-base mb-1">{t('Employer / Hiring Manager')}</h3>
+                    <p className="text-xs text-slate-500 font-medium">{t('I want to post jobs, parse candidate CVs, and hire top tech talent.')}</p>
                   </div>
                   <button type="button" disabled={isLoading} onClick={(event) => { event.stopPropagation(); handleSelectRole('employer'); }} className="mt-4 flex items-center text-xs font-extrabold brand-text disabled:opacity-50">
-                    <span>Select Employer</span>
+                    <span>{t('Select Employer')}</span>
                     <ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-1 transition" />
                   </button>
                 </div>
@@ -499,9 +503,9 @@ const Register = () => {
 
           {/* LOGIN LINK */}
           <p className="mt-6 sm:mt-8 text-center text-xs sm:text-sm font-semibold text-slate-600">
-            Already have an account?{' '}
+            {t('Already have an account?')}{' '}
             <Link to="/login" className="font-extrabold brand-text hover:underline transition">
-              Login
+              {t('Log In')}
             </Link>
           </p>
         </div>

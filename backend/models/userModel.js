@@ -20,7 +20,7 @@ async function findByEmail(email) {
     seeker_onboarded: Boolean(rows[0].seeker_onboarded),
     employer_onboarded: Boolean(rows[0].employer_onboarded),
     last_active_role: rows[0].last_active_role || 'seeker',
-    onboarding_step: rows[0].role === 'job_seeker' && !rows[0].has_cv && rows[0].cv_status !== 'skipped' ? 'cv_upload' : null,
+    onboarding_step: rows[0].role === 'job_seeker' && !rows[0].has_cv ? 'cv_upload' : null,
   };
 }
 

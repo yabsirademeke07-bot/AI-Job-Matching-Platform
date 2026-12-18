@@ -117,7 +117,7 @@ function formatPublicJobSalary(job) {
     const period = job.salary_type || job.salary_period || job.salaryType;
     return `${currency ? `${currency} ` : ''}${range}${period ? ` / ${period}` : ''}`.trim();
   }
-  return 'በስምምነት (Negotiable)';
+  return 'Negotiable';
 }
 
 function formatAfriworkJobMessage(job = {}) {
@@ -147,26 +147,26 @@ function formatAfriworkJobMessage(job = {}) {
     && minYearsExperience !== undefined
     && String(minYearsExperience).trim() !== '';
   const experienceText = experienceLevel || hasMinYearsExperience
-    ? `${experienceLevel}${experienceLevel && hasMinYearsExperience ? ' ' : ''}${hasMinYearsExperience ? `(${minYearsExperience}+ ዓመት ልምድ)` : ''}`
-    : 'በስምምነት / ጀማሪም ማመልከት ይችላል';
-  const deadline = safeText(job.deadline || job.application_deadline || 'ክፍት እስከሚሆን', 80);
+    ? `${experienceLevel}${experienceLevel && hasMinYearsExperience ? ' ' : ''}${hasMinYearsExperience ? `(${minYearsExperience}+ years experience)` : ''}`
+    : 'Negotiable; entry-level candidates may apply';
+  const deadline = safeText(job.deadline || job.application_deadline || 'Open until filled', 80);
   const description = safeText(job.description || job.full_description || job.shortDescription || 'Not specified', 350);
   const skillsText = skills.length
     ? skills.slice(0, 8).map((skill) => `• ${safeText(skill, 70)}`).join('\n')
-    : '• አጠቃላይ የስራ ልምድ እና ክህሎት';
+    : '• General work experience and skills';
   const text = [
-    '🌟 <b>አዲስ ክፍት የሥራ ቦታ! (Job Announcement)</b>',
+    '🌟 <b>New job opening!</b>',
     '',
-    `💼 <b>የሥራ መደብ:</b> ${safeText(job.title || 'Not specified', 160)}`,
-    `🏢 <b>ድርጅት:</b> ${safeText(job.company || job.company_name || 'Not specified', 160)}`,
-    `📍 <b>ቦታ:</b> ${safeText([location, workplaceType].filter(Boolean).join(' · ') || 'Not specified', 180)}`,
-    `💰 <b>ደመወዝ:</b> ${safeText(formatPublicJobSalary(job), 100)}`,
-    `⏱ <b>ልምድ:</b> ${safeText(experienceText, 120)}`,
-    `⏳ <b>የማመልከቻ ማብቂያ:</b> ${deadline}`,
+    `💼 <b>Role:</b> ${safeText(job.title || 'Not specified', 160)}`,
+    `🏢 <b>Company:</b> ${safeText(job.company || job.company_name || 'Not specified', 160)}`,
+    `📍 <b>Location:</b> ${safeText([location, workplaceType].filter(Boolean).join(' · ') || 'Not specified', 180)}`,
+    `💰 <b>Salary:</b> ${safeText(formatPublicJobSalary(job), 100)}`,
+    `⏱ <b>Experience:</b> ${safeText(experienceText, 120)}`,
+    `⏳ <b>Application deadline:</b> ${deadline}`,
     '',
     `<b>Description:</b> ${description}`,
     '',
-    '🛠 <b>ተፈላጊ ሙያዎች:</b>',
+    '🛠 <b>Required skills:</b>',
     skillsText,
     '',
     `#${category} #EthiopiaJobs`,
@@ -378,8 +378,8 @@ async function triggerNewJobBroadcast(job = {}) {
     disable_web_page_preview: true,
     reply_markup: {
       inline_keyboard: [[
-        { text: '🔎 የሥራ ዝርዝር', url: broadcast.botApplyUrl },
-        { text: '🌐 በድረ-ገጽ ማመልከት', url: broadcast.websiteUrl },
+        { text: '🔎 Job details', url: broadcast.botApplyUrl },
+        { text: '🌐 Apply on website', url: broadcast.websiteUrl },
       ]],
     },
   };
@@ -732,7 +732,7 @@ async function handleTelegramUpdate(update = {}) {
     secureStartMatch?.[2] || '',
   );
   const confirmation = linked
-    ? '🎉 <b>እንኳን ደስ አለዎት!</b> የቴሌግራም አካውንትዎ ከ MatchWise ጋር ተገናኝቷል! ከአሁን በኋላ የማመልከቻዎ ውጤቶች እና ቃለ-መጠይቆች እዚህ ይደርሱዎታል።'
+    ? '🎉 <b>Congratulations!</b> Your Telegram account is now connected to MatchWise. You will receive application updates and interview notifications here.'
     : 'This MatchWise link has expired or was already used. Create a new link from your account settings.';
   await sendTelegramAlert(confirmation, chatId, {
     eventType: 'telegram_link_confirmation',

@@ -11,8 +11,8 @@ import { formatPhoneNumber, getPhoneParts, phoneCountries } from './common/phone
 import { ETHIOPIAN_SECTORS, SECTOR_SKILLS_MAP } from '../data/sectorsData.js';
 import SECTOR_SUB_SECTORS_MAP from '../data/subSectorsData.ts';
 
-const fieldClass = 'profile-field-control h-14 w-full rounded-2xl border border-slate-300 bg-white px-5 py-3.5 text-base font-normal leading-relaxed text-slate-900 placeholder:text-sm placeholder:font-normal placeholder:text-slate-400 shadow-xs outline-none transition-all hover:border-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
-const labelClass = 'mb-3.5 block font-sans text-[18px] font-semibold tracking-tight text-slate-900';
+const fieldClass = 'profile-field-control h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-normal text-slate-800 placeholder:text-slate-400 shadow-none outline-none transition-colors hover:border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20';
+const labelClass = 'mb-1.5 block font-sans text-xs font-semibold text-slate-700 sm:text-sm';
 const withOthersOption = (options = []) => {
   const alreadyHasOther = options.some((option) => {
     const values = typeof option === 'string'
@@ -495,7 +495,7 @@ const Profile = ({ userData = {}, onContinue }) => {
       localStorage.setItem('userProfile', JSON.stringify(fullProfile));
       localStorage.setItem('activeSeekerProfile', JSON.stringify(fullProfile));
       const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
-        const cvStatus = onboardingState?.cvSkipped ? 'skipped' : onboardingState?.cvCompleted ? 'uploaded' : 'none';
+        const cvStatus = onboardingState?.cvCompleted ? 'uploaded' : 'none';
         const profileCompleted = Boolean(onboardingState?.profileCompleted);
         const updatedUser = {
           ...currentUser,
@@ -509,7 +509,6 @@ const Profile = ({ userData = {}, onContinue }) => {
           is_profile_complete: profileCompleted,
           onboardingCvUploaded: Boolean(onboardingState?.cvCompleted),
           cv_status: cvStatus,
-          cvSkipped: Boolean(onboardingState?.cvSkipped),
           onboarding_step: onboardingState?.step || 'personal_info',
           onboarding_step_completed: profileCompleted ? 'completed' : 'manual_profile',
           onboardingState,
@@ -572,24 +571,21 @@ const Profile = ({ userData = {}, onContinue }) => {
 
   return (
     <div className="min-h-screen min-w-0 overflow-x-hidden bg-[#f8fbfd] text-slate-900 dark:bg-[#f8fbfd]">
-      <main className="information-page profile-readable mx-auto min-w-0 w-full max-w-6xl space-y-7 overflow-x-hidden px-5 py-10 pb-12 font-sans leading-relaxed sm:px-8 lg:px-10">
-        <header className="space-y-3 text-center">
+      <main className="information-page profile-readable mx-auto min-w-0 w-full max-w-4xl space-y-7 overflow-x-hidden px-5 py-10 pb-12 font-sans leading-relaxed sm:px-8">
+        <header className="space-y-3 text-left">
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Personal Profile Setup</h1>
-          <p className="mx-auto mt-2 max-w-2xl text-sm font-normal leading-relaxed text-slate-600 sm:text-base">
+          <p className="mt-2 max-w-2xl text-sm font-normal leading-relaxed text-slate-600 sm:text-base">
             Add your experience and preferences so we can find roles that fit your strengths.
           </p>
         </header>
 
         {isSaved && <div id="success-banner" role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-700"><CheckCircle2 className="h-5 w-5" />your profile saved succussfuly</div>}
 
-      {/* Personal Information */}
-      <div className="space-y-6 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-10">
-        <div className="my-6 flex justify-center">
-          <h3 className="inline-flex items-center justify-center rounded-full border border-blue-200/80 bg-blue-50 px-4 py-1.5 text-xs font-bold tracking-wide text-blue-900 shadow-xs sm:text-sm">Personal Information</h3>
-        </div>
-
-        <div className="grid grid-cols-1 gap-x-5 gap-y-7 text-sm md:grid-cols-2">
-          <div className="md:col-span-2">
+      <div className="mx-auto max-w-4xl rounded-xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-8">
+        <section>
+          <h2 className="mb-4 text-lg font-bold text-slate-900">Personal Information</h2>
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 text-sm md:grid-cols-2">
+          <div>
             <label className={labelClass}>Full Name</label>
             <input data-profile-field="fullName" aria-invalid={Boolean(errors.fullName)} type="text" placeholder="Your full name" value={profileData.fullName} onChange={(e) => updateProfileField('fullName', e.target.value)} onBlur={() => validateField('fullName')} className={inputClass('fullName')} />
             {errors.fullName && (
@@ -624,6 +620,7 @@ const Profile = ({ userData = {}, onContinue }) => {
               countryCode={profileData.country_code}
               phoneNumber={profileData.phone_number}
               error={Boolean(errors.phone)}
+              className="profile-phone-input"
               onChange={({ countryCode, phoneNumber, phone }) => {
                 setProfileData((current) => ({
                   ...current,
@@ -670,15 +667,12 @@ const Profile = ({ userData = {}, onContinue }) => {
             <FieldError message={errors.city} />
           </div>
         </div>
+        </section>
 
-      <div className="space-y-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 sm:ml-4 sm:p-7">
-        <div className="text-center">
-          <div className="my-6 flex justify-center">
-            <h3 className="inline-flex items-center justify-center rounded-full border border-blue-200/80 bg-blue-50 px-4 py-1.5 text-xs font-bold tracking-wide text-blue-900 shadow-xs sm:text-sm">Job Preferences</h3>
-          </div>
-          <p className="mt-2 max-w-2xl text-sm font-normal leading-relaxed text-slate-600 sm:text-base">These details help us calculate accurate job matches.</p>
-        </div>
-        <div className="grid grid-cols-1 gap-x-5 gap-y-7 text-sm md:grid-cols-2">
+        <section className="mt-6 border-t border-slate-100 pt-6">
+          <h2 className="mb-1 text-lg font-bold text-slate-900">Job Preferences</h2>
+          <p className="mb-4 text-sm leading-relaxed text-slate-600">These details help us calculate accurate job matches.</p>
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 text-sm md:grid-cols-2">
           <div>
             <label className={labelClass}>Industry / Sector</label>
             <SearchableSelect data-profile-field="jobCategory" aria-invalid={Boolean(errors.jobCategory)} value={profileData.jobCategory} onChange={handleJobCategoryChange} onBlur={() => validateField('jobCategory')} options={sectorOptions} placeholder="Select an industry / sector" className={`${inputClass('jobCategory')} profile-job-preference-select !text-sm`} />
@@ -792,7 +786,27 @@ const Profile = ({ userData = {}, onContinue }) => {
             <label className={labelClass}>Education Level</label>
             <SearchableSelect value={profileData.educationLevel} onChange={(value) => updateProfileField('educationLevel', value)} options={educationLevels} placeholder="Select education level" className={`${fieldClass} profile-job-preference-select !text-sm`} />
           </div>
-          <div className="md:col-span-2 pt-5">
+          <div>
+            <label className={labelClass}>Job Type / Employment Type <span className="ml-0.5 text-rose-500">*</span></label>
+            <SearchableSelect
+              data-profile-field="jobType"
+              aria-invalid={Boolean(errors.jobType)}
+              value={profileData.jobType}
+              onChange={(value) => updateProfileField('jobType', value)}
+              onBlur={() => validateField('jobType')}
+              options={jobTypes}
+              placeholder="Select job type"
+              className={inputClass('jobType')}
+            />
+            <FieldError message={errors.jobType} />
+          </div>
+          </div>
+        </section>
+
+        <section className="mt-6 border-t border-slate-100 pt-6">
+          <h2 className="mb-4 text-lg font-bold text-slate-900">Skills &amp; Languages</h2>
+          <div className="space-y-4">
+          <div>
             <label className={labelClass}>Skills ({skills.length})</label>
             {profileData.jobCategory && suggestedSkills.length > 0 && (
               <div className="mb-4">
@@ -825,14 +839,14 @@ const Profile = ({ userData = {}, onContinue }) => {
                 </span>
               ))}
             </div>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <input data-profile-field="skills" aria-invalid={Boolean(errors.skills)} type="text" placeholder="Type skills separated by commas, or enter one skill" value={newSkill} onChange={(e) => handleSkillInputChange(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddSkill())} onBlur={() => validateField('skills')} className={`${fieldClass} flex-1`} />
-              <button type="button" onClick={handleAddSkill} className="rounded-xl border border-blue-200 bg-blue-50 px-5 py-3 text-sm font-semibold text-blue-700 transition hover:bg-blue-100">Add</button>
+            <div className="flex gap-2">
+              <input data-profile-field="skills" aria-invalid={Boolean(errors.skills)} type="text" placeholder="Type skills separated by commas, or enter one skill" value={newSkill} onChange={(e) => handleSkillInputChange(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddSkill())} onBlur={() => validateField('skills')} className={`${fieldClass} min-w-0 flex-1`} />
+              <button type="button" onClick={handleAddSkill} className="h-11 shrink-0 rounded-lg border border-slate-200 bg-white px-5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">Add</button>
             </div>
             <FieldError message={errors.skills} />
           </div>
 
-          <div className="md:col-span-2 pt-5">
+          <div>
             <label className={labelClass}>Languages <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional)</span></label>
             <div className="mb-3 flex flex-wrap gap-2">
               {languages.map((lang, index) => (
@@ -841,34 +855,23 @@ const Profile = ({ userData = {}, onContinue }) => {
                 </span>
               ))}
             </div>
-            <div className="flex gap-4">
+            <div className="flex gap-2">
               <input type="text" placeholder="Add a language (e.g. Amharic, English)" value={newLang} onChange={(e) => setNewLang(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddLanguage())} className={`${fieldClass} flex-1`} />
             </div>
           </div>
-
-          <div className="md:col-span-2 pt-5">
-            <label className={labelClass}>Job Type / Employment Type <span className="ml-0.5 text-rose-500">*</span></label>
-            <SearchableSelect
-              data-profile-field="jobType"
-              aria-invalid={Boolean(errors.jobType)}
-              value={profileData.jobType}
-              onChange={(value) => updateProfileField('jobType', value)}
-              onBlur={() => validateField('jobType')}
-              options={jobTypes}
-              placeholder="Select job type"
-              className={inputClass('jobType')}
-            />
-            <FieldError message={errors.jobType} />
           </div>
+        </section>
 
-          <div className="md:col-span-2 pt-5">
+        <section className="mt-6 border-t border-slate-100 pt-6">
+          <h2 className="mb-4 text-lg font-bold text-slate-900">Professional Bio</h2>
+          <div>
             <label className={labelClass}>Professional Bio <span className="ml-1.5 text-xs font-medium text-slate-500">(Optional, max 500 characters)</span></label>
-            <textarea rows={4} maxLength={500} placeholder="Briefly describe your professional strengths..." value={profileData.bio} onChange={(e) => updateProfileField('bio', e.target.value)} onBlur={() => validateField('bio')} className={`${inputClass('bio')} h-auto`} />
+            <textarea rows={4} maxLength={500} placeholder="Briefly describe your professional strengths..." value={profileData.bio} onChange={(e) => updateProfileField('bio', e.target.value)} onBlur={() => validateField('bio')} className={`${inputClass('bio')} min-h-[110px] resize-y py-3`} />
             <div className="mt-1 flex justify-between"><FieldError message={errors.bio} /><span className="text-xs text-slate-400">{profileData.bio.length}/500</span></div>
           </div>
-        </div>
+        </section>
 
-        <div className="mt-8 flex items-center justify-center border-t border-slate-200/80 pt-8">
+        <div className="mt-6 flex items-center justify-end border-t border-slate-100 pt-6">
           <button
             type="button"
             disabled={isSaving || isNavigating}
@@ -877,14 +880,12 @@ const Profile = ({ userData = {}, onContinue }) => {
               event.stopPropagation();
               handleSaveProfile(true);
             }}
-            className="primary-button flex items-center gap-2 rounded-xl px-7 py-4 text-base shadow-lg shadow-[#56a2d8]/25 transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#f0f7fc] hover:text-[#2b73a4] hover:shadow-2xl hover:shadow-[#56a2d8]/30 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+            className="primary-button flex h-11 items-center gap-2 rounded-lg px-5 text-sm font-semibold shadow-sm transition-colors hover:bg-sky-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSaving && <Loader2 className="h-5 w-5 animate-spin" />}
             <span>{isNavigating ? 'Analyzing & Matching Jobs...' : isSaving ? 'Saving Profile...' : 'Save & Continue'}</span>
           </button>
         </div>
-      </div>
-
       </div>
 
       {/* Portfolio Links */}

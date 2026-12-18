@@ -22,6 +22,7 @@ import {
   FileText,
   GraduationCap,
   Globe2,
+  ExternalLink,
   LayoutDashboard,
   Link2,
   LoaderCircle,
@@ -67,6 +68,9 @@ import DashboardMetricCards from "../components/employer/DashboardMetricCards";
 import ApplicationsTable from "../components/employer/ApplicationsTable";
 import EmployerJobsManagement from "../components/employer/EmployerJobsManagement";
 import EmployerSidebar from "../components/employer/EmployerSidebar";
+import LanguageSwitcher from "../components/LanguageSwitcher";
+import { useLanguage } from "../context/LanguageContext";
+import logoImage from "./images/logo1.png";
 import useNotificationSound from "../hooks/useNotificationSound";
 import {
   EmployerMessages,
@@ -145,26 +149,21 @@ function getCandidateMatchDetails(candidate) {
     return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : null;
   };
   const matchedSkills = Array.isArray(candidate.matchedSkills) ? candidate.matchedSkills : [];
-  const requiredSkills = Array.isArray(candidate.requiredSkills) ? candidate.requiredSkills : [];
-  const skills = readScore(candidate.skills_match_score)
-    ?? (requiredSkills.length ? Math.round((matchedSkills.length / requiredSkills.length) * 100) : null);
-  const experience = readScore(candidate.experience_match_score);
-  const title = readScore(candidate.titleScore ?? candidate.title_match_score);
-  const education = readScore(candidate.education_match_score);
-  const evidenceScores = [skills, experience, title, education].filter((score) => score !== null);
-  const storedOverall = readScore(candidate.matchScore ?? candidate.aiMatchScore);
-  const overall = storedOverall > 0
-    ? storedOverall
-    : evidenceScores.length
-      ? Math.round(evidenceScores.reduce((sum, score) => sum + score, 0) / evidenceScores.length)
-      : null;
+  const breakdown = candidate.breakdown || {};
+  const skills = readScore(breakdown.skills);
+  const roleSemantic = readScore(breakdown.roleSemantic);
+  const experience = readScore(breakdown.experience);
+  const education = readScore(breakdown.education);
+  const preferences = readScore(breakdown.preferences);
   return {
-    overall,
-    estimatedOverall: storedOverall === null || storedOverall === 0,
+    overall: readScore(candidate.matchScore ?? candidate.aiMatchScore),
+    matchTier: candidate.matchTier || null,
+    isRelevantDomain: candidate.isRelevantDomain,
     skills,
+    roleSemantic,
     experience,
-    title,
     education,
+    preferences,
     matchedSkills,
   };
 }
@@ -390,10 +389,10 @@ function Toast({ toast, onClose }) {
     </div>
   );
 }
-function Field({ label, children }) {
+function Field({ label, children, modern = false }) {
   return (
     <div className="block min-w-0">
-      <span className="block text-[15px] font-semibold text-slate-800 mb-2 tracking-normal">
+      <span className={modern ? "mb-1.5 block text-xs font-semibold text-slate-700 sm:text-sm" : "mb-2 block text-[15px] font-semibold tracking-normal text-slate-800"}>
         {label}
       </span>
       {children}
@@ -402,14 +401,14 @@ function Field({ label, children }) {
 }
 function inputClass(dark, modern = false) {
   if (modern) {
-    return "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-800 outline-none transition-all placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-50";
+    return "h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20";
   }
   return `min-h-11 w-full min-w-0 rounded-xl border px-3.5 py-3 text-sm font-medium text-slate-900 outline-none transition placeholder:font-medium placeholder:text-slate-500 focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 ${dark ? "border-slate-700 bg-slate-900 text-white placeholder:text-slate-400" : "border-slate-300 bg-white shadow-sm hover:border-slate-400"}`;
 }
 
 function selectInputClass(dark, modern = false) {
   if (modern) {
-    return "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-800 outline-none transition-all focus:border-blue-500 focus:ring-4 focus:ring-blue-50";
+    return "h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20";
   }
   return `min-h-11 w-full min-w-0 rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-all focus:border-blue-600 focus:ring-2 focus:ring-blue-100 ${dark ? "border-slate-700 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-900"}`;
 }
@@ -417,17 +416,13 @@ function selectInputClass(dark, modern = false) {
 function getAddisAbabaDate() {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: "Africa/Addis_Ababa",
+    calendar: "gregory",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(new Date());
   const value = (type) => parts.find((part) => part.type === type)?.value || "";
   return `${value("year")}-${value("month")}-${value("day")}`;
-}
-
-function formatScheduleDate(isoDate) {
-  const [year, month, day] = String(isoDate || "").split("-");
-  return year && month && day ? `${day}/${month}/${year}` : "";
 }
 
 function normalizeJobDeadline(value) {
@@ -437,17 +432,7 @@ function normalizeJobDeadline(value) {
     const parsed = new Date(`${isoDate[1]}T00:00:00Z`);
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === isoDate[1] ? isoDate[1] : "";
   }
-  const match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!match) return "";
-  return ethiopianDateToGregorian(Number(match[3]), Number(match[2]), Number(match[1]));
-}
-
-function formatJobDeadline(value) {
-  const text = String(value || "");
-  const normalized = normalizeJobDeadline(text);
-  if (!normalized) return text;
-  const dateParts = getEthiopianDateParts(new Date(`${normalized}T12:00:00Z`));
-  return `${String(dateParts.day).padStart(2, "0")}/${String(dateParts.month).padStart(2, "0")}/${dateParts.year}`;
+  return "";
 }
 
 function formatCandidateEntry(entry) {
@@ -485,6 +470,9 @@ async function fetchEmployerApplications(ownedJobs, searchTerm = "", jobId = "al
           ?.title || item.jobTitle,
       aiMatchScore: item.aiMatchScore ?? item.ai_match_score,
       matchScore: item.aiMatchScore ?? item.ai_match_score,
+      matchTier: item.matchTier || null,
+      isRelevantDomain: item.isRelevantDomain,
+      breakdown: item.breakdown || item.match_breakdown || null,
       skills_match_score: item.skills_match_score ?? item.skillsMatchScore,
       experience_match_score: item.experience_match_score ?? item.experienceMatchScore,
       title_match_score: item.title_match_score ?? item.titleMatchScore ?? item.titleScore,
@@ -514,71 +502,12 @@ async function fetchEmployerApplications(ownedJobs, searchTerm = "", jobId = "al
   };
 }
 
-function parseScheduleDate(displayDate) {
-  const match = String(displayDate || "").trim().match(/^(\d{1,2})[,/ -](\d{1,2})[,/ -](\d{4})$/);
-  if (!match) return "";
-
-  const [, day, month, year] = match;
-  const isoDate = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-  const parsedDate = new Date(`${isoDate}T00:00:00Z`);
-  return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === isoDate
-    ? isoDate
-    : "";
-}
-
 const ETHIOPIAN_TIME_PERIODS = {
   morning: { label: "Morning", hours: [1, 2, 3, 4, 5] },
   afternoon: { label: "Afternoon", hours: [6, 7, 8, 9, 10, 11] },
   evening: { label: "Evening", hours: [12, 1, 2, 3, 4, 5] },
   night: { label: "Night", hours: [6, 7, 8, 9, 10, 11] },
 };
-const ETHIOPIAN_MONTH_NAMES = [
-  "Meskerem", "Tikimt", "Hidar", "Tahsas", "Tir", "Yekatit",
-  "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume",
-];
-const ETHIOPIAN_DATE_FORMATTER = new Intl.DateTimeFormat("en-US-u-ca-ethiopic", {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  timeZone: "UTC",
-});
-
-function getEthiopianDateParts(date) {
-  const parts = ETHIOPIAN_DATE_FORMATTER.formatToParts(date);
-  return {
-    year: Number(parts.find((part) => part.type === "year")?.value),
-    month: Number(parts.find((part) => part.type === "month")?.value),
-    day: Number(parts.find((part) => part.type === "day")?.value),
-  };
-}
-
-function ethiopianDateToGregorian(year, month, day) {
-  if (!Number.isInteger(year) || year < 1 || !Number.isInteger(month) || month < 1 || month > 13 || !Number.isInteger(day) || day < 1 || day > 30) return "";
-  let low = Date.UTC(year + 7, 0, 1);
-  let high = Date.UTC(year + 9, 0, 1);
-  const target = [year, month, day];
-  const dayMilliseconds = 86400000;
-
-  while (low <= high) {
-    const middle = Math.floor((low + high) / (2 * dayMilliseconds)) * dayMilliseconds;
-    const currentDate = new Date(middle);
-    const current = getEthiopianDateParts(currentDate);
-    const comparison = current.year - target[0] || current.month - target[1] || current.day - target[2];
-    if (comparison === 0) return currentDate.toISOString().slice(0, 10);
-    if (comparison < 0) low = middle + dayMilliseconds;
-    else high = middle - dayMilliseconds;
-  }
-  return "";
-}
-
-function getEthiopianMonthLength(year, month) {
-  if (month < 13) return 30;
-  const currentMonthStart = ethiopianDateToGregorian(year, month, 1);
-  const nextYearStart = ethiopianDateToGregorian(year + 1, 1, 1);
-  if (!currentMonthStart || !nextYearStart) return 5;
-  return Math.round((Date.parse(`${nextYearStart}T00:00:00Z`) - Date.parse(`${currentMonthStart}T00:00:00Z`)) / 86400000);
-}
-
 const getApplicantMatchScore = (item) =>
   Number(
     item.aiMatchScore?.overallMatch ??
@@ -610,6 +539,7 @@ function getEthiopianScheduleTime({ hour, minute, period }) {
 
 export default function EmployerWorkspace() {
   const { user, token, setSession, logout } = useAuth();
+  const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -656,10 +586,6 @@ export default function EmployerWorkspace() {
   const [job, setJob] = useState(blankJob);
   const [salaryError, setSalaryError] = useState("");
   const [skillInput, setSkillInput] = useState("");
-  const [deadlineCalendarOpen, setDeadlineCalendarOpen] = useState(false);
-  const [deadlineCalendarMonth, setDeadlineCalendarMonth] = useState(() =>
-    getEthiopianDateParts(new Date(`${getAddisAbabaDate()}T12:00:00Z`)),
-  );
   const salaryValidationErrors = getSalaryValidationErrors(job.salary_min, job.salary_max);
   const selectedSkills = parseSkills(job.required_skills);
   const skillSuggestions =
@@ -765,6 +691,7 @@ export default function EmployerWorkspace() {
   const playNotificationSound = useNotificationSound();
   const [dark, setDark] = useState(false);
   const toastTimeoutRef = useRef(null);
+  const [isSidebarHidden, setIsSidebarHidden] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   useEffect(() => () => {
@@ -800,10 +727,8 @@ export default function EmployerWorkspace() {
     minute: "00",
     period: "morning",
   });
-  const [scheduleDateInput, setScheduleDateInput] = useState("");
   const [showPublishSchedule, setShowPublishSchedule] = useState(false);
   const [publishScheduleError, setPublishScheduleError] = useState("");
-  const publishScheduleDatePickerRef = useRef(null);
   const resetPublishScheduleForm = (defaultToToday = false) => {
     const today = getAddisAbabaDate();
     const nextDate = defaultToToday ? today : "";
@@ -813,7 +738,6 @@ export default function EmployerWorkspace() {
       minute: "00",
       period: "morning",
     });
-    setScheduleDateInput(defaultToToday ? formatScheduleDate(today) : "");
     setPublishScheduleError("");
   };
   const [schedule, setSchedule] = useState({
@@ -901,13 +825,15 @@ export default function EmployerWorkspace() {
   };
   const validateStep1 = () => {
     const errors = {};
-    if (!String(job.title || "").trim()) errors.title = "Job title is required";
+    if (String(job.title || "").trim().length < 4) errors.title = "Enter a meaningful job title (at least 4 characters).";
     if (!String(job.company_name || "").trim()) errors.company_name = "Company / organization name is required";
+    const selectedSector = job.department === "other" ? job.department_other : job.department;
+    if (!String(selectedSector || "").trim() || ["general", "other"].includes(String(selectedSector || "").trim().toLowerCase())) errors.sector = "Select or specify a specific job sector.";
     if (!String(job.location || "").trim()) errors.location = "Location is required";
     if (!String(job.application_deadline || "").trim()) errors.application_deadline = "Application deadline is required";
-    else if (!normalizeJobDeadline(job.application_deadline)) errors.application_deadline = "Enter a valid date in DD/MM/YYYY format.";
-    if (!String(job.required_skills || "").trim()) errors.required_skills = "Please enter at least one required skill";
-    if (!String(job.description || "").trim()) errors.description = "Job description is required";
+    else if (!normalizeJobDeadline(job.application_deadline)) errors.application_deadline = "Enter a valid date in YYYY-MM-DD format.";
+    if (!parseSkills(job.required_skills).some((skill) => skill.length >= 2 || /^c(?:\+\+|#)$/i.test(skill))) errors.required_skills = "Add at least one meaningful required skill.";
+    if (String(job.description || "").trim().length < 40) errors.description = "Add a meaningful job description with at least 40 characters.";
     if (!Number.isInteger(Number(job.vacancies)) || Number(job.vacancies) < 1) errors.vacancies = "Enter at least 1 vacancy.";
     if (salaryValidationErrors.minimum) errors.salary_min = salaryValidationErrors.minimum;
     if (salaryValidationErrors.maximum) errors.salary_max = salaryValidationErrors.maximum;
@@ -927,7 +853,7 @@ export default function EmployerWorkspace() {
         ? "Minimum salary cannot be greater than maximum salary"
         : salaryValidationErrors.minimum || salaryValidationErrors.maximum,
     );
-    const firstInvalidField = ["title", "location", "application_deadline", "required_skills", "description", "salary_type", "salary_min", "salary_max", "vacancies"]
+    const firstInvalidField = ["title", "company_name", "sector", "location", "application_deadline", "required_skills", "description", "salary_type", "salary_min", "salary_max", "vacancies"]
       .find((field) => errors[field]);
     if (firstInvalidField) {
       const input = document.getElementById(firstInvalidField);
@@ -948,7 +874,7 @@ export default function EmployerWorkspace() {
   };
   const validateJob = () => {
     if (!normalizeJobDeadline(job.application_deadline)) {
-      notify("Enter a valid application deadline in DD/MM/YYYY format.", "error");
+      notify("Enter a valid application deadline in YYYY-MM-DD format.", "error");
       setWizard(1);
       return false;
     }
@@ -1614,7 +1540,7 @@ export default function EmployerWorkspace() {
 
   const saveJob = async (nextStatus = "draft", scheduledAt = null) => {
     if (!normalizeJobDeadline(job.application_deadline)) {
-      notify("Enter a valid application deadline in DD/MM/YYYY format.", "error");
+      notify("Enter a valid application deadline in YYYY-MM-DD format.", "error");
       setWizard(1);
       return;
     }
@@ -1736,13 +1662,9 @@ export default function EmployerWorkspace() {
   const handleConfirmPublishSchedule = async () => {
     setPublishScheduleError("");
     const { hour, minute, period } = scheduleDraft;
-    const date = parseScheduleDate(scheduleDateInput);
-    if (!scheduleDateInput.trim()) {
-      setPublishScheduleError("Please choose a publication date and time.");
-      return;
-    }
+    const date = scheduleDraft.date;
     if (!date) {
-      setPublishScheduleError("Enter a valid date in DD/MM/YYYY format.");
+      setPublishScheduleError("Please choose a publication date and time.");
       return;
     }
     if (!hour || !minute || !period) {
@@ -1752,7 +1674,7 @@ export default function EmployerWorkspace() {
 
     const parsedDate = new Date(`${date}T00:00:00Z`);
     if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) {
-      setPublishScheduleError("Enter a valid date in DD/MM/YYYY format.");
+      setPublishScheduleError("Enter a valid date in YYYY-MM-DD format.");
       return;
     }
     if (date < getAddisAbabaDate()) {
@@ -1777,7 +1699,6 @@ export default function EmployerWorkspace() {
     if (saved) {
       setShowPublishSchedule(false);
       setScheduleDraft({ date: "", hour: "3", minute: "00", period: "morning" });
-      setScheduleDateInput("");
     }
   };
   const toggleJob = async (item) => {
@@ -2157,45 +2078,49 @@ export default function EmployerWorkspace() {
         left: Math.max(8, Math.min(bounds.left, window.innerWidth - (kind === "status" ? 232 : 208) - 8)),
       });
     };
+    const hasJobOrStageFilter = selectedJobFilter !== "all" || status !== "all" || activeFilter !== "ALL";
 
     return (
       <div id="applicants-table-section" className="mb-8 mt-6 scroll-mt-28 overflow-visible rounded-3xl border border-slate-200/90 bg-white shadow-[0_10px_30px_-5px_rgba(15,23,42,0.08)]">
-        <div className="border-b border-slate-100 bg-white px-4 py-6 text-center">
-          <h3 className="flex flex-wrap items-center justify-center gap-2 text-xl font-black tracking-tight text-slate-900 sm:text-2xl">
-            <span>Recent Applicants &amp; AI Matches</span>
-            <span className="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-700">
+        <div className="border-b border-slate-100 bg-white px-4 py-5 sm:px-6">
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+            <div className="min-w-0">
+              <h3 className="flex flex-wrap items-center justify-start gap-2 text-left text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                <span>{t("Recent Applicants & AI Matches")}</span>
+                <span className="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-700">
                 {filteredCandidates.length}
-            </span>
-          </h3>
-          <p className="mx-auto mt-1.5 max-w-lg text-xs font-normal text-slate-500 sm:text-sm">
+                </span>
+              </h3>
+              <p className="mt-1.5 max-w-lg text-left text-xs font-normal text-slate-500 sm:text-sm">
               Evaluate incoming resumes, AI compatibility scores, and take quick hiring actions.
-          </p>
-
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-            {active === "overview" && (
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-                Filter by Job:
-                <select
-                  value={selectedJobFilter}
-                  onChange={(event) => setSelectedJobFilter(event.target.value)}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus:border-blue-500 focus:outline-none"
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-3 md:justify-end">
+              {active === "overview" && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                  Filter by Job:
+                  <select
+                    value={selectedJobFilter}
+                    onChange={(event) => setSelectedJobFilter(event.target.value)}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="all">All Posted Jobs ({activeJobs.length})</option>
+                    {activeJobs.map((job) => (
+                      <option key={job.id} value={job.id}>{job.title}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {active === "overview" && (
+                <button
+                  onClick={() => navigate("/employer/candidates")}
+                  className="flex items-center gap-1 whitespace-nowrap text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline"
                 >
-                  <option value="all">All Posted Jobs ({activeJobs.length})</option>
-                  {activeJobs.map((job) => (
-                    <option key={job.id} value={job.id}>{job.title}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {active === "overview" && (
-              <button
-                onClick={() => navigate("/employer/candidates")}
-                className="ml-2 flex items-center gap-1 whitespace-nowrap text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline"
-              >
-                <span>View all</span>
-                <span>→</span>
-              </button>
-            )}
+                  <span>View all</span>
+                  <span>→</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -2333,7 +2258,7 @@ export default function EmployerWorkspace() {
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold ${candidate.matchScore >= 85 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : candidate.matchScore >= 70 ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}
                       >
                         <span>✦</span>
-                        <span>{candidate.matchScore}%</span>
+                        <span>{candidate.matchTier || "Not recommended"} · {candidate.matchScore}%</span>
                       </span>
                     </td>
 
@@ -2496,11 +2421,15 @@ export default function EmployerWorkspace() {
                       </span>
                       <p className="text-base font-bold text-slate-900">
                         {applications.length === 0
-                          ? "እስካሁን ምንም አመልካቾች የሉም (No applicants yet)"
+                          ? t("No applicants yet")
                           : "No applicants found in this stage"}
                       </p>
                       <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">
-                        Try selecting another pipeline stage from the cards above or adjust your search keywords.
+                        {applications.length === 0
+                          ? t("Applications will appear here once candidates apply to your open job postings.")
+                          : hasJobOrStageFilter
+                            ? "Try adjusting the selected job or pipeline stage."
+                            : "No applicants match the current search or AI match threshold."}
                       </p>
                     </div>
                   </td>
@@ -2711,72 +2640,102 @@ export default function EmployerWorkspace() {
           </section>
         </div>
       )}
-      <div className={`min-h-screen max-w-full overflow-x-hidden ${shell} flex flex-col`}>
-        <div className="flex min-w-0 flex-1">
+      <div className={`flex min-h-screen w-full max-w-full overflow-x-clip ${shell} ${standalonePostJob ? "" : "employer-dashboard-shell"} lg:h-screen lg:overflow-hidden`}>
+        <div className="flex min-h-screen min-w-0 flex-1 lg:h-full lg:min-h-0">
           {!standalonePostJob && (
             <EmployerSidebar
               active={active}
               onSelect={selectStage}
               onReportIssue={() => setPlatformReportOpen(true)}
               onLogout={handleLogout}
+              onToggleDesktop={() => setIsSidebarHidden((hidden) => !hidden)}
               applicationsCount={applications.length}
               unreadMessages={unreadMessageCount}
+              unreadNotifications={unreadNotificationCount}
               isOpen={sidebarOpen}
               onClose={() => setSidebarOpen(false)}
+              isDesktopCollapsed={isSidebarHidden}
               stages={stages}
             />
           )}
-          <main className={`min-w-0 max-w-full flex-1 bg-[#f8fafc] ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "p-3 sm:p-6 lg:p-8 lg:ml-64 lg:h-screen lg:overflow-y-auto lg:scroll-smooth"}`}>
-            <div className="mx-auto max-w-7xl">
-              {!standalonePostJob && (
-                <div className="mb-5 flex min-h-11 items-center justify-between gap-3">
-                  <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open employer navigation" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 lg:hidden">
-                    <Menu className="h-5 w-5" />
-                    <span>Menu</span>
+          <main className="flex min-w-0 min-h-screen flex-1 flex-col bg-[#f8fafc] lg:h-full lg:min-h-0 lg:overflow-y-auto lg:scroll-smooth">
+            {!standalonePostJob && (
+              <header className="employer-dashboard-topbar sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur sm:px-6">
+                <div className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.matchMedia("(min-width: 1024px)").matches) {
+                        setIsSidebarHidden((hidden) => !hidden);
+                      } else {
+                        setSidebarOpen((open) => !open);
+                      }
+                    }}
+                    aria-label="Toggle sidebar"
+                    title="Toggle sidebar"
+                    className={`h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/30 sm:h-9 sm:w-9 ${isSidebarHidden ? "flex" : "flex lg:hidden"}`}
+                  >
+                    <Menu className="h-5 w-5" aria-hidden="true" />
                   </button>
-                  <span className="hidden text-sm font-semibold text-slate-500 lg:block">Employer Workspace</span>
-                  <div className="ml-auto flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => selectStage("messages")}
-                      aria-label={`Messages${unreadMessageCount ? `, ${unreadMessageCount} unread` : ""}`}
-                      title="Messages"
-                      className="relative rounded-xl p-2.5 text-slate-500 transition hover:bg-white hover:text-blue-700"
-                    >
-                      <MessageCircle className="h-5 w-5" />
-                      {unreadMessageCount > 0 && (
-                        <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
-                          {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectStage("notifications")}
-                      aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ""}`}
-                      title="Notifications"
-                      className="relative rounded-xl p-2.5 text-slate-500 transition hover:bg-white hover:text-blue-700"
-                    >
-                      <Bell className="h-5 w-5" />
-                      {unreadNotificationCount > 0 && (
-                        <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white">
-                          {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
-                        </span>
-                      )}
-                    </button>
+                  <div className={`flex min-w-0 items-center gap-1.5 ${isSidebarHidden ? "lg:flex" : "lg:hidden"}`}>
+                    <img src={logoImage} alt="" className="h-7 w-7 shrink-0 rounded-full border border-slate-200 object-cover sm:h-8 sm:w-8" />
+                    <span className="truncate text-xs font-semibold text-slate-800 sm:text-sm">{t("Employer Workspace")}</span>
                   </div>
                 </div>
-              )}
+                <div className="ml-1 flex shrink-0 items-center gap-0.5 sm:ml-2 sm:gap-1.5">
+                  <LanguageSwitcher />
+                  <button
+                    type="button"
+                    onClick={() => navigate("/employer/dashboard?view=messages", { replace: true })}
+                    aria-label={`Messages${unreadMessageCount ? `, ${unreadMessageCount} unread` : ""}`}
+                    title="Messages"
+                    className="relative flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-sky-700 sm:h-9 sm:w-9"
+                  >
+                    <MessageCircle className="h-5 w-5" aria-hidden="true" />
+                    {unreadMessageCount > 0 && (
+                      <span className="absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                        {unreadMessageCount > 99 ? "99+" : unreadMessageCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/employer/dashboard?view=notifications", { replace: true })}
+                    aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ""}`}
+                    title="Notifications"
+                    className="relative flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-sky-700 sm:h-9 sm:w-9"
+                  >
+                    <Bell className="h-5 w-5" aria-hidden="true" />
+                    {unreadNotificationCount > 0 && (
+                      <span className="absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                        {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/")}
+                    aria-label="Go to Site"
+                    title="Go to Site"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-sky-700 sm:h-9 sm:gap-2 sm:px-3 sm:text-sm"
+                  >
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    <span className="hidden sm:inline">Go to Site</span>
+                  </button>
+                </div>
+              </header>
+            )}
+            <div className={`mx-auto w-full flex-1 ${isSidebarHidden && !standalonePostJob ? "max-w-none" : "max-w-7xl"} ${standalonePostJob ? "p-3 sm:p-6 lg:p-10" : "px-3 pt-3 pb-10 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8"}`}>
               {active === "overview" ? (
-                <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
+                <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-sm font-semibold text-blue-700 ring-1 ring-blue-100">
                         {welcomeName.trim().slice(0, 2).toUpperCase()}
                       </div>
                       <div className="min-w-0">
                         <h1 className="truncate text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-                          Welcome, {welcomeName}
+                          {t("Welcome, {name}", { name: welcomeName })}
                         </h1>
                         <p className="mt-1 text-xs font-semibold text-slate-500 sm:text-sm">{formattedToday}</p>
                       </div>
@@ -2786,14 +2745,14 @@ export default function EmployerWorkspace() {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-3 sm:flex-nowrap">
                     <TelegramConnectCard compact />
                     <button
                       onClick={() => selectStage("post")}
-                      className="inline-flex flex-shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:bg-blue-700 hover:shadow-lg active:scale-[0.98]"
+                      className="inline-flex flex-shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-blue-500/20 transition-all hover:bg-blue-700 hover:shadow-lg active:scale-[0.98]"
                     >
                       <span className="text-base font-bold">+</span>
-                      <span>Post New Job</span>
+                      <span>{t("Post New Job")}</span>
                     </button>
                   </div>
                 </div>
@@ -2807,7 +2766,7 @@ export default function EmployerWorkspace() {
                         onClick={() => selectStage("post")}
                         className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/20"
                       >
-                        <Plus className="h-4 w-4" /> Post New Job
+                        <Plus className="h-4 w-4" /> {t("Post New Job")}
                       </button>
                     )}
                   </div>
@@ -2829,7 +2788,7 @@ export default function EmployerWorkspace() {
                       { label: "Hired", value: stats.hired, badge: "Accepted", filter: "Hired", icon: Trophy, color: "text-green-700", bg: "bg-green-100", badgeColor: "bg-green-100 text-green-800" },
                     ].map((stat) => (
                       <button
-                        key={stat.label}
+                        key={stat.filter}
                         type="button"
                         aria-pressed={activeMetric === stat.filter}
                         onClick={() => {
@@ -2850,25 +2809,32 @@ export default function EmployerWorkspace() {
                         className={getMetricCardClassName(activeMetric === stat.filter)}
                       >
                         <div className="flex w-full items-start justify-between gap-3">
-                          <span className="text-[11px] font-bold tracking-wider text-slate-500 normal-case">{stat.label}</span>
+                          <span className="text-[11px] font-bold tracking-wider text-slate-500 normal-case">{t(stat.label)}</span>
                           <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${metricCardIconClassName} ${stat.bg} ${stat.color}`}>
                             <stat.icon className="h-5 w-5" />
                           </span>
                         </div>
                         <div>
                           <div className="text-3xl font-semibold tracking-tight text-slate-900">{stat.value}</div>
-                          <span className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${stat.badgeColor}`}>{stat.badge}</span>
+                          <span className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${stat.badgeColor}`}>{t(stat.badge)}</span>
                         </div>
                       </button>
                     ))}
                   </div>
 
                   <div id="active-jobs-section" className={`mb-8 scroll-mt-28 rounded-3xl border bg-white p-6 shadow-xs transition-all duration-500 sm:p-7 ${highlightActiveJobs ? "border-blue-300 ring-2 ring-blue-500 shadow-md" : "border-slate-200/80"}`}>
-                    <div className="mb-6 text-center">
-                      <div>
-                        <h3 className="text-2xl font-black tracking-tight text-slate-900">Your Job Postings</h3>
-                        <p className="mt-1 text-sm text-slate-500">Track applicant flow, manage active listings, and share public links.</p>
+                    <div className="mb-6 flex flex-col gap-3 text-left sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <h3 className="text-2xl font-black tracking-tight text-slate-900">{t("Your Job Postings")}</h3>
+                        <p className="mt-1 text-sm text-slate-500">{t("Track applicant flow, manage active listings, and share public links.")}</p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => selectStage("jobs")}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline"
+                      >
+                        {t("View all")} <span aria-hidden="true">→</span>
+                      </button>
                     </div>
 
                     {jobs.length > 0 ? (
@@ -2882,15 +2848,19 @@ export default function EmployerWorkspace() {
                           const isPublishable = isDraft && approvalStatus !== "rejected";
                           const applicantCount = Number(job.applicantsCount ?? job.applicants_count ?? job.application_count ?? 0);
                           const viewCount = Number(job.view_count ?? 0);
-                          const deadline = job.application_deadline || job.deadline;
+                          const deadline = normalizeJobDeadline(job.application_deadline || job.deadline);
                           const daysRemaining = deadline
-                            ? Math.ceil((new Date(deadline).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000)
+                            ? Math.round((Date.parse(`${deadline}T00:00:00Z`) - Date.parse(`${getAddisAbabaDate()}T00:00:00Z`)) / 86400000)
                             : null;
+                          const deadlineDateLabel = deadline
+                            ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+                              .format(new Date(`${deadline}T00:00:00Z`))
+                            : "";
                           const deadlineLabel = daysRemaining === null
                             ? "No expiry date"
                             : daysRemaining < 0
-                              ? `Expired ${Math.abs(daysRemaining)} ${Math.abs(daysRemaining) === 1 ? "day" : "days"} ago`
-                              : `${daysRemaining} ${daysRemaining === 1 ? "day" : "days"} remaining`;
+                              ? `${deadlineDateLabel} · Expired ${Math.abs(daysRemaining)} ${Math.abs(daysRemaining) === 1 ? "day" : "days"} ago`
+                              : `${deadlineDateLabel} · ${daysRemaining === 0 ? "Due today" : `${daysRemaining} ${daysRemaining === 1 ? "day" : "days"} remaining`}`;
                           const salaryLabel = job.is_negotiable || job.is_salary_negotiable
                             ? "Negotiable"
                             : job.salary_min || job.salary_max
@@ -3037,24 +3007,24 @@ export default function EmployerWorkspace() {
                       Back to Dashboard
                     </button>
                   )}
-                  <div className={`rounded-2xl border p-4 shadow-sm sm:p-6 lg:p-8 ${wizard === 3 ? "lg:min-h-[620px]" : ""} ${card}`}>
-                    <div className="mb-8 text-center sm:text-left">
-                        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+                  <div className={`job-vacancy-wizard mx-auto w-full max-w-4xl rounded-xl border border-slate-200/80 bg-white p-6 font-sans text-slate-900 shadow-sm sm:p-8 ${wizard === 3 ? "lg:min-h-[620px]" : ""}`}>
+                    <div className="mb-6 text-left">
+                      <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
                         {postWizardHeaders[wizard]?.title}
                       </h1>
-                        <p className="mx-auto mt-1.5 max-w-2xl text-sm font-normal leading-relaxed text-slate-500 sm:mx-0 sm:text-base">
+                      <p className="mt-1.5 max-w-2xl text-sm font-normal leading-relaxed text-slate-500 sm:text-base">
                         {postWizardHeaders[wizard]?.subtitle}
                       </p>
                     </div>
-                      <div className="mb-8 flex items-start gap-2 sm:items-center sm:gap-4">
+                    <div className="mb-6 flex items-start gap-2 border-b border-slate-100 pb-5 sm:items-center sm:gap-4">
                       {["Job Information", "Live Preview", "Publish"].map(
                         (label, index) => (
                           <div
                             key={label}
-                              className={`flex min-w-0 flex-1 flex-col items-center gap-2 text-center text-sm font-medium leading-tight sm:flex-row sm:text-left ${wizard === index + 1 ? "font-semibold text-blue-600" : "text-slate-600"}`}
+                            className={`flex min-w-0 flex-1 flex-col items-center gap-2 text-center text-sm font-medium leading-tight sm:flex-row sm:text-left ${wizard === index + 1 ? "font-semibold text-sky-700" : "text-slate-600"}`}
                           >
                             <span
-                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${wizard >= index + 1 ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600"}`}
+                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${wizard >= index + 1 ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-600"}`}
                             >
                               {index + 1}
                             </span>
@@ -3064,7 +3034,10 @@ export default function EmployerWorkspace() {
                       )}
                     </div>
                     {wizard === 1 && (
-                      <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-6 lg:grid-cols-2">
+                      <div className="space-y-0">
+                        <section>
+                          <h2 className="mb-4 text-base font-bold text-slate-900 sm:text-lg">Job Basics &amp; Location</h2>
+                          <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
                         <Field label="Job Title" modern>
                           <input
                             id="title"
@@ -3093,33 +3066,36 @@ export default function EmployerWorkspace() {
                           />
                           {step1Errors.company_name && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.company_name}</p>}
                         </Field>
-                        <div className="grid min-w-0 grid-cols-1 gap-4 md:col-span-2 md:grid-cols-2">
-                          <Field label="Sector" modern>
-                            <SearchableSelect
-                              value={job.department}
-                              onChange={(department) => {
-                                setJob({
-                                  ...job,
-                                  department,
-                                  department_other: department === "other" ? job.department_other : "",
-                                });
+                        <Field label="Sector" modern>
+                          <SearchableSelect
+                            value={job.department}
+                            onChange={(department) => {
+                              setJob({
+                                ...job,
+                                department,
+                                department_other: department === "other" ? job.department_other : "",
+                              });
+                              clearStep1Error("sector");
+                            }}
+                            options={[...jobSectors, { value: "other", label: "Other" }]}
+                            placeholder="Select sector..."
+                            searchPlaceholder="Search sector..."
+                            className={selectInputClass(dark, true)}
+                          />
+                          {step1Errors.sector && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.sector}</p>}
+                          {job.department === "other" && (
+                            <input
+                              type="text"
+                              value={job.department_other}
+                              onChange={(event) => {
+                                setJob({ ...job, department_other: event.target.value });
+                                clearStep1Error("sector");
                               }}
-                              options={[...jobSectors, { value: "other", label: "Other" }]}
-                              placeholder="Select sector..."
-                              searchPlaceholder="Search sector..."
-                              className={selectInputClass(dark, true)}
+                              placeholder="Please specify other..."
+                              className="mt-2 h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
                             />
-                            {job.department === "other" && (
-                              <input
-                                type="text"
-                                value={job.department_other}
-                                onChange={(event) => setJob({ ...job, department_other: event.target.value })}
-                                placeholder="Please specify other..."
-                                className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
-                              />
-                            )}
-                          </Field>
-                        </div>
+                          )}
+                        </Field>
                         <Field label="Employment Type" modern>
                           <SearchableSelect
                             value={job.job_type}
@@ -3141,7 +3117,7 @@ export default function EmployerWorkspace() {
                               value={job.job_type_other}
                               onChange={(event) => setJob({ ...job, job_type_other: event.target.value })}
                               placeholder="Please specify other..."
-                              className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                              className="mt-2 h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
                             />
                           )}
                         </Field>
@@ -3166,9 +3142,26 @@ export default function EmployerWorkspace() {
                               value={job.work_mode_other}
                               onChange={(event) => setJob({ ...job, work_mode_other: event.target.value })}
                               placeholder="Please specify other..."
-                              className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
+                              className="mt-2 h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
                             />
                           )}
+                        </Field>
+                        <Field label="Vacancies / Positions" modern>
+                          <input
+                            id="vacancies"
+                            type="number"
+                            min="1"
+                            step="1"
+                            aria-invalid={Boolean(step1Errors.vacancies)}
+                            className={`${inputClass(dark, true)} ${step1Errors.vacancies ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
+                            value={job.vacancies}
+                            onChange={(event) => {
+                              setJob({ ...job, vacancies: event.target.value });
+                              if (Number.isInteger(Number(event.target.value)) && Number(event.target.value) >= 1) clearStep1Error("vacancies");
+                            }}
+                            placeholder="e.g. 1, 3, 5"
+                          />
+                          {step1Errors.vacancies && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.vacancies}</p>}
                         </Field>
                         <Field label="Job Location" modern>
                           <input
@@ -3193,290 +3186,210 @@ export default function EmployerWorkspace() {
                             className={inputClass(dark, true)}
                           />
                         </Field>
-                        <Field label="Gender Preference" modern>
-                          <SearchableSelect
-                            value={job.gender_preference}
-                            onChange={(gender_preference) => setJob({ ...job, gender_preference })}
-                            options={genderPreferenceOptions}
-                            placeholder="Select Gender Preference..."
-                            searchable={false}
-                            className={selectInputClass(dark, true)}
-                          />
-                        </Field>
-                        <Field label="Compensation Currency" modern>
-                          <SearchableSelect
-                            value={job.currency}
-                            onChange={(currency) => setJob({ ...job, currency })}
-                            options={["ETB", "USD"]}
-                            placeholder="Select Currency..."
-                            searchable={false}
-                            className={selectInputClass(dark, true)}
-                          />
-                        </Field>
-                        <Field label="Salary Type" modern>
-                          <select
-                            id="salary_type"
-                            name="salary_type"
-                            required
-                            aria-invalid={Boolean(step1Errors.salary_type)}
-                            className={`${inputClass(dark, true)} ${step1Errors.salary_type ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
-                            value={job.salary_type}
-                            onChange={(event) => {
-                              setJob({ ...job, salary_type: event.target.value });
-                              clearStep1Error("salary_type");
-                            }}
-                          >
-                            <option value="" disabled>Select salary type</option>
-                            <option value="Monthly">Monthly (Per Month)</option>
-                            <option value="Yearly">Yearly / Annual (Per Year)</option>
-                            <option value="Hourly">Hourly (Per Hour)</option>
-                            <option value="Fixed">Fixed / Project-based</option>
-                            <option value="Negotiable">Negotiable</option>
-                          </select>
-                          {step1Errors.salary_type && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.salary_type}</p>}
-                        </Field>
-                        <div className="min-w-0 lg:col-span-2">
-                          <label
-                            htmlFor="salary_min"
-                            className="mb-2 block text-[15px] font-semibold text-slate-800"
-                          >
-                            Salary Range ({job.currency || "ETB"})
-                          </label>
-                          <div className="flex min-w-0 items-center">
-                            <input
-                              id="salary_min"
-                              type="number"
-                              min="0"
-                              step="any"
-                              aria-label="Minimum salary"
-                              aria-invalid={Boolean(salaryError)}
-                              className={`${inputClass(dark, true)} min-w-0 ${salaryError ? "border-rose-400 focus:border-rose-400 focus:ring-rose-200" : ""}`}
-                              value={job.salary_min}
-                              onChange={(e) => {
-                                setJob({ ...job, salary_min: e.target.value });
-                                setSalaryError("");
-                              }}
-                              placeholder="Min (e.g. 20,000)"
-                            />
-                            <span className="self-center px-2 font-medium text-slate-400">
-                              to
-                            </span>
-                            <input
-                              id="salary_max"
-                              type="number"
-                              min="0"
-                              step="any"
-                              aria-label="Maximum salary"
-                              aria-invalid={Boolean(salaryError)}
-                              className={`${inputClass(dark, true)} min-w-0 ${salaryError ? "border-rose-400 focus:border-rose-400 focus:ring-rose-200" : ""}`}
-                              value={job.salary_max}
-                              onChange={(e) => {
-                                setJob({ ...job, salary_max: e.target.value });
-                                setSalaryError("");
-                              }}
-                              placeholder="Max (e.g. 35,000)"
-                            />
                           </div>
-                          {salaryError && (
-                            <p className="mt-1.5 text-xs font-medium text-rose-500">
-                              {salaryError}
-                            </p>
-                          )}
-                        </div>
-                        <label className="lg:col-span-2 flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={job.is_negotiable}
-                            onChange={(event) => setJob({ ...job, is_negotiable: event.target.checked })}
-                            className="h-4 w-4 rounded border-slate-300 text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
-                          />
-                          <span className="text-sm font-semibold text-slate-800 select-none cursor-pointer">Salary is Negotiable / Attractive</span>
-                          {job.is_negotiable && <span className="ml-auto text-xs font-semibold text-slate-500">Salary amounts are optional</span>}
-                        </label>
-                        <Field label="Minimum Experience" modern>
-                          <SearchableSelect
-                            value={job.min_experience}
-                            onChange={(min_experience) => setJob({ ...job, min_experience })}
-                            options={[
-                              { value: "0", label: "No Experience (Fresh Graduate)" },
-                              { value: "1", label: "1 Year" },
-                              { value: "2", label: "2 Years" },
-                              { value: "3", label: "3-5 Years" },
-                              { value: "5", label: "5-8 Years" },
-                              { value: "8", label: "8+ Years" },
-                            ]}
-                            placeholder="Select Experience..."
-                            searchable={false}
-                            className={selectInputClass(dark, true)}
-                          />
-                        </Field>
-                        <Field label="Experience Level (Optional)" modern>
-                          <SearchableSelect
-                            value={job.experience_level}
-                            onChange={(experience_level) => setJob({ ...job, experience_level })}
-                            options={[
-                              { value: "entry-level", label: "Entry-level" },
-                              { value: "mid-level", label: "Mid-level" },
-                              { value: "senior-level", label: "Senior-level" },
-                              { value: "executive", label: "Executive" },
-                            ]}
-                            placeholder="Select Experience Level..."
-                            searchable={false}
-                            className={selectInputClass(dark, true)}
-                          />
-                        </Field>
-                        <Field label="Required Education" modern>
-                          <SearchableSelect
-                            value={job.required_education}
-                            onChange={(required_education) =>
-                              setJob({
-                                ...job,
-                                required_education,
-                                education_qualification:
-                                  required_education === "other"
-                                    ? job.required_education_other
-                                    : required_education,
-                                required_education_other:
-                                  required_education === "other" ? job.required_education_other : "",
-                              })
-                            }
-                            options={educationOptions}
-                            placeholder="Select Education Level..."
-                            searchable={false}
-                            className={selectInputClass(dark, true)}
-                          />
-                          {job.required_education === "other" && (
-                            <input
-                              type="text"
-                              value={job.required_education_other}
-                              onChange={(event) => setJob({
-                                ...job,
-                                required_education_other: event.target.value,
-                                education_qualification: event.target.value,
-                              })}
-                              placeholder="Please specify other..."
-                              className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-50"
-                            />
-                          )}
-                        </Field>
-                        <Field label="Vacancies / Positions" modern>
-                          <input
-                            id="vacancies"
-                            type="number"
-                            min="1"
-                            step="1"
-                            aria-invalid={Boolean(step1Errors.vacancies)}
-                            className={`${inputClass(dark, true)} ${step1Errors.vacancies ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
-                            value={job.vacancies}
-                            onChange={(event) => {
-                              setJob({ ...job, vacancies: event.target.value });
-                              if (Number.isInteger(Number(event.target.value)) && Number(event.target.value) >= 1) clearStep1Error("vacancies");
-                            }}
-                            placeholder="e.g. 1, 3, 5"
-                          />
-                          {step1Errors.vacancies && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.vacancies}</p>}
-                        </Field>
-                        <div className="lg:col-span-2">
-                          <Field label="Benefits & Perks (Optional)" modern>
-                            <textarea
-                              rows="2"
-                              value={job.benefits}
-                              onChange={(event) => setJob({ ...job, benefits: event.target.value })}
-                              placeholder="e.g. Transport Allowance, Health Insurance, Performance Bonus"
-                              className={`${inputClass(dark, true)} resize-y leading-relaxed`}
-                            />
-                          </Field>
-                        </div>
-                        <Field label="Application Deadline (E.C.)" modern>
-                          <div className="relative">
-                            <div className="flex min-w-0 gap-2">
-                              <input
-                                id="application_deadline"
-                                type="text"
-                                inputMode="numeric"
-                                placeholder="Enter DD/MM/YYYY in the Ethiopian calendar (E.C.)"
-                                maxLength={10}
-                                aria-label="Deadline in Ethiopian calendar, day month year"
-                                aria-invalid={Boolean(step1Errors.application_deadline)}
-                                className={`${inputClass(dark, true)} min-w-0 flex-1 ${step1Errors.application_deadline ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
-                                value={formatJobDeadline(job.application_deadline)}
-                                onChange={(e) => {
+                        </section>
+
+                        <section className="mt-6 border-t border-slate-100 pt-6">
+                          <h2 className="mb-4 text-base font-bold text-slate-900 sm:text-lg">Candidate Requirements &amp; Deadline</h2>
+                          <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                            <Field label="Minimum Experience" modern>
+                              <SearchableSelect
+                                value={job.min_experience}
+                                onChange={(min_experience) => setJob({ ...job, min_experience })}
+                                options={[
+                                  { value: "0", label: "No Experience (Fresh Graduate)" },
+                                  { value: "1", label: "1 Year" },
+                                  { value: "2", label: "2 Years" },
+                                  { value: "3", label: "3-5 Years" },
+                                  { value: "5", label: "5-8 Years" },
+                                  { value: "8", label: "8+ Years" },
+                                ]}
+                                placeholder="Select Experience..."
+                                searchable={false}
+                                className={selectInputClass(dark, true)}
+                              />
+                            </Field>
+                            <Field label="Experience Level (Optional)" modern>
+                              <SearchableSelect
+                                value={job.experience_level}
+                                onChange={(experience_level) => setJob({ ...job, experience_level })}
+                                options={[
+                                  { value: "entry-level", label: "Entry-level" },
+                                  { value: "mid-level", label: "Mid-level" },
+                                  { value: "senior-level", label: "Senior-level" },
+                                  { value: "executive", label: "Executive" },
+                                ]}
+                                placeholder="Select Experience Level..."
+                                searchable={false}
+                                className={selectInputClass(dark, true)}
+                              />
+                            </Field>
+                            <Field label="Required Education" modern>
+                              <SearchableSelect
+                                value={job.required_education}
+                                onChange={(required_education) =>
                                   setJob({
                                     ...job,
-                                    application_deadline: e.target.value,
-                                  });
-                                  if (normalizeJobDeadline(e.target.value)) clearStep1Error("application_deadline");
-                                }}
+                                    required_education,
+                                    education_qualification:
+                                      required_education === "other"
+                                        ? job.required_education_other
+                                        : required_education,
+                                    required_education_other:
+                                      required_education === "other" ? job.required_education_other : "",
+                                  })
+                                }
+                                options={educationOptions}
+                                placeholder="Select Education Level..."
+                                searchable={false}
+                                className={selectInputClass(dark, true)}
                               />
-                              <button
-                                type="button"
-                                aria-label="Choose Ethiopian calendar deadline"
-                                aria-expanded={deadlineCalendarOpen}
-                                onClick={() => {
-                                  const selectedDate = normalizeJobDeadline(job.application_deadline);
-                                  const referenceDate = selectedDate
-                                    ? new Date(`${selectedDate}T12:00:00Z`)
-                                    : new Date(`${getAddisAbabaDate()}T12:00:00Z`);
-                                  setDeadlineCalendarMonth(getEthiopianDateParts(referenceDate));
-                                  setDeadlineCalendarOpen((open) => !open);
-                                }}
-                                className="flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                              >
-                                <CalendarDays className="h-4 w-4" />
-                              </button>
+                              {job.required_education === "other" && (
+                                <input
+                                  type="text"
+                                  value={job.required_education_other}
+                                  onChange={(event) => setJob({
+                                    ...job,
+                                    required_education_other: event.target.value,
+                                    education_qualification: event.target.value,
+                                  })}
+                                  placeholder="Please specify other..."
+                                  className="mt-2 h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
+                                />
+                              )}
+                            </Field>
+                            <Field label="Gender Preference" modern>
+                              <SearchableSelect
+                                value={job.gender_preference}
+                                onChange={(gender_preference) => setJob({ ...job, gender_preference })}
+                                options={genderPreferenceOptions}
+                                placeholder="Select Gender Preference..."
+                                searchable={false}
+                                className={selectInputClass(dark, true)}
+                              />
+                            </Field>
+                            <div className="md:col-span-2">
+                              <Field label="Application Deadline" modern>
+                                <input
+                                  id="application_deadline"
+                                  type="date"
+                                  min={getAddisAbabaDate()}
+                                  aria-invalid={Boolean(step1Errors.application_deadline)}
+                                  className={`${inputClass(dark, true)} ${step1Errors.application_deadline ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
+                                  value={normalizeJobDeadline(job.application_deadline)}
+                                  onChange={(event) => {
+                                    const application_deadline = event.target.value;
+                                    setJob({ ...job, application_deadline });
+                                    if (normalizeJobDeadline(application_deadline)) clearStep1Error("application_deadline");
+                                  }}
+                                />
+                                {step1Errors.application_deadline && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.application_deadline}</p>}
+                              </Field>
                             </div>
-                            {deadlineCalendarOpen && (() => {
-                              const { year, month } = deadlineCalendarMonth;
-                              const monthStart = ethiopianDateToGregorian(year, month, 1);
-                              const firstWeekday = new Date(`${monthStart}T00:00:00Z`).getUTCDay();
-                              const monthLength = getEthiopianMonthLength(year, month);
-                              const selectedDate = normalizeJobDeadline(job.application_deadline);
-                              const changeMonth = (amount) => {
-                                setDeadlineCalendarMonth((current) => {
-                                  const monthIndex = current.month - 1 + amount;
-                                  const nextYear = current.year + Math.floor(monthIndex / 13);
-                                  return { year: nextYear, month: ((monthIndex % 13) + 13) % 13 + 1, day: 1 };
-                                });
-                              };
-                              return (
-                                <div className="absolute left-0 top-full z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
-                                  <div className="mb-3 flex items-center justify-between gap-2">
-                                    <button type="button" onClick={() => changeMonth(-1)} className="rounded-lg px-3 py-1.5 text-lg font-semibold text-slate-600 hover:bg-slate-100" aria-label="Previous Ethiopian month">‹</button>
-                                    <p className="text-sm font-bold text-slate-800">{ETHIOPIAN_MONTH_NAMES[month - 1]} {year} E.C.</p>
-                                    <button type="button" onClick={() => changeMonth(1)} className="rounded-lg px-3 py-1.5 text-lg font-semibold text-slate-600 hover:bg-slate-100" aria-label="Next Ethiopian month">›</button>
-                                  </div>
-                                  <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-slate-400">
-                                    {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((weekday) => <span key={weekday} className="py-1">{weekday}</span>)}
-                                  </div>
-                                  <div className="grid grid-cols-7 gap-1 text-center">
-                                    {Array.from({ length: firstWeekday + monthLength }, (_, index) => {
-                                      if (index < firstWeekday) return <span key={`empty-${index}`} />;
-                                      const day = index - firstWeekday + 1;
-                                      const selectedIsoDate = new Date(Date.parse(`${monthStart}T00:00:00Z`) + (day - 1) * 86400000).toISOString().slice(0, 10);
-                                      const isSelected = selectedIsoDate === selectedDate;
-                                      return (
-                                        <button
-                                          key={day}
-                                          type="button"
-                                          aria-pressed={isSelected}
-                                          onClick={() => {
-                                            setJob((current) => ({ ...current, application_deadline: selectedIsoDate }));
-                                            clearStep1Error("application_deadline");
-                                            setDeadlineCalendarOpen(false);
-                                          }}
-                                          className={`h-9 rounded-lg text-sm transition ${isSelected ? "bg-[var(--brand-primary)] font-bold text-white" : "text-slate-700 hover:bg-blue-50"}`}
-                                        >
-                                          {day}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              );
-                            })()}
                           </div>
-                          {step1Errors.application_deadline && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.application_deadline}</p>}
-                        </Field>
+                        </section>
+
+                        <section className="mt-6 border-t border-slate-100 pt-6">
+                          <h2 className="mb-4 text-base font-bold text-slate-900 sm:text-lg">Compensation &amp; Benefits</h2>
+                          <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                            <Field label="Compensation Currency" modern>
+                              <SearchableSelect
+                                value={job.currency}
+                                onChange={(currency) => setJob({ ...job, currency })}
+                                options={["ETB", "USD"]}
+                                placeholder="Select Currency..."
+                                searchable={false}
+                                className={selectInputClass(dark, true)}
+                              />
+                            </Field>
+                            <Field label="Salary Type" modern>
+                              <select
+                                id="salary_type"
+                                name="salary_type"
+                                required
+                                aria-invalid={Boolean(step1Errors.salary_type)}
+                                className={`${inputClass(dark, true)} ${step1Errors.salary_type ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
+                                value={job.salary_type}
+                                onChange={(event) => {
+                                  setJob({ ...job, salary_type: event.target.value });
+                                  clearStep1Error("salary_type");
+                                }}
+                              >
+                                <option value="" disabled>Select salary type</option>
+                                <option value="Monthly">Monthly (Per Month)</option>
+                                <option value="Yearly">Yearly / Annual (Per Year)</option>
+                                <option value="Hourly">Hourly (Per Hour)</option>
+                                <option value="Fixed">Fixed / Project-based</option>
+                                <option value="Negotiable">Negotiable</option>
+                              </select>
+                              {step1Errors.salary_type && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.salary_type}</p>}
+                            </Field>
+                            <div className="min-w-0">
+                              <label htmlFor="salary_min" className="mb-1.5 block text-xs font-semibold text-slate-700 sm:text-sm">
+                                Salary Range ({job.currency || "ETB"})
+                              </label>
+                              <div className="flex min-w-0 items-center gap-2">
+                                <input
+                                  id="salary_min"
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label="Minimum salary"
+                                  aria-invalid={Boolean(salaryError)}
+                                  className={`${inputClass(dark, true)} min-w-0 ${salaryError ? "border-rose-400 focus:border-rose-400 focus:ring-rose-200" : ""}`}
+                                  value={job.salary_min}
+                                  onChange={(e) => {
+                                    setJob({ ...job, salary_min: e.target.value });
+                                    setSalaryError("");
+                                  }}
+                                  placeholder="Min (e.g. 20,000)"
+                                />
+                                <span className="shrink-0 text-sm font-medium text-slate-400">to</span>
+                                <input
+                                  id="salary_max"
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  aria-label="Maximum salary"
+                                  aria-invalid={Boolean(salaryError)}
+                                  className={`${inputClass(dark, true)} min-w-0 ${salaryError ? "border-rose-400 focus:border-rose-400 focus:ring-rose-200" : ""}`}
+                                  value={job.salary_max}
+                                  onChange={(e) => {
+                                    setJob({ ...job, salary_max: e.target.value });
+                                    setSalaryError("");
+                                  }}
+                                  placeholder="Max (e.g. 35,000)"
+                                />
+                              </div>
+                              {salaryError && <p className="mt-1.5 text-xs font-medium text-rose-500">{salaryError}</p>}
+                            </div>
+                            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={job.is_negotiable}
+                                onChange={(event) => setJob({ ...job, is_negotiable: event.target.checked })}
+                                className="h-4 w-4 rounded border-slate-300 text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
+                              />
+                              <span className="select-none text-sm font-semibold text-slate-800">Salary is Negotiable / Attractive</span>
+                              {job.is_negotiable && <span className="ml-auto text-xs font-semibold text-slate-500">Salary amounts are optional</span>}
+                            </label>
+                            <div className="md:col-span-2">
+                              <Field label="Benefits & Perks (Optional)" modern>
+                                <textarea
+                                  rows="2"
+                                  value={job.benefits}
+                                  onChange={(event) => setJob({ ...job, benefits: event.target.value })}
+                                  placeholder="e.g. Transport Allowance, Health Insurance, Performance Bonus"
+                                  className={`${inputClass(dark, true)} !h-auto min-h-[96px] resize-y leading-relaxed`}
+                                />
+                              </Field>
+                            </div>
+                          </div>
+                        </section>
+
+                        <section className="mt-6 border-t border-slate-100 pt-6">
+                          <h2 className="mb-4 text-base font-bold text-slate-900 sm:text-lg">Skills &amp; Job Description</h2>
+                          <div className="space-y-4">
                         <div className="lg:col-span-2">
                           <Field label="Required Skills" modern>
                             <div className="space-y-3">
@@ -3556,7 +3469,7 @@ export default function EmployerWorkspace() {
                               id="description"
                               rows="8"
                               aria-invalid={Boolean(step1Errors.description)}
-                              className={`${inputClass(dark, true)} resize-y leading-relaxed ${step1Errors.description ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
+                              className={`${inputClass(dark, true)} !h-auto min-h-[180px] resize-y leading-relaxed ${step1Errors.description ? "border-red-500 focus:border-red-600 focus:ring-red-500/10" : ""}`}
                               value={job.description}
                               onChange={(e) => {
                                 setJob({ ...job, description: e.target.value });
@@ -3566,6 +3479,8 @@ export default function EmployerWorkspace() {
                             {step1Errors.description && <p className="mt-1.5 text-xs font-semibold text-red-600">{step1Errors.description}</p>}
                           </Field>
                         </div>
+                        </div>
+                        </section>
                       </div>
                     )}
                     {wizard === 2 && (
@@ -3598,7 +3513,7 @@ export default function EmployerWorkspace() {
                           <button
                             disabled={isSubmitting}
                             onClick={() => saveJob("draft")}
-                            className="w-full rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-medium text-slate-700 shadow-sm transition-all hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                            className="h-11 w-full rounded-lg border border-slate-300 bg-white px-5 text-sm font-medium text-slate-700 shadow-sm transition-all hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                           >
                             {submittingAction === "draft" ? "Saving..." : "Save as Draft"}
                           </button>
@@ -3608,7 +3523,7 @@ export default function EmployerWorkspace() {
                               setShowPublishSchedule(true);
                             }}
                             disabled={loading || isSubmitting}
-                            className="w-full rounded-xl bg-[var(--brand-primary)] px-5 py-3 text-sm font-medium text-white shadow-lg shadow-[var(--brand-primary)]/20 transition-all hover:bg-[var(--brand-primary-hover)] sm:w-auto"
+                            className="h-11 w-full rounded-lg bg-[var(--brand-primary)] px-5 text-sm font-medium text-white shadow-lg shadow-[var(--brand-primary)]/20 transition-all hover:bg-[var(--brand-primary-hover)] sm:w-auto"
                           >
                             Schedule Post
                           </button>
@@ -3616,7 +3531,7 @@ export default function EmployerWorkspace() {
                             disabled={isSubmitting}
                             aria-busy={isSubmitting}
                             onClick={handlePublish}
-                            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--brand-soft)] px-5 py-3 text-sm font-medium text-[var(--brand-deep)] shadow-sm shadow-[var(--brand-primary)]/10 transition-all hover:bg-[var(--brand-soft-hover)] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--brand-soft)] px-5 text-sm font-medium text-[var(--brand-deep)] shadow-sm shadow-[var(--brand-primary)]/10 transition-all hover:bg-[var(--brand-soft-hover)] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                           >
                             {submittingAction === "published" ? <><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> Publishing...</> : "Publish Job Now"}
                           </button>
@@ -3625,10 +3540,10 @@ export default function EmployerWorkspace() {
                     )}
 
                     {wizard < 3 && (
-                      <div className="mt-5 flex justify-end">
+                      <div className="mt-6 flex justify-end border-t border-slate-100 pt-5">
                         <button
                           onClick={wizard === 1 ? handleContinueToPreview : () => setWizard((value) => value + 1)}
-                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-medium text-white shadow-sm transition-all hover:bg-blue-700 hover:shadow sm:w-auto"
+                          className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-sky-600 px-6 text-sm font-semibold text-white shadow-sm transition-all hover:bg-sky-700 hover:shadow sm:w-auto"
                         >
                           Continue <ChevronRight className="h-4 w-4" />
                         </button>
@@ -4051,10 +3966,10 @@ export default function EmployerWorkspace() {
           const educationEntries = Array.isArray(selected.education) ? selected.education : selected.education ? [selected.education] : [];
           const experienceEntries = Array.isArray(selected.experience) ? selected.experience : selected.experience ? [selected.experience] : [];
           const candidateSkills = Array.isArray(selected.candidateSkills) ? selected.candidateSkills : [];
-          const reasoning = selected.aiRecommendation || selected.aiMatchSummary
+          const reasoning = selected.aiMatchSummary || selected.matchSummary
             || (matchDetails.matchedSkills.length
               ? `${matchDetails.matchedSkills.length} verified candidate skill${matchDetails.matchedSkills.length === 1 ? "" : "s"} match the job requirements. Review the experience and education evidence alongside the skill gaps before making a decision.`
-              : "There is not yet enough evaluation data to provide an AI summary.");
+              : "No additional match explanation is available.");
           return (
             <div
               className={`fixed inset-0 z-[60] flex justify-end bg-slate-950/55 transition-opacity duration-200 ${candidateDrawerOpen ? "opacity-100" : "opacity-0"}`}
@@ -4128,17 +4043,18 @@ export default function EmployerWorkspace() {
                           <div>
                             <p className="text-xs font-bold  tracking-wider text-slate-500">Overall match</p>
                             <p className="mt-1 text-3xl font-black tracking-tight text-slate-900">{matchDetails.overall === null ? "Not evaluated" : `${Math.round(matchDetails.overall)}%`}</p>
-                            <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${matchDetails.overall !== null && matchDetails.overall >= 80 ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700"}`}>
-                              {matchDetails.overall === null ? "Score unavailable" : matchDetails.estimatedOverall ? "Evidence-based estimate" : "AI Match"}
+                            <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${matchDetails.overall !== null && matchDetails.overall >= 85 ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700"}`}>
+                              {matchDetails.matchTier || "Not a recommended match"}
                             </span>
                           </div>
                           <Sparkles className="h-6 w-6 text-blue-600" />
                         </div>
                         <div className="mt-5 space-y-4">
-                          <CandidateScoreProgress label="Skills Match" score={matchDetails.skills} description={`${matchDetails.matchedSkills.length} of ${selected.requiredSkills?.length || 0} verified job skills matched`} />
-                          <CandidateScoreProgress label="Experience Match" score={matchDetails.experience} description={selected.experienceLevel || "No experience match score recorded"} />
-                          <CandidateScoreProgress label="Job Title Match" score={matchDetails.title} description="Evidence-based overlap between candidate and job titles" />
-                          <CandidateScoreProgress label="Education Match" score={matchDetails.education} description={selected.requiredEducation ? `Required: ${selected.requiredEducation}` : "No education match score recorded"} />
+                          <CandidateScoreProgress label="Skills (40%)" score={matchDetails.skills} description={`${matchDetails.matchedSkills.length} matched skills`} />
+                          <CandidateScoreProgress label="Role, domain & semantic (30%)" score={matchDetails.roleSemantic} description={matchDetails.isRelevantDomain ? "Candidate domain is relevant to this job" : "Candidate domain is not relevant"} />
+                          <CandidateScoreProgress label="Experience (15%)" score={matchDetails.experience} description={selected.experienceLevel || "No experience requirement specified"} />
+                          <CandidateScoreProgress label="Education (10%)" score={matchDetails.education} description={selected.requiredEducation ? `Required: ${selected.requiredEducation}` : "No education requirement specified"} />
+                          <CandidateScoreProgress label="Preferences (5%)" score={matchDetails.preferences} description="Location, job type and work mode fit" />
                         </div>
                         <div className="mt-5 rounded-xl bg-slate-50 p-4">
                           <p className="text-xs font-bold  tracking-wide text-slate-500">Match reasoning</p>
@@ -4428,57 +4344,17 @@ export default function EmployerWorkspace() {
               <p className="mb-6 max-w-2xl text-sm leading-6 text-slate-500">Choose when this job should become available to candidates.</p>
               <div className="space-y-5">
                 <Field label="Publication date (EAT)">
-                  <div className="flex min-w-0 gap-2">
-                    <input
-                      autoFocus
-                      type="text"
-                      inputMode="text"
-                      autoComplete="off"
-                      spellCheck={false}
-                      maxLength={10}
-                      placeholder="DD/MM/YYYY"
-                      aria-label="Publication date in DD/MM/YYYY format"
-                      value={scheduleDateInput}
-                      onChange={(event) => {
-                        const displayDate = event.target.value;
-                        setScheduleDateInput(displayDate);
-                        setScheduleDraft((current) => ({ ...current, date: parseScheduleDate(displayDate) }));
-                      }}
-                      className={`${inputClass(dark)} min-w-0 flex-1`}
-                    />
-                    <input
-                      ref={publishScheduleDatePickerRef}
-                      type="date"
-                      min={getAddisAbabaDate()}
-                      value={scheduleDraft.date}
-                      onChange={(event) => {
-                        const isoDate = event.target.value;
-                        setScheduleDateInput(formatScheduleDate(isoDate));
-                        setScheduleDraft((current) => ({ ...current, date: isoDate }));
-                      }}
-                      className="pointer-events-none absolute h-px w-px opacity-0"
-                      tabIndex={-1}
-                      aria-hidden="true"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const picker = publishScheduleDatePickerRef.current;
-                        try {
-                          if (picker?.showPicker) picker.showPicker();
-                          else picker?.click();
-                        } catch {
-                          picker?.click();
-                        }
-                      }}
-                      className="flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                      aria-label="Open calendar picker"
-                    >
-                      <CalendarDays className="h-4 w-4" />
-                      <span className="hidden sm:inline">Calendar</span>
-                    </button>
-                  </div>
-                  <p className="mt-1.5 text-xs text-slate-500">Enter DD/MM/YYYY or choose a date from the calendar.</p>
+                  <input
+                    autoFocus
+                    type="date"
+                    min={getAddisAbabaDate()}
+                    value={scheduleDraft.date}
+                    onChange={(event) => {
+                      const date = event.target.value;
+                      setScheduleDraft((current) => ({ ...current, date }));
+                    }}
+                    className={inputClass(dark)}
+                  />
                 </Field>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
                   <Field label="Period">

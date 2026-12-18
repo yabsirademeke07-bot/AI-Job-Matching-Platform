@@ -1,9 +1,8 @@
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const { buildPublicJobFilters, parsePagination } = require('../models/jobModel');
-const { calculateJobMatches } = require('../services/cvAnalysisService');
-const { calculateMatchScore } = require('../services/matchScoreService');
-const { evaluateCvJobMatch } = require('../services/aiMatchService');
+const { calculateUnifiedMatch } = require('../services/unifiedMatchingService');
+const { ensureCandidateProfile, inferJob, normalizeCandidate } = require('../services/matchingDataService');
 const { createNotification } = require('../services/databaseNotificationService');
 const {
   notifyEmployerNewApplicant,
@@ -23,25 +22,22 @@ const parseList = (value) => {
   return [];
 };
 
-const buildAiMatchSummary = (evaluation) => {
-  const basis = evaluation.provider === 'gemini' ? 'Gemini supplemental evaluation' : 'Evidence-based supplemental evaluation';
-  const strengths = evaluation.strengths.length ? `Strengths: ${evaluation.strengths.join('; ')}.` : '';
-  const gaps = evaluation.gaps.length ? `Gaps: ${evaluation.gaps.join('; ')}.` : '';
-  return `${basis}; deterministic ATS scoring uses skills/experience/title/education weights of 45/30/15/10. ${strengths} ${gaps}`.trim().slice(0, 6000);
-};
-
-async function getCandidateProfile(userId) {
+async function getCandidateProfile(userId, { ensureParsing = true } = {}) {
+  const parsedProfile = ensureParsing ? await ensureCandidateProfile(userId) : null;
   const [[cvRow]] = await db.execute(
-    'SELECT ai_extracted_data FROM cvs WHERE user_id = ? AND is_active = TRUE ORDER BY is_primary DESC, upload_date DESC LIMIT 1',
+    'SELECT ai_extracted_data, parsed_text FROM cvs WHERE user_id = ? AND is_active = TRUE ORDER BY is_primary DESC, upload_date DESC LIMIT 1',
     [userId]
   );
   const [[profileRow]] = await db.execute(
-    `SELECT skills, education, education_level, experience_level, headline, parsed_json_payload
+    `SELECT skills, education, education_level, experience_level, headline, job_category,
+            location, city, job_type, preferred_job_type, preferred_work_mode, work_setup,
+            parsed_json_payload, parsed_cv_data, cv_embedding
      FROM job_seeker_profiles WHERE user_id = ? LIMIT 1`,
     [userId]
   );
   const cv = parseJson(cvRow?.ai_extracted_data, {});
   const profileData = parseJson(profileRow?.parsed_json_payload, {});
+  const structuredCv = parseJson(profileRow?.parsed_cv_data, parsedProfile?.parsed_cv_data || {});
   const savedSkills = parseList(profileRow?.skills);
   const cvSkills = parseList(cv.skills);
   const skills = [...new Map([...savedSkills, ...cvSkills].map((skill) => {
@@ -59,14 +55,26 @@ async function getCandidateProfile(userId) {
   return {
     cv,
     hasUploadedCv: Boolean(cvRow),
+    parsed_cv_data: structuredCv,
+    cv_embedding: profileRow?.cv_embedding || parsedProfile?.cv_embedding || null,
+    experienceYears: structuredCv.experience_years ?? cv.experience_years ?? cv.yearsOfExperience ?? 0,
+    sector: structuredCv.sector || profileRow?.job_category || '',
+    title: structuredCv.job_titles?.[0] || profileRow?.headline || '',
     skills,
     education,
     experience,
     profile: {
       ...profileData,
       headline: profileRow?.headline || profileData.headline || '',
+      job_category: profileRow?.job_category || '',
       education_level: profileRow?.education_level || '',
       experience_level: profileRow?.experience_level || '',
+      location: profileRow?.city || profileRow?.location || '',
+      job_type: profileRow?.preferred_job_type || profileRow?.job_type || '',
+      preferred_job_type: profileRow?.preferred_job_type || '',
+      preferred_work_mode: profileRow?.preferred_work_mode || profileRow?.work_setup || '',
+      parsed_cv_data: structuredCv,
+      cv_embedding: profileRow?.cv_embedding || parsedProfile?.cv_embedding || null,
       education,
       experience,
     },
@@ -97,13 +105,13 @@ async function notifyCandidatesMatchingJob(job = {}) {
 
   for (const candidate of candidates) {
     try {
-      const profile = await getCandidateProfile(candidate.id);
+      const profile = await getCandidateProfile(candidate.id, { ensureParsing: false });
       if (!profile.hasUploadedCv) {
         skipped += 1;
         continue;
       }
-      const match = calculateMatchScore(profile, { ...job, requiredSkills });
-      if (Number(match.skillsMatchScore) < 80) {
+      const match = calculateUnifiedMatch(profile, { ...job, additional_required_skills: requiredSkills });
+      if (!match.isRelevantDomain || match.matchScore < 55) {
         skipped += 1;
         continue;
       }
@@ -121,8 +129,8 @@ async function notifyCandidatesMatchingJob(job = {}) {
         jobId: job.id,
         jobTitle: job.title,
         company: job.company_name || job.company || 'Company',
-        matchScore: match.overallScore,
-        skillsMatchScore: match.skillsMatchScore,
+        matchScore: match.matchScore,
+        skillsMatchScore: match.breakdown.skills,
       });
       if (result) {
         await db.execute(
@@ -145,7 +153,8 @@ async function notifyCandidatesMatchingJob(job = {}) {
 async function getMatchedJobs(req, res) {
   try {
     const profile = await getCandidateProfile(req.user.id);
-    const paginated = req.query?.all === 'true';
+    const allMatches = req.query?.all === 'true';
+    const paginated = !allMatches && (req.query?.page !== undefined || req.query?.limit !== undefined);
     const pagination = parsePagination(req.query);
     const filters = buildPublicJobFilters(req.query);
     const from = `FROM jobs j
@@ -157,20 +166,6 @@ async function getMatchedJobs(req, res) {
        ) latest_cp ON latest_cp.employer_id = j.employer_id
        LEFT JOIN company_profiles cp ON cp.id = latest_cp.id
        WHERE ${filters.where}`;
-    let paginationMetadata = null;
-    if (paginated) {
-      const [[countRow]] = await db.query(
-        `SELECT COUNT(DISTINCT j.id) AS total ${from}`,
-        filters.params
-      );
-      const totalJobs = Number(countRow?.total || 0);
-      paginationMetadata = {
-        currentPage: pagination.page,
-        totalPages: Math.ceil(totalJobs / pagination.limit),
-        totalJobs,
-        hasMore: pagination.page * pagination.limit < totalJobs,
-      };
-    }
     const [jobs] = await db.query(
       `SELECT j.*,
         CASE WHEN j.deadline < CURRENT_DATE THEN TRUE ELSE FALSE END AS is_expired,
@@ -180,11 +175,8 @@ async function getMatchedJobs(req, res) {
          'Company'
        ) AS company_name
        ${from}
-       ORDER BY j.created_at DESC, j.id DESC
-       ${paginated ? 'LIMIT ? OFFSET ?' : ''}`,
-      paginated
-        ? [...filters.params, pagination.limit, pagination.offset]
-        : filters.params
+       ORDER BY j.created_at DESC, j.id DESC`,
+      filters.params
     );
     const [saved] = await db.query('SELECT job_id FROM saved_jobs WHERE user_id = ?', [req.user.id]);
     const savedIds = new Set(saved.map((item) => String(item.job_id)));
@@ -205,32 +197,55 @@ async function getMatchedJobs(req, res) {
         skillsByJob.set(job.id, legacySkills.map((name) => ({ name, weight: 1 })));
       });
     }
-    const scoredJobs = calculateJobMatches(profile.cv, jobs.map((job) => ({
-      ...job,
-      additional_required_skills: skillsByJob.get(job.id) || [],
-    })));
-    const matches = scoredJobs.map((job, index) => ({
-      ...job,
-      matchScore: profile.hasUploadedCv ? job.match_score : null,
-      matchedSkills: job.matched_skills,
-      missingSkills: job.missing_skills,
-      requiredSkills: job.required_skills,
-      isSaved: savedIds.has(String(job.id)),
-      isApplied: appliedIds.has(String(job.id)),
-      workSetup: job.work_mode,
-      salary: job.is_salary_negotiable
-        ? 'Negotiable'
-        : job.salary_min || job.salary_max
-          ? `${job.currency || 'ETB'} ${job.salary_min || ''}${job.salary_min && job.salary_max ? ' - ' : ''}${job.salary_max || ''}`
-          : 'Compensation disclosed upon application',
-      rationale: profile.hasUploadedCv && job.match_score !== null
-        ? `${job.matched_skills.length} of ${job.required_skills.length} listed required skills match your uploaded CV.`
-        : 'Upload a CV and add required skills to this job to calculate a match.',
-      rank: (paginationMetadata ? pagination.offset : 0) + index + 1,
-    }));
+    const scoredJobs = jobs.map((job) => {
+      const additionalRequiredSkills = skillsByJob.get(job.id) || [];
+      const parsedJobData = parseJson(job.parsed_job_data, null) || inferJob({
+        ...job,
+        additional_required_skills: additionalRequiredSkills,
+      });
+      const match = calculateUnifiedMatch(profile, {
+        ...job,
+        parsed_job_data: parsedJobData,
+        additional_required_skills: additionalRequiredSkills,
+      });
+      return {
+        ...job,
+        ...match,
+        match_score: match.matchScore,
+        matched_skills: match.matchedSkills,
+        missing_skills: match.missingSkills,
+        required_skills: [...new Set([
+          ...parseList(job.required_skills).map((skill) => typeof skill === 'string' ? skill : skill?.name || skill?.skill_name),
+          ...additionalRequiredSkills.map((skill) => skill.name || skill.skill_name),
+        ].filter(Boolean))],
+        isSaved: savedIds.has(String(job.id)),
+        isApplied: appliedIds.has(String(job.id)),
+        workSetup: job.work_mode,
+        salary: job.is_salary_negotiable
+          ? 'Negotiable'
+          : job.salary_min || job.salary_max
+            ? `${job.currency || 'ETB'} ${job.salary_min || ''}${job.salary_min && job.salary_max ? ' - ' : ''}${job.salary_max || ''}`
+            : 'Compensation disclosed upon application',
+        rationale: match.matchSummary,
+      };
+    }).filter((job) => job.isRelevantDomain && job.matchScore >= 55)
+      .sort((first, second) => second.matchScore - first.matchScore || Number(second.id) - Number(first.id));
+    const paginationMetadata = paginated ? {
+      currentPage: pagination.page,
+      totalPages: Math.ceil(scoredJobs.length / pagination.limit),
+      totalJobs: scoredJobs.length,
+      hasMore: pagination.page * pagination.limit < scoredJobs.length,
+    } : null;
+    const matches = paginated
+      ? scoredJobs.slice(pagination.offset, pagination.offset + pagination.limit)
+      : allMatches ? scoredJobs : scoredJobs.slice(0, 3);
+    matches.forEach((job, index) => {
+      job.rank = (paginated ? pagination.offset : 0) + index + 1;
+    });
     return res.json({
       success: true,
-      jobs: paginated ? matches : matches.slice(0, 3),
+      jobs: matches,
+      matches,
       ...(paginationMetadata ? { pagination: paginationMetadata } : {}),
     });
   } catch (error) {
@@ -493,7 +508,9 @@ async function createApplication(req, res) {
     }
     const [[candidate]] = await connection.query(
       `SELECT u.full_name, u.email, u.phone, jsp.headline, jsp.education_level, jsp.education, jsp.skills,
-              jsp.experience_level, jsp.parsed_json_payload
+              jsp.experience_level, jsp.parsed_json_payload, jsp.parsed_cv_data, jsp.cv_embedding,
+              jsp.job_category, jsp.location, jsp.city, jsp.preferred_job_type, jsp.preferred_work_mode,
+              jsp.work_setup, jsp.job_type
        FROM users u LEFT JOIN job_seeker_profiles jsp ON jsp.user_id = u.id
        WHERE u.id = ? LIMIT 1`,
       [req.user.id]
@@ -541,56 +558,44 @@ async function createApplication(req, res) {
     const normalizedRequiredSkills = requiredSkills.length
       ? requiredSkills.map((skill) => ({ name: skill.skill_name, weight: skill.skill_weight }))
       : String(job.required_skills || '').split(/[,;|]/).map((name) => ({ name: name.trim(), weight: 1 })).filter((skill) => skill.name);
-    const localMatch = calculateMatchScore({
-      cv: extractedData,
-      title: candidateTitle,
+    const parsedCvData = parseJson(candidate?.parsed_cv_data, normalizeCandidate({
+      ...extractedData,
       skills: candidateSkills,
       education: candidateEducation,
       experience: candidateExperience,
+    }));
+    const match = calculateUnifiedMatch({
+      ...candidate,
+      skills: candidateSkills,
+      experienceYears: parsedCvData.experience_years,
+      parsed_cv_data: parsedCvData,
+      cv_embedding: candidate?.cv_embedding,
       profile: {
-        education_level: candidate?.education_level,
-        experience_level: candidate?.experience_level,
+        ...candidate,
+        location: candidate?.city || candidate?.location || '',
+        preferred_job_type: candidate?.preferred_job_type || candidate?.job_type || '',
+        preferred_work_mode: candidate?.preferred_work_mode || candidate?.work_setup || '',
         education: candidateEducation,
         experience: candidateExperience,
       },
-    }, { ...job, requiredSkills: normalizedRequiredSkills });
-    const aiInput = {
-      cvText: cv?.parsed_text || extractedData.rawText || '',
-      candidate: {
-        fullName: candidate?.full_name || '',
-        headline: candidateTitle,
-        skills: candidateSkills,
-        education: candidateEducation,
-        educationLevel: candidate?.education_level || '',
-        experience: candidateExperience,
-        experienceLevel: candidate?.experience_level || '',
-      },
-      job: {
-        title: job.title,
-        category: job.category,
-        description: job.description,
-        requiredSkills: normalizedRequiredSkills.map((skill) => skill.name),
-        required_education: job.education_qualification,
-        experience_level: job.experience_level,
-      },
-      localMatch,
-    };
-    let aiEvaluation = await evaluateCvJobMatch({ ...aiInput, useGemini: false });
-    const mergeAiEvaluation = (evaluation) => ({
-      ...localMatch,
-      domainMatchScore: evaluation.domain,
-      softSkillsMatchScore: evaluation.softSkills,
-      breakdown: {
-        ...localMatch.breakdown,
-        domain: evaluation.domain,
-        softSkills: evaluation.softSkills,
-      },
-      strengths: evaluation.strengths,
-      gaps: evaluation.gaps,
-      provider: evaluation.provider,
+    }, {
+      ...job,
+      parsed_job_data: parseJson(job.parsed_job_data, inferJob({
+        ...job,
+        required_skills: normalizedRequiredSkills.map((skill) => skill.name),
+      })),
+      additional_required_skills: normalizedRequiredSkills,
     });
-    let match = mergeAiEvaluation(aiEvaluation);
-    const requiredSkillNames = match.evidence.skills.requirements;
+    const aiEvaluation = {
+      provider: 'deterministic-hybrid',
+      match_summary: match.matchSummary,
+      strengths: match.strengths,
+      gaps: match.missingSkills,
+    };
+    const requiredSkillNames = [...new Set([
+      ...normalizedRequiredSkills.map((skill) => skill.name),
+      ...parseList(parseJson(job.parsed_job_data, {}).preferred_skills),
+    ])];
     snapshot.matchedSkills = match.matchedSkills;
     snapshot.missingSkills = match.missingSkills;
     snapshot.atsEvaluation = match;
@@ -625,14 +630,14 @@ async function createApplication(req, res) {
         job.employer_id,
         cv?.id || null,
         JSON.stringify(snapshot),
-        match.overallScore,
-        match.skillsMatchScore,
-        match.experienceMatchScore,
-        match.titleMatchScore,
-        match.domainMatchScore,
-        match.educationMatchScore,
-        match.softSkillsMatchScore,
-        buildAiMatchSummary(aiEvaluation),
+        match.matchScore,
+        match.breakdown.skills,
+        match.breakdown.experience,
+        match.breakdown.role,
+        match.breakdown.domain,
+        match.breakdown.education,
+        null,
+        aiEvaluation.match_summary,
         JSON.stringify(aiEvaluation.strengths),
         JSON.stringify(aiEvaluation.gaps),
         String(coverLetter || ''),
@@ -679,38 +684,6 @@ async function createApplication(req, res) {
       console.warn('Application audit log skipped:', auditError.message);
     }
     await connection.commit();
-    const geminiConsent = req.body?.consentToAiProcessing === true;
-    if (geminiConsent) {
-      const aiResult = await evaluateCvJobMatch({ ...aiInput, useGemini: true });
-      aiEvaluation = aiResult;
-      if (aiResult.provider === 'gemini') {
-        try {
-          aiEvaluation = aiResult;
-          match = mergeAiEvaluation(aiEvaluation);
-          snapshot.atsEvaluation = match;
-          snapshot.aiMatch = aiEvaluation;
-          await db.execute(
-            `UPDATE applications
-             SET ai_match_summary = ?, ai_strengths = ?, ai_missing_skills = ?,
-                 resume_snapshot = ?, evaluated_at = NOW()
-             WHERE id = ?`,
-            [
-              buildAiMatchSummary(aiEvaluation),
-              JSON.stringify(aiEvaluation.strengths),
-              JSON.stringify(aiEvaluation.gaps),
-              JSON.stringify(snapshot),
-              result.insertId,
-            ],
-          );
-        } catch (persistenceError) {
-          console.error('Gemini match could not be stored; retaining the evidence-based score:', persistenceError.message);
-          aiEvaluation = await evaluateCvJobMatch({ ...aiInput, useGemini: false });
-          match = mergeAiEvaluation(aiEvaluation);
-          snapshot.atsEvaluation = match;
-          snapshot.aiMatch = aiEvaluation;
-        }
-      }
-    }
     let telegramNotification = { sent: false, message: 'Telegram notification was not delivered.' };
     if (job.employer_id) {
       try {
@@ -721,7 +694,7 @@ async function createApplication(req, res) {
           jobId: numericJobId,
           jobTitle: job.title,
           company: job.company_name || 'Company',
-          matchScore: match.overallScore,
+          matchScore: match.matchScore,
         });
         telegramNotification = {
           sent: Boolean(telegramResult?.delivered),
@@ -753,12 +726,14 @@ async function createApplication(req, res) {
       telegramNotification,
       aiMatch: {
         provider: aiEvaluation.provider,
-        score: match.overallScore,
+        score: match.matchScore,
+        matchTier: match.matchTier,
+        isRelevantDomain: match.isRelevantDomain,
+        matchSummary: match.matchSummary,
         breakdown: match.breakdown,
         strengths: aiEvaluation.strengths,
         gaps: aiEvaluation.gaps,
-        weights: match.evidence.weights,
-        ...(aiEvaluation.warning ? { warning: aiEvaluation.warning } : {}),
+        effectiveWeights: match.breakdown.effectiveWeights,
       },
       application: {
         id: result.insertId,
@@ -768,15 +743,15 @@ async function createApplication(req, res) {
         status: 'pending',
         hasCv: Boolean(cv?.id),
         resumeSnapshot: snapshot,
-        matchScore: match.overallScore,
-        overallScore: match.overallScore,
+        matchScore: match.matchScore,
+        overallScore: match.matchScore,
         matchBreakdown: match.breakdown,
-        skillsMatchScore: match.skillsMatchScore,
-        experienceMatchScore: match.experienceMatchScore,
-        titleMatchScore: match.titleMatchScore,
-        educationMatchScore: match.educationMatchScore,
-        domainMatchScore: match.domainMatchScore,
-        softSkillsMatchScore: match.softSkillsMatchScore,
+        skillsMatchScore: match.breakdown.skills,
+        experienceMatchScore: match.breakdown.experience,
+        titleMatchScore: match.breakdown.role,
+        educationMatchScore: match.breakdown.education,
+        domainMatchScore: match.breakdown.domain,
+        softSkillsMatchScore: null,
         atsEvaluation: match,
         coverLetter: String(coverLetter || ''),
       },
@@ -794,15 +769,25 @@ async function getApplicationMatchScore(req, res) {
     if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
     const profile = await getCandidateProfile(req.user.id);
     const [requiredSkills] = await db.query('SELECT skill_name, skill_weight FROM job_required_skills WHERE job_id = ? ORDER BY id', [req.params.jobId]);
-    const result = calculateMatchScore(profile, { ...job, requiredSkills: requiredSkills.length ? requiredSkills.map((skill) => ({ name: skill.skill_name, weight: skill.skill_weight })) : job.required_skills });
+    const result = calculateUnifiedMatch(profile, {
+      ...job,
+      parsed_job_data: parseJson(job.parsed_job_data, inferJob(job)),
+      additional_required_skills: requiredSkills.length
+        ? requiredSkills.map((skill) => ({ name: skill.skill_name, weight: skill.skill_weight }))
+        : job.required_skills,
+    });
     return res.json({
       success: true,
-      skillsMatchScore: result.skillsMatchScore,
-      experienceMatchScore: result.experienceMatchScore,
-      titleMatchScore: result.titleMatchScore,
-      educationMatchScore: result.educationMatchScore,
-      overallScore: result.overallScore,
-      score: result.overallScore,
+      skillsMatchScore: result.breakdown.skills,
+      experienceMatchScore: result.breakdown.experience,
+      titleMatchScore: result.breakdown.role,
+      educationMatchScore: result.breakdown.education,
+      overallScore: result.matchScore,
+      score: result.matchScore,
+      matchScore: result.matchScore,
+      matchTier: result.matchTier,
+      isRelevantDomain: result.isRelevantDomain,
+      matchSummary: result.matchSummary,
       breakdown: result.breakdown,
       matchedSkills: result.matchedSkills,
       missingSkills: result.missingSkills,

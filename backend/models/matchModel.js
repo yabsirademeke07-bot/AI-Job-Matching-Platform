@@ -1,13 +1,5 @@
 const db = require('../config/db');
 
-function calculateMatchScore(seekerSkills = [], requiredSkills = []) {
-  const seeker = new Set(seekerSkills.map((skill) => String(skill).trim().toLowerCase()).filter(Boolean));
-  const required = requiredSkills.map((skill) => String(skill).trim().toLowerCase()).filter(Boolean);
-  if (required.length === 0) return 0;
-  const matched = required.filter((skill) => seeker.has(skill)).length;
-  return Math.round((matched / required.length) * 100);
-}
-
 async function createMatch({ jobId, jobSeekerId, score, coverLetter }) {
   const [[job]] = await db.execute(
     'SELECT employer_id FROM jobs WHERE id = ? LIMIT 1',
@@ -32,4 +24,4 @@ async function findMatchesForSeeker(jobSeekerId) {
   return rows;
 }
 
-module.exports = { calculateMatchScore, createMatch, findMatchesForSeeker };
+module.exports = { createMatch, findMatchesForSeeker };

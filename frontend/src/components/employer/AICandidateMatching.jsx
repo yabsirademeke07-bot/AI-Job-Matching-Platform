@@ -4,7 +4,6 @@ import {
   BriefcaseBusiness,
   CalendarDays,
   Check,
-  CheckCircle2,
   ChevronDown,
   FileText,
   Loader2,
@@ -40,15 +39,8 @@ function getCandidateScore(candidate) {
 
 function getScoreTone(score) {
   if (score >= 85) return 'border-emerald-200 bg-emerald-50 text-emerald-700';
-  if (score >= 60) return 'border-blue-200 bg-blue-50 text-blue-700';
+  if (score >= 70) return 'border-blue-200 bg-blue-50 text-blue-700';
   return 'border-amber-200 bg-amber-50 text-amber-700';
-}
-
-function getPodium(index) {
-  if (index === 0) return { label: '🥇 Highest Match', tone: 'bg-amber-50 text-amber-800 ring-amber-200' };
-  if (index === 1) return { label: '🥈 2nd Match', tone: 'bg-slate-100 text-slate-700 ring-slate-300' };
-  if (index === 2) return { label: '🥉 3rd Match', tone: 'bg-orange-50 text-orange-800 ring-orange-200' };
-  return null;
 }
 
 function formatDate(value) {
@@ -64,12 +56,13 @@ function getDefaultQuota(job) {
 }
 
 function ScoreBar({ label, value }) {
-  const score = Math.max(0, Math.min(100, Number(value) || 0));
+  const applicable = value !== null && value !== undefined && Number.isFinite(Number(value));
+  const score = applicable ? Math.max(0, Math.min(100, Number(value))) : 0;
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-slate-600">{label}</span>
-        <span className="font-bold tabular-nums text-slate-800">{score}%</span>
+        <span className="font-bold tabular-nums text-slate-800">{applicable ? `${score}%` : 'Not specified'}</span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-slate-100">
         <div className="h-full rounded-full bg-blue-600 transition-[width] duration-500" style={{ width: `${score}%` }} />
@@ -84,7 +77,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
   const [candidates, setCandidates] = useState([]);
   const [recommended, setRecommended] = useState([]);
   const [topCount, setTopCount] = useState(3);
-  const [minScore, setMinScore] = useState(60);
+  const [minScore, setMinScore] = useState(55);
   const [loadingJobs, setLoadingJobs] = useState(true);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [scoring, setScoring] = useState(false);
@@ -152,7 +145,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
         const nextCandidates = Array.isArray(data.candidates) ? data.candidates : [];
         setCandidates(nextCandidates);
         setRecommended(Array.isArray(data.recommendedCandidates) ? data.recommendedCandidates : []);
-        setHasRanked(nextCandidates.some((candidate) => Boolean(candidate.evaluatedAt)));
+        setHasRanked(false);
         setResultsJobId(jobId);
         setLastRunConfig(null);
       })
@@ -187,7 +180,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
       setResultsJobId(jobId);
       setLastRunConfig({ topCount: effectiveTopCount, minScore });
       setNotice(
-        `${data.candidates?.length || 0} of ${data.totalApplicants || 0} applicants ranked at or above ${minScore}%. Scores use the 45/35/20 skills, experience, and education weighting. ${data.aiEvaluatedCount || 0} AI-generated candidate summaries.`,
+        `${data.candidates?.length || 0} of ${data.totalApplicants || 0} applicants meet the ${Math.max(55, minScore)}% threshold and domain-relevance gate. Scores use cached CV and job data; no AI calls are made while ranking.`,
       );
     } catch (requestError) {
       setError(requestError?.response?.data?.message || 'Unable to run candidate matching.');
@@ -275,9 +268,9 @@ export default function AICandidateMatching({ initialJobId = '' }) {
   const setQuickCount = (count) => setTopCount(Math.min(MAX_CANDIDATES, Math.max(1, count)));
   const rankedResultMessage = selectedApplicantCount === 0
     ? 'No direct applicants are available to rank for this job.'
-    : minScore > 0
+    : minScore > 55
       ? `No applicants meet the ${minScore}% minimum match threshold.`
-      : 'No applicants are available to rank for this job.';
+      : 'No applicants with a relevant domain match scoring at least 55% are available for this job.';
 
   if (loadingJobs) {
     return (
@@ -413,7 +406,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
                 <input
                   id="minimum-score"
                   type="range"
-                  min="0"
+                  min="55"
                   max="100"
                   step="5"
                   value={minScore}
@@ -421,12 +414,12 @@ export default function AICandidateMatching({ initialJobId = '' }) {
                   className="mt-4 w-full accent-blue-600"
                   aria-valuetext={`${minScore}% minimum match`}
                 />
-                <div className="flex justify-between text-[11px] text-slate-400"><span>0%</span><span>Default 60%</span><span>100%</span></div>
+                <div className="flex justify-between text-[11px] text-slate-400"><span>55% minimum</span><span>Default 55%</span><span>100%</span></div>
               </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
-              <p className="text-xs leading-5 text-slate-500">Scores combine skills (45%), experience (35%), and education (20%).</p>
+              <p className="text-xs leading-5 text-slate-500">Skills 40% · role/domain/semantics 30% · experience 15% · education 10% · preferences 5%; missing job criteria are transparently reweighted.</p>
               <button
                 type="button"
                 onClick={runMatching}
@@ -485,24 +478,14 @@ export default function AICandidateMatching({ initialJobId = '' }) {
               </div>
             ) : (
               <div className="space-y-4">
-                {rankedCandidates.map((candidate, index) => {
+                {rankedCandidates.map((candidate) => {
                   const score = getCandidateScore(candidate);
-                  const strengths = parseList(candidate.strengths ?? candidate.ai_strengths).map(String).filter(Boolean);
-                  const missingSkills = parseList(candidate.missingSkills ?? candidate.ai_missing_skills).map(String).filter(Boolean);
-                  const summaryPoints = [
-                    ...strengths.slice(0, 2),
-                    ...(missingSkills.length ? [`Potential gap: ${missingSkills.slice(0, 3).join(', ')}`] : []),
-                  ].slice(0, 3);
-                  const fallbackSummary = String(candidate.matchSummary || candidate.match_summary || '')
-                    .split(/(?<=[.!?])\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2);
-                  const points = summaryPoints.length ? summaryPoints : fallbackSummary;
+                  const missingSkills = parseList(candidate.missingSkills ?? candidate.missing_skills).map(String).filter(Boolean);
+                  const matchedSkills = parseList(candidate.matchedSkills ?? candidate.matched_skills).map(String).filter(Boolean);
+                  const breakdown = candidate.breakdown || {};
                   const shortlisted = String(candidate.status || '').toLowerCase() === 'shortlisted';
-                  const podium = getPodium(index);
                   return (
                     <article key={candidate.applicationId || candidate.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md">
-                      {podium && <div className={`px-5 py-2 text-xs font-black ring-1 ring-inset ${podium.tone}`}>{podium.label}</div>}
                       <div className="space-y-5 p-5 sm:p-6">
                         <div className="flex flex-wrap items-start justify-between gap-4">
                           <div className="flex min-w-0 items-start gap-3">
@@ -512,6 +495,7 @@ export default function AICandidateMatching({ initialJobId = '' }) {
                             <div className="min-w-0">
                               <h3 className="break-words text-lg font-black text-slate-950">{candidate.name || 'Candidate'}</h3>
                               <p className="mt-0.5 text-sm font-semibold text-slate-700">{candidate.currentTitle || 'Title not provided'}</p>
+                              <span className="mt-2 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">{candidate.matchTier}</span>
                               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                                 <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{candidate.profile?.location || candidate.location || 'Location not provided'}</span>
                                 <span className="inline-flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{formatDate(candidate.appliedAt || candidate.applied_at)}</span>
@@ -524,28 +508,22 @@ export default function AICandidateMatching({ initialJobId = '' }) {
                           </div>
                         </div>
 
-                        <div className="grid gap-3 sm:grid-cols-3">
-                          <ScoreBar label="Skills Match" value={candidate.skillsScore ?? candidate.skills_match_score} />
-                          <ScoreBar label="Experience Match" value={candidate.experienceScore ?? candidate.experience_match_score} />
-                          <ScoreBar label="Education Match" value={candidate.educationScore ?? candidate.education_match_score} />
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                          <ScoreBar label="Skills" value={breakdown.skills} />
+                          <ScoreBar label="Role & semantic" value={breakdown.roleSemantic} />
+                          <ScoreBar label="Experience" value={breakdown.experience} />
+                          <ScoreBar label="Education" value={breakdown.education} />
+                          <ScoreBar label="Preferences" value={breakdown.preferences} />
                         </div>
 
                         <div className="rounded-xl bg-slate-50 p-4">
                           <p className="flex items-center gap-2 text-xs font-bold  tracking-wide text-slate-600">
-                            <Sparkles className="h-4 w-4 text-blue-600" /> Why this candidate matches
+                            <Sparkles className="h-4 w-4 text-blue-600" /> {candidate.matchSummary}
                           </p>
-                          {points.length ? (
-                            <ul className="mt-2 space-y-1.5">
-                              {points.map((point, pointIndex) => (
-                                <li key={`${candidate.applicationId || candidate.id}-${pointIndex}`} className="flex gap-2 text-sm leading-5 text-slate-700">
-                                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                                  <span>{point}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <p className="mt-2 text-sm text-slate-600">Run a match to generate candidate-specific strengths and gaps.</p>
-                          )}
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                            <div><p className="text-xs font-bold text-emerald-700">Matched skills</p><p className="mt-1 text-sm text-slate-700">{matchedSkills.join(', ') || 'None listed'}</p></div>
+                            <div><p className="text-xs font-bold text-amber-700">Missing skills</p><p className="mt-1 text-sm text-slate-700">{missingSkills.join(', ') || 'None listed'}</p></div>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">

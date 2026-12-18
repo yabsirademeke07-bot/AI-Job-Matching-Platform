@@ -22,6 +22,7 @@ import {
   X,
   Clock3,
   ArrowUpRight,
+  ExternalLink,
   TrendingUp,
 } from "lucide-react";
 import {
@@ -35,6 +36,8 @@ import {
   updateUserStatus,
 } from "../services/adminService";
 import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../context/LanguageContext";
+import LanguageSwitcher from "../components/LanguageSwitcher";
 import AdminReports from "../components/admin/AdminReports";
 import AdminContactMessages from "../components/admin/AdminContactMessages";
 import AdminActivityLog from "../components/admin/AdminActivityLog";
@@ -127,10 +130,33 @@ const collapseDuplicateArchivedJobs = (jobs) => {
   return Array.from(groupedJobs.values());
 };
 const hasCompanyVerificationDocuments = (company) =>
-  Boolean(String(company?.tin_number || '').trim() && (
-    String(company?.trade_license_number || '').trim() ||
-    String(company?.trade_license_url || '').trim()
-  ));
+  /^\d{10}$/.test(String(company?.tin_number || '').trim())
+  && !/^(\d)\1{9}$/.test(String(company?.tin_number || '').trim())
+  && !['0123456789', '1234567890'].includes(String(company?.tin_number || '').trim());
+const isCompanyNeedsReview = (company) =>
+  ['pending', 'flagged', 'tin_checked'].includes(String(company?.verification_status || '').toLowerCase());
+const getCompanyOcrSummary = (value) => {
+  let result = value;
+  if (typeof result === 'string') {
+    try {
+      result = JSON.parse(result);
+    } catch {
+      return result;
+    }
+  }
+  if (!result || typeof result !== 'object') return 'No OCR result recorded.';
+  return [
+    result.review_summary,
+    result.reason,
+    result.document_type ? `Document type: ${result.document_type}` : '',
+    result.company_name ? `Extracted company: ${result.company_name}` : '',
+    result.tin_number ? `Extracted TIN: ${result.tin_number}` : '',
+    result.license_number ? `Extracted license: ${result.license_number}` : '',
+    typeof result.is_business_document === 'boolean' ? `Business document: ${result.is_business_document ? 'Yes' : 'No'}` : '',
+    typeof result.is_blank === 'boolean' ? `Blank or unreadable: ${result.is_blank ? 'Yes' : 'No'}` : '',
+    result.summary,
+  ].filter(Boolean).join('\n') || 'No OCR result recorded.';
+};
 const hasJobApprovalDocuments = (job) =>
   Boolean(String(job?.employer_tin_number || '').trim() && (
     String(job?.employer_trade_license_number || '').trim() ||
@@ -142,6 +168,7 @@ const getSafeLicenseDocumentUrl = (value) => {
 };
 
 function AdminDashboard() {
+  const { t } = useLanguage();
   const { user, token, setSession, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -345,9 +372,7 @@ function AdminDashboard() {
     ],
   ];
   const applications = overview.applications.slice(0, 5);
-  const pendingCompanies = overview.companies.filter(
-    (company) => company.verification_status === "pending",
-  );
+  const pendingCompanies = overview.companies.filter(isCompanyNeedsReview);
   const companies = {
     length: String(pendingCompanies.length),
     map: (renderCompany) => pendingCompanies.slice(0, 4).map(renderCompany),
@@ -364,8 +389,8 @@ function AdminDashboard() {
                 <img src={logoImage} alt="AI Job Matching" className="h-full w-full object-cover" />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-[15px] font-black text-slate-900">Admin Workspace</p>
-                <p className="text-xs text-slate-500">Job Matching Platform</p>
+                <p className="truncate text-[15px] font-black text-slate-900">{t("Admin Workspace")}</p>
+                <p className="text-xs text-slate-500">{t("Job Matching Platform")}</p>
               </div>
             </div>
             <button type="button" aria-label="Close admin navigation" onClick={() => setSidebarOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden">
@@ -384,7 +409,7 @@ function AdminDashboard() {
                 className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-bold transition-all ${activeTab === id ? "border-sky-100 bg-sky-50 text-sky-700 shadow-xs" : "border-transparent text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"}`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="whitespace-nowrap">{label}</span>
+                <span className="whitespace-nowrap">{t(label)}</span>
                 {id === "messages" && newContactMessageCount > 0 && (
                   <span className="ml-auto rounded-full bg-sky-700 px-2 py-0.5 text-[10px] font-black text-white">
                     {newContactMessageCount > 99 ? "99+" : newContactMessageCount}
@@ -402,11 +427,11 @@ function AdminDashboard() {
             className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[15px] font-bold text-rose-600 transition hover:bg-rose-50 hover:text-rose-700"
           >
             <LogOut className="h-4 w-4 shrink-0" />
-            <span>Logout</span>
+            <span>{t("Logout")}</span>
           </button>
         </div>
       </aside>
-      <main className="admin-main min-w-0 grow px-4 pb-8 sm:px-6 lg:ml-64 lg:h-screen lg:overflow-y-auto lg:scroll-smooth lg:px-10">
+      <main className="admin-main min-w-0 grow px-4 pb-8 sm:px-6 lg:ml-64 lg:px-10">
         <header className="-mx-4 mb-8 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-sm sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
           <div className="flex items-center gap-4">
             <button type="button" aria-label={sidebarOpen ? "Close admin navigation" : "Open admin navigation"} onClick={() => setSidebarOpen((open) => !open)} className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-blue-700 lg:hidden">
@@ -414,6 +439,7 @@ function AdminDashboard() {
             </button>
           </div>
           <div className="flex items-center gap-1 sm:gap-4">
+            <LanguageSwitcher />
             <button
               type="button"
               onClick={() => go("/admin/messages")}
@@ -449,6 +475,10 @@ function AdminDashboard() {
               className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-blue-700"
             >
               <Maximize2 className="h-5 w-5" />
+            </button>
+            <button type="button" onClick={() => go("/")} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:text-blue-700">
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              <span>{t("Go to Site")}</span>
             </button>
             <div className="relative">
               <button
@@ -952,12 +982,17 @@ function AdminModule({ tab, overview, go }) {
                   ? overview.logs || []
                   : [];
   const jobStatusFilter = new URLSearchParams(location.search).get("status");
-  const visibleRows = tab !== "jobs" || !jobStatusFilter
-    ? rows
-    : rows.filter((job) => {
+  const companyFilter = new URLSearchParams(location.search).get("filter");
+  const visibleRows = tab === "jobs" && jobStatusFilter
+    ? rows.filter((job) => {
       const status = normalizeJobStatus(job.status);
       const approvalStatus = normalizeJobStatus(job.approval_status);
-      if (jobStatusFilter === "pending") return isPendingJob(job);
+      if (["pending", "review", "flagged"].includes(jobStatusFilter)) {
+        return jobStatusFilter === "pending"
+          ? isPendingJob(job)
+          : job.moderation_status === "flagged" || isPendingJob(job);
+      }
+      if (jobStatusFilter === "auto_approved") return job.moderation_status === "auto_approved";
       if (jobStatusFilter === "published") {
         return approvalStatus === "approved" && ["active", "published"].includes(status);
       }
@@ -965,7 +1000,12 @@ function AdminModule({ tab, overview, go }) {
         return ["rejected", "declined"].includes(approvalStatus) || ["closed", "expired", "draft"].includes(status);
       }
       return true;
-    });
+    })
+    : tab === "companies" && companyFilter === "review"
+      ? rows.filter(isCompanyNeedsReview)
+      : tab === "companies" && companyFilter === "auto_verified"
+        ? rows.filter((company) => String(company.verification_status || "").toLowerCase() === "auto_verified")
+        : rows;
   const displayRows = tab === "jobs" ? collapseDuplicateArchivedJobs(visibleRows) : visibleRows;
   const handleJobModeration = async (job, action, reason = '') => {
     const normalizedReason = String(reason || '').trim();
@@ -981,12 +1021,26 @@ function AdminModule({ tab, overview, go }) {
     try {
       const { data } = await moderateJob(job.id, action, normalizedReason);
       const employerNotified = data.employerNotification?.sent === true;
+      const moderationFields = {
+        ...(data.job || {}),
+        status: action === "approve" ? "active" : job.status,
+        is_active: action === "approve",
+        approval_status: nextApprovalStatus,
+        moderation_status: action === "approve" ? "approved" : "rejected",
+        moderation_reason: action === "reject" ? normalizedReason : null,
+        rejection_reason: action === "reject" ? normalizedReason : null,
+        is_approved: action === "approve",
+        isApproved: action === "approve",
+      };
       setFeedback({
         type: employerNotified ? "success" : "error",
         message: `${data.message || `Job ${action === "approve" ? "approved" : "rejected"}.`} ${employerNotified ? "The employer was notified in their account." : "The employer notification could not be confirmed."}`,
       });
+      setJobRows((current) => current.map((item) => String(item.id) === String(job.id)
+        ? { ...item, ...moderationFields }
+        : item));
       setSelectedJob((current) => current && String(current.id) === String(job.id)
-        ? { ...current, status: action === "approve" ? "active" : current.status, is_active: action === "approve", approval_status: nextApprovalStatus, rejection_reason: action === "reject" ? normalizedReason : null, is_approved: action === "approve" }
+        ? { ...current, ...moderationFields }
         : current);
       return true;
     } catch (error) {
@@ -1109,14 +1163,40 @@ function AdminModule({ tab, overview, go }) {
         <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-lg font-black text-slate-900">Job listings</h2>
-            <p className="mt-1 text-sm text-slate-500">Review employer submissions and manage published posts.</p>
+            <p className="mt-1 text-sm text-slate-500">Clean listings publish automatically; review flagged exceptions.</p>
           </div>
           <nav aria-label="Filter job listings" className="flex flex-wrap gap-2">
             {[
               { label: "All jobs", path: "/admin/jobs", active: !jobStatusFilter },
-              { label: `Pending approval (${jobRows.filter(isPendingJob).length})`, path: "/admin/jobs?status=pending", active: jobStatusFilter === "pending" },
+              { label: `Needs review (${jobRows.filter((job) => job.moderation_status === "flagged" || isPendingJob(job)).length})`, path: "/admin/jobs?status=review", active: ["review", "pending", "flagged"].includes(jobStatusFilter) },
+              { label: `Auto-approved (${jobRows.filter((job) => job.moderation_status === "auto_approved").length})`, path: "/admin/jobs?status=auto_approved", active: jobStatusFilter === "auto_approved" },
               { label: "Published", path: "/admin/jobs?status=published", active: jobStatusFilter === "published" },
               { label: "Closed / drafts", path: "/admin/jobs?status=closed", active: jobStatusFilter === "closed" },
+            ].map((filter) => (
+              <button
+                key={filter.path}
+                type="button"
+                aria-pressed={filter.active}
+                onClick={() => go(filter.path)}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition ${filter.active ? "bg-blue-600 text-white" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      )}
+      {tab === "companies" && (
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-black text-slate-900">Company verification</h2>
+            <p className="mt-1 text-sm text-slate-500">Review flagged or incomplete checks without blocking valid TIN-only companies.</p>
+          </div>
+          <nav aria-label="Filter company verification" className="flex flex-wrap gap-2">
+            {[
+              { label: "All companies", path: "/admin/employers", active: !companyFilter || companyFilter === "all" },
+              { label: `Flagged / Needs Review (${rows.filter(isCompanyNeedsReview).length})`, path: "/admin/employers?filter=review", active: companyFilter === "review" },
+              { label: `Auto-Verified (${rows.filter((company) => String(company.verification_status || "").toLowerCase() === "auto_verified").length})`, path: "/admin/employers?filter=auto_verified", active: companyFilter === "auto_verified" },
             ].map((filter) => (
               <button
                 key={filter.path}
@@ -1148,10 +1228,18 @@ function AdminModule({ tab, overview, go }) {
               <tr key={row.id}>
                 <td className="p-4 font-semibold text-slate-800">
                   {tab === "jobs"
-                    ? <div className="flex flex-wrap items-center gap-2">
-                      <span>{row.title || "Untitled job"}</span>
-                      {row.duplicateCount > 1 && <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">{row.duplicateCount} identical archived records</span>}
+                    ? <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{row.title || "Untitled job"}</span>
+                        {row.duplicateCount > 1 && <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">{row.duplicateCount} identical archived records</span>}
+                      </div>
+                      {row.moderation_reason && <p className="mt-1 max-w-md text-xs font-medium text-amber-800">{row.moderation_reason}</p>}
                     </div>
+                    : tab === "companies"
+                      ? <div>
+                        <p>{row.company_name || "Unnamed company"}</p>
+                        {row.verification_notes && <p className="mt-1 max-w-md text-xs font-medium text-amber-800">{row.verification_notes}</p>}
+                      </div>
                     : row.full_name ||
                       row.company_name ||
                       row.title ||
@@ -1171,7 +1259,11 @@ function AdminModule({ tab, overview, go }) {
                 </td>
                 <td className="p-4">
                   <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                    {row.status ||
+                    {tab === "jobs"
+                      ? row.moderation_status === "auto_approved" ? "Auto-approved"
+                        : row.moderation_status === "flagged" ? "Flagged / Needs Review"
+                          : row.status || row.approval_status || "Active"
+                      : row.status ||
                       row.activity_type ||
                       row.verification_status ||
                       (row.is_read ? "Read" : "Unread") ||
@@ -1209,7 +1301,7 @@ function AdminModule({ tab, overview, go }) {
                   ) : tab === "companies" ? (
                     <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => setSelectedCompany(row)} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Details</button>
-                      {String(row.verification_status || "").toLowerCase() === "pending" && <><button type="button" disabled={processingId === row.id || !hasCompanyVerificationDocuments(row)} title={hasCompanyVerificationDocuments(row) ? 'Approve company' : 'TIN and trade license details are required before approval.'} onClick={() => runRowAction(row, "verified")} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">Approve</button><button type="button" disabled={processingId === row.id} onClick={() => runRowAction(row, "rejected")} className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">Reject</button></>}
+                      {isCompanyNeedsReview(row) && <><button type="button" disabled={processingId === row.id || !hasCompanyVerificationDocuments(row)} title={hasCompanyVerificationDocuments(row) ? 'Approve company' : 'A valid 10-digit TIN is required before approval.'} onClick={() => runRowAction(row, "verified")} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">Approve</button><button type="button" disabled={processingId === row.id} onClick={() => runRowAction(row, "rejected")} className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50">Reject</button></>}
                     </div>
                   ) : tab === "users" ? (
                     <button type="button" disabled={processingId === row.id} onClick={() => runRowAction(row, "toggle")} className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50">{row.status === "active" ? "Suspend" : "Activate"}</button>
@@ -1251,6 +1343,11 @@ function AdminModule({ tab, overview, go }) {
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3"><p className="text-xs text-slate-500">Employer TIN</p><p className="mt-1 break-words font-bold text-slate-900">{selectedJob.employer_tin_number || 'Not provided'}</p></div>
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3"><p className="text-xs text-slate-500">Trade license / registration</p><p className="mt-1 break-words font-bold text-slate-900">{selectedJob.employer_trade_license_number || 'Not provided'}</p></div>
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3"><p className="text-xs text-slate-500">License document</p><p className="mt-1 break-words text-sm font-bold text-slate-900">{getSafeLicenseDocumentUrl(selectedJob.employer_trade_license_url) ? <a href={getSafeLicenseDocumentUrl(selectedJob.employer_trade_license_url)} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open license</a> : selectedJob.employer_trade_license_url ? 'Document link unavailable' : 'Not provided'}</p></div>
+            </div>
+            <div className={`mt-4 rounded-xl border p-4 ${selectedJob.moderation_status === 'flagged' ? 'border-amber-200 bg-amber-50' : 'border-slate-100 bg-slate-50'}`}>
+              <p className="text-xs font-bold tracking-wider text-slate-500">Automated moderation</p>
+              <p className="mt-1 text-sm font-bold text-slate-800">{selectedJob.moderation_status || 'Not checked'}</p>
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selectedJob.moderation_reason || 'No moderation concerns recorded.'}</p>
             </div>
             {selectedJob.duplicateCount > 1 && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Grouped {selectedJob.duplicateCount} identical archived records to keep the jobs list readable. Record IDs: {selectedJob.duplicateJobIds.join(", ")}.</p>}
             {isPendingJob(selectedJob) && !hasJobApprovalDocuments(selectedJob) && <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Employer TIN or trade license documentation is incomplete. Admin approval is still available.</p>}
@@ -1294,9 +1391,15 @@ function AdminModule({ tab, overview, go }) {
               <button type="button" onClick={() => setSelectedCompany(null)} className="rounded-lg px-3 py-1 text-sm font-bold text-slate-500 hover:bg-slate-100">Close</button>
             </div>
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
-              {[['Representative', selectedCompany.rep_name], ['Email', selectedCompany.rep_email], ['Phone', selectedCompany.rep_phone], ['TIN', selectedCompany.tin_number], ['Trade license / registration number', selectedCompany.trade_license_number], ['License document', selectedCompany.trade_license_url], ['Website', selectedCompany.website], ['Hiring volume', selectedCompany.hiring_volume], ['Verification', selectedCompany.verification_status], ['Submitted', formatDate(selectedCompany.created_at)]].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-4"><p className="text-xs font-bold  tracking-wider text-slate-400">{label}</p><p className="mt-1 break-words text-sm font-semibold text-slate-800">{label === 'License document' && value ? <a href={value} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open license document</a> : value || 'Not provided'}</p></div>)}
+              {[['Representative', selectedCompany.rep_name], ['Email', selectedCompany.rep_email], ['Phone', selectedCompany.rep_phone], ['TIN', selectedCompany.tin_number], ['Trade license / registration number', selectedCompany.trade_license_number], ['License document', selectedCompany.trade_license_url], ['Verification source', selectedCompany.verification_source], ['Verification status', selectedCompany.verification_status], ['Submitted', formatDate(selectedCompany.created_at)]].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-4"><p className="text-xs font-bold  tracking-wider text-slate-400">{label}</p><p className="mt-1 break-words text-sm font-semibold text-slate-800">{label === 'License document' && value ? getSafeLicenseDocumentUrl(value) ? <a href={getSafeLicenseDocumentUrl(value)} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open license document</a> : 'Document link unavailable' : value || 'Not provided'}</p></div>)}
             </div>
-            {!hasCompanyVerificationDocuments(selectedCompany) && <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Approval is unavailable until a TIN and trade license number or document are submitted.</p>}
+            {!hasCompanyVerificationDocuments(selectedCompany) && <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-800">Admin verification requires a valid, non-placeholder 10-digit TIN. A trade license document is optional.</p>}
+            <div className={`mt-4 rounded-xl border p-4 ${selectedCompany.verification_status === 'flagged' ? 'border-amber-200 bg-amber-50' : 'border-slate-100 bg-slate-50'}`}>
+              <p className="text-xs font-bold tracking-wider text-slate-500">Automated verification notes</p>
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selectedCompany.verification_notes || 'No verification notes recorded.'}</p>
+              <p className="mt-4 text-xs font-bold tracking-wider text-slate-500">OCR match result</p>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{getCompanyOcrSummary(selectedCompany.ocr_result)}</p>
+            </div>
             <div className="mt-5 rounded-xl border border-slate-100 p-4"><p className="text-xs font-bold  tracking-wider text-slate-400">Additional information</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selectedCompany.profile_description || 'No additional information provided.'}</p></div>
           </div>
         </div>

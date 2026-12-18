@@ -2,7 +2,8 @@ const fs = require('fs/promises');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const db = require('../config/db');
-const { extractText, classifyAndExtract, calculateScores, calculateJobMatches, calculateAtsMatchWithGemini, validateCvContent, CV_CONTENT_ERROR } = require('../services/cvAnalysisService');
+const { extractText, classifyAndExtract, calculateScores, calculateJobMatches, validateCvContent, CV_CONTENT_ERROR } = require('../services/cvAnalysisService');
+const { prepareCandidateData } = require('../services/matchingDataService');
 
 const INVALID_CV_MESSAGE = 'We could not identify enough CV content. Please upload a readable resume with your name or contact details and work history, projects, internships, or education.';
 const SUCCESS_MESSAGE = 'Your CV was analyzed successfully.';
@@ -30,49 +31,59 @@ async function persistUploadedFile(file) {
   return filePath;
 }
 
-async function syncExtractedProfile(connection, userId, extracted, parsedText, fileUrl) {
+async function syncExtractedProfile(connection, userId, extracted, parsedText, fileUrl, matchingData) {
   const fullName = extracted.fullName || extracted.full_name || '';
   const profileData = {
     ...extracted,
+    ...matchingData.parsedCvData,
     fullName,
     full_name: fullName,
     rawCvText: parsedText,
     cvUrl: fileUrl,
     cvStatus: 'uploaded',
-    cvSkipped: false,
     onboardingStep: 'personal_info',
     onboardingStepCompleted: 'manual_profile',
   };
 
   await connection.execute(
     `INSERT INTO job_seeker_profiles
-       (user_id, headline, location, education, skills, languages, raw_cv_text,
-        parsed_json_payload, cv_url, cv_status, cv_skipped, onboarding_step,
-        onboarding_step_completed)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded', FALSE, 'personal_info', 'manual_profile')
+       (user_id, headline, job_category, experience_level, education_level, location,
+        education, skills, languages, raw_cv_text, parsed_json_payload, parsed_cv_data,
+        cv_embedding, cv_parsed_at, cv_url, cv_status, onboarding_step, onboarding_step_completed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, 'uploaded', 'personal_info', 'manual_profile')
      ON DUPLICATE KEY UPDATE
        headline = IF(onboarding_step_completed = 'completed', headline, COALESCE(NULLIF(VALUES(headline), ''), headline)),
+       job_category = VALUES(job_category),
+       experience_level = VALUES(experience_level),
+       education_level = VALUES(education_level),
        location = IF(onboarding_step_completed = 'completed', location, COALESCE(NULLIF(VALUES(location), ''), location)),
        education = IF(onboarding_step_completed = 'completed', education, VALUES(education)),
        skills = IF(onboarding_step_completed = 'completed', skills, VALUES(skills)),
        languages = IF(onboarding_step_completed = 'completed', languages, VALUES(languages)),
        raw_cv_text = VALUES(raw_cv_text),
        parsed_json_payload = IF(onboarding_step_completed = 'completed', parsed_json_payload, VALUES(parsed_json_payload)),
+       parsed_cv_data = VALUES(parsed_cv_data),
+       cv_embedding = VALUES(cv_embedding),
+       cv_parsed_at = NOW(),
        cv_url = VALUES(cv_url),
        cv_status = 'uploaded',
-       cv_skipped = FALSE,
        onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, 'personal_info'),
        onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', 'manual_profile'),
        updated_at = CURRENT_TIMESTAMP`,
     [
       userId,
       extracted.professional_title || extracted.headline || null,
+      matchingData.parsedCvData.sector || null,
+      matchingData.parsedCvData.experience_level || null,
+      matchingData.parsedCvData.education_level || null,
       extracted.location || null,
       JSON.stringify(extracted.education || []),
       JSON.stringify(extracted.skills || []),
       JSON.stringify(extracted.languages || []),
       parsedText,
       JSON.stringify(profileData),
+      JSON.stringify(matchingData.parsedCvData),
+      matchingData.cvEmbedding ? JSON.stringify(matchingData.cvEmbedding) : null,
       fileUrl,
     ]
   );
@@ -89,41 +100,31 @@ async function syncExtractedProfile(connection, userId, extracted, parsedText, f
   );
 }
 
-const DEFAULT_JOB_PROFILE = {
-  id: null,
-  title: 'General job profile',
-  sector: 'General',
-  required_skills: '',
-  education_qualification: 'any',
-  experience_level: 'entry-level',
-};
-
-function getFallbackJobMatches(candidate, reason) {
-  return calculateJobMatches(candidate, [{
-    ...DEFAULT_JOB_PROFILE,
-    is_fallback: true,
-    fallback_reason: reason,
-  }]);
-}
-
 async function getPublishedJobMatches(candidate, requestedJobId) {
   const jobId = requestedJobId === undefined || requestedJobId === null || requestedJobId === ''
     ? null
     : Number(requestedJobId);
   if (jobId !== null && (!Number.isSafeInteger(jobId) || jobId < 1)) {
-    return getFallbackJobMatches(candidate, 'invalid_job_id');
+    return [];
   }
 
   try {
     if (jobId !== null) {
       const [jobs] = await db.execute(
-        `SELECT id, title, sector, required_skills, education_qualification, experience_level
+        `SELECT id, title, sector, required_skills, education_qualification, experience_level,
+                parsed_job_data, job_embedding, job_parsed_at, description, job_type, work_mode, location
          FROM jobs
          WHERE id = ?
+           AND status = 'active'
+           AND approval_status = 'approved'
+           AND is_approved = TRUE
+           AND is_active = TRUE
+           AND (deadline IS NULL OR deadline >= CURDATE())
+           AND (scheduled_date IS NULL OR scheduled_date <= NOW())
          LIMIT 1`,
         [jobId]
       );
-      if (!jobs[0]) return getFallbackJobMatches(candidate, 'job_not_found');
+      if (!jobs[0]) return [];
       let job = jobs[0];
       try {
         const [skillRows] = await db.execute(
@@ -134,15 +135,10 @@ async function getPublishedJobMatches(candidate, requestedJobId) {
       } catch (error) {
         console.warn('Additional job skills unavailable for Gemini CV matching:', error.code || error.message);
       }
-      const atsMatch = await calculateAtsMatchWithGemini(candidate, job, candidate.rawText || candidate.rawCvText);
+      const [match] = calculateJobMatches(candidate, [job]);
       return [{
         ...job,
-        required_skills: [...atsMatch.matchedSkills, ...atsMatch.missingSkills],
-        matched_skills: atsMatch.matchedSkills,
-        missing_skills: atsMatch.missingSkills,
-        match_breakdown: atsMatch.breakdown,
-        match_score: atsMatch.score,
-        ats_provider: atsMatch.provider || 'evidence-based',
+        ...match,
       }];
     }
 
@@ -155,7 +151,8 @@ async function getPublishedJobMatches(candidate, requestedJobId) {
               ) AS employer_name,
               j.description, j.sector AS category, j.job_type, j.experience_level, j.location,
               j.work_mode, j.salary_min, j.salary_max, j.currency, j.salary_period, j.is_salary_negotiable,
-              j.benefits, j.vacancies, j.required_skills, j.education_qualification, j.deadline, j.created_at
+              j.benefits, j.vacancies, j.required_skills, j.education_qualification, j.deadline, j.created_at,
+              j.parsed_job_data, j.job_embedding, j.job_parsed_at
        FROM jobs j
        JOIN users u ON u.id = j.employer_id
        LEFT JOIN company_profiles cp ON cp.employer_id = j.employer_id
@@ -191,8 +188,8 @@ async function getPublishedJobMatches(candidate, requestedJobId) {
       additional_required_skills: skillsByJob.get(job.id) || [],
     })));
   } catch (error) {
-    console.warn('Job lookup failed during CV analysis; using default job profile:', error.code || error.message);
-    return getFallbackJobMatches(candidate, 'job_lookup_failed');
+    console.warn('Job lookup failed during CV analysis:', error.code || error.message);
+    return [];
   }
 }
 
@@ -275,9 +272,15 @@ async function uploadAndAnalyze(req, res) {
     }
 
     phase = 'job matching';
+    const matchingData = await prepareCandidateData(extracted);
+    const candidateForMatching = {
+      ...extracted,
+      parsed_cv_data: matchingData.parsedCvData,
+      cv_embedding: matchingData.cvEmbedding,
+    };
     const scores = calculateScores(extracted, parsedText);
     const requestedJobId = req.body?.jobId || req.query?.jobId;
-    const jobMatches = await getPublishedJobMatches(extracted, requestedJobId);
+    const jobMatches = await getPublishedJobMatches(candidateForMatching, requestedJobId);
     const bestMatch = jobMatches.find((job) => job.match_score !== null);
     scores.matchScore = bestMatch?.match_score ?? null;
     scores.bestMatchJob = bestMatch ? {
@@ -306,7 +309,7 @@ async function uploadAndAnalyze(req, res) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', NOW())`,
         [cvId, JSON.stringify(extracted.skills), JSON.stringify(extracted.experience), JSON.stringify(extracted.education), JSON.stringify(extracted.languages), JSON.stringify(extracted.certifications), scores.cvScore, scores.readability, scores.keywordMatch, JSON.stringify(extracted.recommendations)]
       );
-      await syncExtractedProfile(connection, req.user.id, extracted, parsedText, fileUrl);
+      await syncExtractedProfile(connection, req.user.id, extracted, parsedText, fileUrl, matchingData);
       await connection.commit();
     } catch (error) {
       await connection.rollback();

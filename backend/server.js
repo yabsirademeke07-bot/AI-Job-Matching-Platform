@@ -37,6 +37,7 @@ const { migrateLegacyTelegramTables } = require("./database/telegramSchema");
 const { migrateLegacyNotificationTables } = require("./database/notificationSchema");
 const { migrateLegacyCompanyTables } = require("./database/companyProfileSchema");
 const { getOnboardingState } = require("./services/onboardingStateService");
+const { backfillMissingMatchingData } = require("./services/matchingDataService");
 require("./config/passport");
 
 const app = express();
@@ -88,6 +89,10 @@ app.use('/api/telegram', require('./routes/telegramRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
 
 const ensureDatabaseSchema = async () => {
+  await ensureJobColumn('moderation_status', "ENUM('pending', 'auto_approved', 'flagged', 'approved', 'rejected') NOT NULL DEFAULT 'pending'");
+  await ensureJobColumn('moderation_reason', 'TEXT NULL');
+  await ensureJobColumn('moderation_checked_at', 'DATETIME NULL');
+
   const [telegramColumns] = await db.query(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'`,
@@ -227,29 +232,24 @@ const ensureDatabaseSchema = async () => {
   try {
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_step ENUM('role_selection', 'cv_upload', 'personal_info', 'company_profile', 'company_legal') NULL DEFAULT 'role_selection'");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cv_url VARCHAR(255) NULL");
-    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cv_status ENUM('uploaded', 'skipped', 'none') NOT NULL DEFAULT 'none'");
+    await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none'");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_profile_complete BOOLEAN NOT NULL DEFAULT FALSE");
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_step_completed ENUM('cv_upload', 'manual_profile', 'completed') NOT NULL DEFAULT 'cv_upload'");
     await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS seeker_onboarded BOOLEAN NOT NULL DEFAULT FALSE');
     await db.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS employer_onboarded BOOLEAN NOT NULL DEFAULT FALSE');
     await db.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_role ENUM('seeker', 'employer', 'admin') DEFAULT 'seeker'");
+    await db.query("UPDATE users SET cv_status = 'none' WHERE cv_status NOT IN ('uploaded', 'none')");
+    await db.query("ALTER TABLE users MODIFY COLUMN cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none'");
+    await db.query('UPDATE users SET seeker_onboarded = FALSE');
     await db.query(`UPDATE users u
       SET seeker_onboarded = TRUE
-      WHERE u.is_profile_complete = TRUE
-        OR u.onboarding_step_completed = 'completed'
-        OR EXISTS (
-        SELECT 1 FROM job_seeker_profiles jsp
-        WHERE jsp.user_id = u.id
-          AND (jsp.is_profile_complete = TRUE OR jsp.profile_completed = TRUE
-            OR jsp.profile_completion_percentage >= 100 OR jsp.onboarding_step_completed = 'completed')
-      ) OR EXISTS (
+      WHERE EXISTS (
         SELECT 1 FROM cvs c
         JOIN job_seeker_profiles jsp ON jsp.user_id = c.user_id
         WHERE c.user_id = u.id AND c.is_active = TRUE
-          AND COALESCE(NULLIF(TRIM(jsp.headline), ''), '') <> ''
-          AND COALESCE(NULLIF(TRIM(jsp.bio), ''), '') <> ''
-          AND COALESCE(NULLIF(TRIM(jsp.location), ''), '') <> ''
-          AND COALESCE(NULLIF(TRIM(jsp.city), ''), '') <> ''
+          AND jsp.profile_completed = TRUE
+          AND jsp.is_profile_complete = TRUE
+          AND jsp.profile_completion_percentage >= 100
       )`);
     await db.query(`UPDATE users u
       SET employer_onboarded = TRUE
@@ -335,6 +335,9 @@ const ensureDatabaseSchema = async () => {
     await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS social_media_urls JSON NULL');
     await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS hiring_volume VARCHAR(50) NULL');
     await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS linkedin VARCHAR(255) NULL');
+    await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS verification_source VARCHAR(40) NULL');
+    await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS verification_notes TEXT NULL');
+    await db.query('ALTER TABLE company_profiles ADD COLUMN IF NOT EXISTS ocr_result JSON NULL');
   } catch (error) {
     console.warn('Company profile save column compatibility update skipped:', error.message);
   }
@@ -367,6 +370,9 @@ const ensureDatabaseSchema = async () => {
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS work_setup VARCHAR(30) NULL');
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS raw_cv_text LONGTEXT NULL');
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS parsed_json_payload JSON NULL');
+    await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS parsed_cv_data JSON NULL');
+    await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS cv_embedding LONGTEXT NULL');
+    await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS cv_parsed_at DATETIME NULL');
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS preferred_job_type VARCHAR(40) NULL');
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS preferred_work_mode VARCHAR(30) NULL');
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS salary_expectation_min INT NULL');
@@ -380,9 +386,10 @@ const ensureDatabaseSchema = async () => {
   }
 
   try {
-    await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS cv_skipped BOOLEAN NOT NULL DEFAULT FALSE');
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS cv_url VARCHAR(255) NULL');
-    await db.query("ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS cv_status ENUM('uploaded', 'skipped', 'none') NOT NULL DEFAULT 'none'");
+    await db.query("ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none'");
+    await db.query("UPDATE job_seeker_profiles SET cv_status = 'none' WHERE cv_status NOT IN ('uploaded', 'none')");
+    await db.query("ALTER TABLE job_seeker_profiles MODIFY COLUMN cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none'");
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS is_profile_complete BOOLEAN NOT NULL DEFAULT FALSE');
     await db.query("ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS onboarding_step_completed ENUM('cv_upload', 'manual_profile', 'completed') NOT NULL DEFAULT 'cv_upload'");
     await db.query('ALTER TABLE job_seeker_profiles ADD COLUMN IF NOT EXISTS onboarding_cv_uploaded BOOLEAN NOT NULL DEFAULT FALSE');
@@ -604,36 +611,43 @@ const ensureDatabaseSchema = async () => {
   if (missingJobColumns.length) {
     throw new Error(`The jobs table is missing required canonical columns: ${missingJobColumns.join(', ')}.`);
   }
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS parsed_job_data JSON NULL');
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS job_embedding LONGTEXT NULL');
+  await db.query('ALTER TABLE jobs ADD COLUMN IF NOT EXISTS job_parsed_at DATETIME NULL');
 };
 
-const ADMIN_EMAILS = new Set(['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com']);
-
-const resolveEffectiveRole = (role, email) => {
-  const targetEmail = String(email || '').trim().toLowerCase();
-  if (ADMIN_EMAILS.has(targetEmail)) return 'admin';
+const resolveEffectiveRole = (role) => {
   const value = String(role || 'job_seeker').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (value === 'superadmin') return 'super_admin';
   const safeRoles = ['super_admin', 'admin', 'employer', 'job_seeker'];
   return safeRoles.includes(value) ? value : 'job_seeker';
 };
 
-const sanitizeUser = (user = {}) => ({
-  id: user.id,
-  full_name: user.full_name,
-  email: user.email,
-  phone: user.phone || null,
-  role: resolveEffectiveRole(user.role, user.email),
-  isAdmin: ['admin', 'super_admin'].includes(resolveEffectiveRole(user.role, user.email)),
-  isSuperAdmin: ADMIN_EMAILS.has(String(user.email || '').trim().toLowerCase()),
-  is_verified: Boolean(user.is_verified),
-  isEmailVerified: Boolean(user.is_verified),
-  authStatus: user.auth_status || (user.is_verified ? 'active' : 'pending_verification'),
-  is_active: user.is_active !== false,
-  google_id: user.google_id || null,
-  auth_provider: user.auth_provider || 'email',
-  avatar_url: user.avatar_url || user.profile_picture_url || null,
-  profile_picture_url: user.avatar_url || user.profile_picture_url || null,
-});
+const sanitizeUser = (user = {}) => {
+  const role = resolveEffectiveRole(user.role);
+  const isAdmin = ['admin', 'super_admin'].includes(role);
+  const isVerified = isAdmin || Boolean(user.is_verified);
+  return {
+    id: user.id,
+    full_name: user.full_name,
+    email: user.email,
+    phone: user.phone || null,
+    role,
+    isAdmin,
+    isSuperAdmin: role === 'super_admin',
+    is_verified: isVerified,
+    isEmailVerified: isVerified,
+    isVerified,
+    emailVerified: isVerified,
+    onboardingCompleted: isAdmin || Boolean(user.onboarding_completed),
+    authStatus: isAdmin ? 'active' : (user.auth_status || (user.is_verified ? 'active' : 'pending_verification')),
+    is_active: user.is_active !== false,
+    google_id: user.google_id || null,
+    auth_provider: user.auth_provider || 'email',
+    avatar_url: user.avatar_url || user.profile_picture_url || null,
+    profile_picture_url: user.avatar_url || user.profile_picture_url || null,
+  };
+};
 
 const normalizeRole = (role) => {
   const value = String(role || 'job_seeker').trim().toLowerCase();
@@ -711,7 +725,7 @@ const authenticateUser = (req, res, next) => {
     const decoded = jwt.verify(token, JWT_SECRET);
     req.user = {
       ...decoded,
-      role: resolveEffectiveRole(decoded.role, decoded.email),
+      role: resolveEffectiveRole(decoded.role),
     };
     return next();
   } catch (error) {
@@ -733,24 +747,48 @@ app.get('/api/auth/me', authenticateUser, async (req, res) => {
     }
 
     const onboardingState = await getOnboardingState(db, user.id);
-    const role = resolveEffectiveRole(user.role, user.email);
+    const role = resolveEffectiveRole(user.role);
+    const isAdmin = ['admin', 'super_admin'].includes(role);
+    const emailVerified = isAdmin || Boolean(user.is_verified);
+    const responseOnboardingState = isAdmin
+      ? {
+        ...onboardingState,
+        isComplete: true,
+        isVerified: true,
+        emailVerified: true,
+        role,
+        roleSelected: true,
+        step: 'completed',
+        route: '/admin/dashboard',
+        dashboardRoute: '/admin/dashboard',
+        onboardingCompleted: true,
+      }
+      : onboardingState;
     return res.json({
       success: true,
-      onboardingState,
+      onboardingState: responseOnboardingState,
+      emailVerified,
+      onboardingCompleted: isAdmin || onboardingState.onboardingCompleted,
+      ...(isAdmin ? { requires_otp: false, requiresOtp: false, otpRequired: false } : {}),
       user: {
         ...user,
         fullName: user.full_name,
         role,
-        is_verified: Boolean(user.is_verified),
-        isEmailVerified: Boolean(user.is_verified),
-        isVerified: Boolean(user.is_verified),
+        isAdmin,
+        is_verified: emailVerified,
+        isEmailVerified: emailVerified,
+        isVerified: emailVerified,
+        emailVerified,
+        onboardingCompleted: isAdmin || onboardingState.onboardingCompleted,
+        ...(isAdmin ? { requires_otp: false, requiresOtp: false, otpRequired: false } : {}),
+        onboarding_completed: isAdmin || Boolean(user.onboarding_completed),
         auth_provider: user.auth_provider || 'password',
-        onboarding_step: onboardingState.step,
+        onboarding_step: isAdmin ? 'completed' : onboardingState.step,
         has_cv: onboardingState.cvCompleted,
         onboardingRoleSelected: onboardingState.roleSelected,
         onboardingCvUploaded: onboardingState.cvCompleted,
         onboardingProfileCompleted: onboardingState.profileCompleted,
-        onboardingState,
+        onboardingState: responseOnboardingState,
       },
     });
   } catch (error) {
@@ -776,7 +814,7 @@ const requireAdmin = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Active admin access is required.' });
     }
 
-    const role = resolveEffectiveRole(user.role, user.email);
+    const role = resolveEffectiveRole(user.role);
     if (!['admin', 'super_admin'].includes(role)) {
       return res.status(403).json({ success: false, message: 'Admin access required.' });
     }
@@ -847,13 +885,12 @@ app.get('/api/seeker/profile-status', authenticateUser, async (req, res) => {
     );
     const profile = rows[0] || {};
     const onboardingState = await getOnboardingState(db, userId);
-    const cvStatus = onboardingState.cvSkipped ? 'skipped' : onboardingState.cvCompleted ? 'uploaded' : 'none';
+    const cvStatus = onboardingState.cvCompleted ? 'uploaded' : 'none';
 
     return res.json({
       success: true,
       cv_url: profile.cv_url || null,
       cv_status: cvStatus,
-      cv_skipped: onboardingState.cvSkipped,
       onboarding_step: onboardingState.step,
       onboarding_step_completed: onboardingState.profileCompleted
         ? 'completed'
@@ -870,61 +907,17 @@ app.get('/api/seeker/profile-status', authenticateUser, async (req, res) => {
   }
 });
 
-app.put('/api/seeker/onboarding-step', authenticateUser, async (req, res) => {
-  const userId = req.user.id;
-  const payload = req.body || {};
-  const cvSkipped = payload.cv_skipped === true || payload.cv_skipped === 'true' || payload.cv_skipped === 1 || payload.cv_skipped === '1';
-  const cvStatus = cvSkipped ? 'skipped' : 'none';
-  const onboardingStep = cvSkipped ? 'personal_info' : 'cv_upload';
-  const onboardingStepCompleted = cvSkipped ? 'manual_profile' : 'cv_upload';
-
-  try {
-    await db.query(
-      `INSERT INTO job_seeker_profiles (user_id, cv_status, cv_skipped, onboarding_step, onboarding_step_completed)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         cv_status = IF(VALUES(cv_status) = 'skipped', 'skipped', cv_status),
-         cv_skipped = IF(VALUES(cv_status) = 'skipped', TRUE, cv_skipped),
-         onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, VALUES(onboarding_step)),
-         onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', VALUES(onboarding_step_completed))`,
-      [userId, cvStatus, cvSkipped ? 1 : 0, onboardingStep, onboardingStepCompleted]
-    );
-    const onboardingState = await getOnboardingState(db, userId);
-    await db.query(
-      `UPDATE users
-       SET cv_status = ?, onboarding_step_completed = ?, onboarding_step = ?,
-           onboarding_completed = ?, seeker_onboarded = ?
-       WHERE id = ?`,
-      [
-        cvStatus,
-        onboardingState.isComplete ? 'completed' : onboardingStepCompleted,
-        onboardingState.databaseStep,
-        onboardingState.isComplete,
-        onboardingState.isComplete,
-        userId,
-      ],
-    );
-
-    return res.json({
-      success: true,
-      cv_status: cvStatus,
-      cv_skipped: cvSkipped,
-      onboarding_step: onboardingState.step,
-      onboarding_step_completed: onboardingState.isComplete ? 'completed' : onboardingStepCompleted,
-      onboardingState,
-      message: 'Onboarding step saved.',
-    });
-  } catch (error) {
-    console.error('Seeker onboarding-step sync error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Unable to save onboarding progress.',
-    });
-  }
-});
-
 app.put('/api/seeker/profile', authenticateUser, async (req, res) => {
   const userId = req.user.id;
+  const onboardingGuard = await getOnboardingState(db, userId);
+  if (onboardingGuard?.role === 'job_seeker' && !onboardingGuard.cvCompleted) {
+    return res.status(403).json({
+      success: false,
+      code: 'CV_REQUIRED',
+      message: 'Upload a CV before completing job seeker profile setup.',
+      redirect_to: '/seeker/cv-upload',
+    });
+  }
   const profile = req.body || {};
   const completion = Math.max(0, Math.min(100, Number(profile.completionPercentage) || 0));
   const skills = Array.isArray(profile.skills) ? profile.skills : [];
@@ -1094,10 +1087,10 @@ app.post(['/api/cvs', '/api/seeker/upload-cv'], authenticateUser, upload.single(
       [req.user.id, req.file.originalname, fileUrl, req.file.size, req.file.mimetype]
     );
     await db.query(
-      `INSERT INTO job_seeker_profiles (user_id, cv_url, cv_status, cv_skipped, onboarding_step, onboarding_step_completed)
-       VALUES (?, ?, 'uploaded', FALSE, 'personal_info', 'manual_profile')
+      `INSERT INTO job_seeker_profiles (user_id, cv_url, cv_status, onboarding_step, onboarding_step_completed)
+       VALUES (?, ?, 'uploaded', 'personal_info', 'manual_profile')
        ON DUPLICATE KEY UPDATE
-         cv_url = VALUES(cv_url), cv_status = 'uploaded', cv_skipped = FALSE,
+         cv_url = VALUES(cv_url), cv_status = 'uploaded',
          onboarding_step = IF(onboarding_step_completed = 'completed', onboarding_step, 'personal_info'),
          onboarding_step_completed = IF(onboarding_step_completed = 'completed', 'completed', 'manual_profile')`,
       [req.user.id, fileUrl]
@@ -1149,12 +1142,36 @@ app.post('/api/send-otp', async (req, res) => {
   try {
     const normalizedEmail = String(email).trim().toLowerCase();
     const [rows] = await db.query(
-      'SELECT id, password, is_verified, is_active FROM users WHERE email = ? LIMIT 1',
+      `SELECT id, full_name, email, phone, password, role, is_verified, is_active,
+              auth_status, auth_provider, google_id, avatar_url, profile_picture_url,
+              onboarding_completed
+       FROM users WHERE email = ? LIMIT 1`,
       [normalizedEmail]
     );
     const user = rows[0];
     if (!user || !user.is_active || !user.password || !(await bcrypt.compare(String(password), user.password))) {
       return res.status(401).json({ success: false, message: 'Invalid email or password.' });
+    }
+    const sessionUser = sanitizeUser(user);
+    if (sessionUser.isAdmin) {
+      const onboardingState = await getOnboardingState(db, user.id);
+      const token = jwt.sign(
+        { id: sessionUser.id, email: sessionUser.email, role: 'admin', isAdmin: true },
+        JWT_SECRET,
+        { expiresIn: '7d' },
+      );
+      return res.json({
+        success: true,
+        message: 'Login successful.',
+        token,
+        user: { ...sessionUser, onboardingState, requires_otp: false, requiresOtp: false, otpRequired: false },
+        requires_otp: false,
+        requiresOtp: false,
+        otpRequired: false,
+        emailVerified: true,
+        onboardingCompleted: true,
+        redirect_to: '/admin/dashboard',
+      });
     }
     if (!user.is_verified) {
       return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
@@ -1192,9 +1209,6 @@ app.post('/api/login', async (req, res) => {
 
   const cleanEmail = String(email).trim().toLowerCase();
   const enteredOtp = String(req.body.otp_code || req.body.otp || '').trim();
-  if (!/^\d{6}$/.test(enteredOtp)) {
-    return res.status(400).json({ success: false, message: 'Please enter a valid 6-digit verification code.' });
-  }
 
   try {
     const [users] = await db.query(
@@ -1210,13 +1224,23 @@ app.post('/api/login', async (req, res) => {
     if (!user.password || !(await bcrypt.compare(String(password), user.password))) {
       return res.status(401).json({ success: false, message: 'Invalid email or password.' });
     }
-    if (!user.is_verified) {
+    const sessionUser = sanitizeUser(user);
+    const isAdmin = sessionUser.isAdmin;
+    if (!isAdmin && !user.is_verified) {
       return res.status(403).json({ success: false, message: 'Please verify your email before signing in.' });
     }
 
-    await verifyOtp({ dbClient: db, email: cleanEmail, otpCode: enteredOtp, purpose: 'login' });
-    const sessionUser = sanitizeUser(user);
-    const isAdmin = ['admin', 'super_admin'].includes(sessionUser.role);
+    let onboardingState;
+    if (isAdmin) {
+      onboardingState = await getOnboardingState(db, user.id);
+    } else {
+      if (!/^\d{6}$/.test(enteredOtp)) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid 6-digit verification code.' });
+      }
+      await verifyOtp({ dbClient: db, email: cleanEmail, otpCode: enteredOtp, purpose: 'login' });
+    }
+
+    const responseUser = isAdmin ? { ...sessionUser, onboardingState } : sessionUser;
     const token = jwt.sign(
       { id: sessionUser.id, email: sessionUser.email, role: isAdmin ? 'admin' : sessionUser.role, isAdmin },
       JWT_SECRET,
@@ -1226,9 +1250,17 @@ app.post('/api/login', async (req, res) => {
       success: true,
       message: 'Login successful.',
       token,
-      user: sessionUser,
+      user: responseUser,
+      ...(isAdmin ? {
+        requires_otp: false,
+        requiresOtp: false,
+        otpRequired: false,
+        emailVerified: true,
+        onboardingCompleted: true,
+        onboardingState,
+      } : {}),
       requiresRoleSelection: !isAdmin,
-      onboarding_step: isAdmin ? null : 'role_selection',
+      onboarding_step: isAdmin ? 'completed' : 'role_selection',
       redirect_to: isAdmin ? '/admin/dashboard' : '/select-role',
     });
   } catch (error) {
@@ -1250,18 +1282,16 @@ app.post('/api/register', validateSignUp, async (req, res) => {
   const userFullName = (full_name || fullName || '').trim();
   const normalizedEmail = String(email || '').trim().toLowerCase();
   const userPhone = phone || phoneNumber || null;
-  const selectedRole = ADMIN_EMAILS.has(normalizedEmail)
-    ? 'admin'
-    : (role === 'employer' || role === 'job_seeker' ? role : 'job_seeker');
+  const selectedRole = role === 'employer' || role === 'job_seeker' ? role : 'job_seeker';
 
   if (!userFullName) {
-    return res.status(400).json({ message: 'Full Name is missing / ሙሉ ስም አልተገኘም' });
+    return res.status(400).json({ message: 'Full name is required.' });
   }
   if (!normalizedEmail) {
-    return res.status(400).json({ message: 'Email is missing / ኢሜይል አልተገኘም' });
+    return res.status(400).json({ message: 'Email is required.' });
   }
   if (!password) {
-    return res.status(400).json({ message: 'Password is missing / የይለፍ ቃል አልተገኘም' });
+    return res.status(400).json({ message: 'Password is required.' });
   }
 
   try {
@@ -1843,15 +1873,7 @@ app.patch('/api/employer/notifications/mark-read', authenticateUser, async (req,
 });
 
 // 3. ADMIN ENDPOINT - POST /api/admin/broadcast-notification
-app.post('/api/admin/broadcast-notification', authenticateUser, async (req, res) => {
-  // Only allow admin:
-  const userRole = String(req.user?.role || '').trim().toLowerCase();
-  const userEmail = String(req.user?.email || '').trim().toLowerCase();
-  
-  if (userRole !== 'admin' && !ADMIN_EMAILS.has(userEmail)) {
-    return res.status(403).json({ success: false, error: "Unauthorized - Admin access required" });
-  }
-
+app.post('/api/admin/broadcast-notification', authenticateUser, requireAdmin, async (req, res) => {
   const { title, message, link, priority } = req.body;
 
   if (!title || !message) {
@@ -2057,6 +2079,9 @@ ensureDatabaseSchema()
     });
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
+      backfillMissingMatchingData()
+        .then((result) => console.log(`Matching-data backfill completed: ${result.jobs} jobs and ${result.profiles} CV profiles checked.`))
+        .catch((error) => console.error('Matching-data backfill failed:', error.message));
     });
   })
   .catch((error) => {

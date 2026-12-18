@@ -283,7 +283,9 @@ export default function ApplicationDetails() {
     application.matchScore ??
     application.matchBreakdown?.overall ??
     job?.matchBreakdown?.overall;
-  const matchBreakdown = application.matchBreakdown || {};
+  const matchBreakdown = application.matchBreakdown || application.atsEvaluation?.breakdown || {};
+  const matchTier = application.atsEvaluation?.matchTier || application.matchTier;
+  const isRelevantDomain = application.atsEvaluation?.isRelevantDomain ?? application.isRelevantDomain;
   const candidate = application.candidate || {};
   const extractedData = application.resumeSnapshot?.extractedData || {};
   const candidateSkills = toList(candidate.skills || extractedData.skills).map(skillLabel).filter(Boolean);
@@ -380,19 +382,20 @@ export default function ApplicationDetails() {
                   {matchScore != null ? formatPercent(matchScore) : "--"}
                 </p>
                 <p className="text-sm font-bold text-slate-500">
-                  {matchScore >= 80
-                    ? "Strong Match"
-                    : matchScore != null
-                      ? "Potential Match"
-                      : "Not available"}
+                  {matchTier || (isRelevantDomain === false ? "Not a relevant domain match" : "Not recommended")}
                 </p>
               </div>
             </div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {application.atsEvaluation?.matchSummary && (
+              <p className="mt-3 text-sm leading-6 text-slate-600">{application.atsEvaluation.matchSummary}</p>
+            )}
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {[
-                ["Skills Match", application.skillsMatchScore ?? application.skillsMatch ?? matchBreakdown.skills],
-                ["Experience Match", application.experienceMatchScore ?? application.experienceMatch ?? matchBreakdown.experience],
-                ["Education Match", application.educationMatchScore ?? application.educationMatch ?? matchBreakdown.education],
+                ["Skills", matchBreakdown.skills],
+                ["Role/domain/semantic", matchBreakdown.roleSemantic],
+                ["Experience", matchBreakdown.experience],
+                ["Education", matchBreakdown.education],
+                ["Preferences", matchBreakdown.preferences],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-xl bg-slate-50 p-3">
                   <p className="text-xs text-slate-500">{label}</p>

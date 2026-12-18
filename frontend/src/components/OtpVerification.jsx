@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { getPendingApplication } from '../utils/applicationFlow';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast.js';
-import { getUserDestination } from '../utils/authSession';
+import { useLanguage } from '../context/LanguageContext';
+import { getUserDestination, isAdminUser } from '../utils/authSession';
 import { RefreshCw } from 'lucide-react';
 import logoImage from '../pages/images/logo1.png';
 
@@ -15,8 +16,9 @@ const OtpVerification = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { setSession } = useAuth();
+  const { setSession, user, isAuthenticated } = useAuth();
   const { showSuccess, showError } = useToast();
+  const { t } = useLanguage();
 
   const email = location.state?.email || searchParams.get('email') || localStorage.getItem('pending_email') || '';
   const userIdFromUrl = searchParams.get('userId') || null;
@@ -24,6 +26,7 @@ const OtpVerification = () => {
   const otpPurpose = location.state?.purpose || searchParams.get('purpose') || 'registration';
   const pendingJobId = searchParams.get('jobId') || location.state?.jobId || getPendingApplication()?.jobId || '';
   const deliveryError = location.state?.emailDeliveryError;
+  const isAdminSession = isAuthenticated && isAdminUser(user);
 
   const [otp, setOtp] = useState(getOtpDigits);
   const [loading, setLoading] = useState(false);
@@ -37,14 +40,17 @@ const OtpVerification = () => {
   };
 
   useEffect(() => {
+    if (isAdminSession) return;
     otpInputRefs.current[0]?.focus();
-  }, []);
+  }, [isAdminSession]);
 
   useEffect(() => {
+    if (isAdminSession) return;
     if (email) localStorage.setItem('pending_email', email);
-  }, [email]);
+  }, [email, isAdminSession]);
 
   useEffect(() => {
+    if (isAdminSession) return;
     if (!deliveryError) return;
     showError(deliveryError);
     const nextState = { ...(location.state || {}) };
@@ -53,15 +59,16 @@ const OtpVerification = () => {
       replace: true,
       state: nextState,
     });
-  }, [deliveryError, location.hash, location.pathname, location.search, location.state, navigate, showError]);
+  }, [deliveryError, isAdminSession, location.hash, location.pathname, location.search, location.state, navigate, showError]);
 
   useEffect(() => {
+    if (isAdminSession) return undefined;
     if (otpTimer <= 0) return undefined;
     const timer = window.setInterval(() => {
       setOtpTimer((value) => Math.max(0, value - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [otpTimer]);
+  }, [isAdminSession, otpTimer]);
 
   const handleOtpChange = (index, value) => {
     if (!/^\d?$/.test(value)) return;
@@ -85,7 +92,7 @@ const OtpVerification = () => {
 
     const otpCode = otp.join('');
     if (otpCode.length !== 6) {
-      showError('Please enter the full 6-digit OTP code.');
+      showError(t('Please enter the full 6-digit OTP code.'));
       return;
     }
     setLoading(true);
@@ -123,7 +130,7 @@ const OtpVerification = () => {
       if (pendingJobId) params.set('jobId', pendingJobId);
       navigate(`/select-role${params.toString() ? `?${params.toString()}` : ''}`);
     } catch (err) {
-      showError(err.response?.data?.message || err.response?.data?.error || err.message || 'Invalid or expired OTP code.');
+      showError(t(err.response?.data?.message || err.response?.data?.error || err.message || 'Invalid or expired OTP code.'));
     } finally {
       setLoading(false);
     }
@@ -138,17 +145,19 @@ const OtpVerification = () => {
       setOtpTimer(OTP_TIMER_SECONDS);
       setOtp(getOtpDigits());
       if (response.data.emailDelivered === false) {
-        showError(response.data.emailError || 'The verification email could not be sent. Please try again later.');
+        showError(t(response.data.emailError || 'The verification email could not be sent. Please try again later.'));
       } else {
-        showSuccess('A new verification code was sent to your email.');
+        showSuccess(t('A new verification code was sent to your email.'));
       }
       setTimeout(() => otpInputRefs.current[0]?.focus(), 0);
     } catch (err) {
-      showError(err.response?.data?.message || err.message || 'Unable to resend OTP.');
+      showError(t(err.response?.data?.message || err.message || 'Unable to resend OTP.'));
     } finally {
       setLoading(false);
     }
   };
+
+  if (isAdminSession) return <Navigate to="/admin/dashboard" replace />;
 
   return (
     <div className="min-h-screen w-full bg-[var(--brand-soft)] bg-[radial-gradient(#d0e5f5_1px,transparent_1px)] [background-size:16px_16px] px-3 py-6 font-sans sm:p-8">
@@ -166,22 +175,22 @@ const OtpVerification = () => {
             </div>
           </div>
           <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
-            <h1 className="text-2xl font-extrabold leading-snug tracking-tight text-white sm:text-3xl">Verify Email<br /><span className="text-white/80">Security Check</span></h1>
-            <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-blue-100">Our AI platform matches top talents with top companies automatically using dynamic CV parsing.</p>
+            <h1 className="text-2xl font-extrabold leading-snug tracking-tight text-white sm:text-3xl">{t('Verify Email')}<br /><span className="text-white/80">{t('Security Check')}</span></h1>
+            <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-blue-100">{t('Our AI platform matches top talents with top companies automatically using dynamic CV parsing.')}</p>
           </div>
         </div>
         <div className="flex min-h-[520px] flex-col justify-center bg-white p-6 sm:p-10 md:col-span-7 lg:p-12">
-          <h2 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">Enter Verification Code</h2>
-          <p className="mt-1 mb-6 text-xs font-semibold text-slate-500 sm:text-sm">We sent a 6-digit code to <span className="font-bold text-[var(--brand-deep)]">{email || 'your email'}</span></p>
+          <h2 className="text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">{t('Enter Verification Code')}</h2>
+          <p className="mt-1 mb-6 text-xs font-semibold text-slate-500 sm:text-sm">{t('We sent a 6-digit code to')} <span className="font-bold text-[var(--brand-deep)]">{email || t('your email')}</span></p>
           <form onSubmit={handleSubmit} className="space-y-6"><div className="mx-auto flex max-w-sm items-center justify-between gap-2">{otp.map((digit, index) => <input key={index} type="text" inputMode="numeric" maxLength="1" value={digit} ref={(el) => (otpInputRefs.current[index] = el)} onChange={(e) => handleOtpChange(index, e.target.value)} onKeyDown={(e) => handleOtpKeyDown(index, e)} className="h-12 w-10 rounded-xl border border-slate-300 bg-slate-100 text-center text-lg font-bold text-slate-900 outline-none transition focus:border-[var(--brand-primary)] focus:bg-white focus:ring-4 focus:ring-blue-500/10 sm:h-14 sm:w-12 sm:text-xl" aria-label={`OTP digit ${index + 1}`} />)}</div><div className="text-center text-xs font-semibold text-slate-500">
             {otpTimer > 0 ? (
-              <>Code expires in <span className="font-bold text-[var(--brand-deep)]">{formatOtpTime(otpTimer)}</span></>
+              <>{t('Code expires in')} <span className="font-bold text-[var(--brand-deep)]">{formatOtpTime(otpTimer)}</span></>
             ) : (
               <span className="inline-flex items-center gap-1.5 font-bold italic text-red-600">
-                Didn't receive the code? <button type="button" onClick={handleResendOtp} className="inline-flex items-center gap-1.5 font-bold italic text-red-600 hover:text-red-800 hover:underline"><RefreshCw className="h-3.5 w-3.5" /> Resend OTP</button>
+                {t("Didn't receive the code?")} <button type="button" onClick={handleResendOtp} className="inline-flex items-center gap-1.5 font-bold italic text-red-600 hover:text-red-800 hover:underline"><RefreshCw className="h-3.5 w-3.5" /> {t('Resend OTP')}</button>
               </span>
             )}
-          </div><button type="submit" disabled={loading} className="w-full rounded-xl bg-[var(--brand-primary)] px-6 py-3.5 text-xs font-extrabold  tracking-wider text-white shadow-lg shadow-blue-500/25 transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-70 sm:py-4">{loading ? 'Verifying...' : 'Verify Code'}</button>
+          </div><button type="submit" disabled={loading} className="w-full rounded-xl bg-[var(--brand-primary)] px-6 py-3.5 text-xs font-extrabold  tracking-wider text-white shadow-lg shadow-blue-500/25 transition hover:bg-[var(--brand-deep)] disabled:cursor-not-allowed disabled:opacity-70 sm:py-4">{loading ? t('Verifying...') : t('Verify Code')}</button>
           </form>
         </div>
       </div>

@@ -81,7 +81,7 @@ exports.getAdminDashboardStats = async (req, res) => {
         SUM(CASE WHEN LOWER(approval_status) = 'approved' AND LOWER(status) IN ('active', 'published') AND is_active = TRUE THEN 1 ELSE 0 END) AS active_jobs,
         SUM(CASE WHEN LOWER(approval_status) = 'rejected' OR LOWER(status) IN ('closed', 'expired') THEN 1 ELSE 0 END) AS rejected_closed_jobs
         FROM jobs`),
-      db.execute("SELECT COUNT(*) AS count FROM company_profiles WHERE verification_status = 'pending'"),
+      db.execute("SELECT COUNT(*) AS count FROM company_profiles WHERE verification_status IN ('pending', 'flagged', 'tin_checked')"),
       db.execute("SELECT COUNT(*) AS count FROM reports WHERE status = 'pending'"),
       db.execute('SELECT AVG(ai_match_score) AS score FROM applications WHERE ai_match_score IS NOT NULL'),
       db.execute("SELECT status, COUNT(*) AS count FROM applications GROUP BY status"),
@@ -134,6 +134,14 @@ exports.getPlatformAnalytics = async (req, res) => {
 
 exports.getPendingCompanies = async (req, res) => {
   try {
+    const filter = String(req.query?.filter || 'all').trim().toLowerCase();
+    const filterConditions = {
+      review: "AND COALESCE(cp.verification_status, 'pending') IN ('pending', 'flagged', 'tin_checked')",
+      auto_verified: "AND COALESCE(cp.verification_status, 'pending') = 'auto_verified'",
+    };
+    if (!['all', 'review', 'auto_verified'].includes(filter)) {
+      return res.status(422).json({ success: false, message: 'Company filter must be all, review, or auto_verified.' });
+    }
     const [companies] = await db.execute(`
       SELECT
         COALESCE(cp.id, u.id) AS id,
@@ -146,16 +154,24 @@ exports.getPendingCompanies = async (req, res) => {
         cp.industry,
         cp.location,
         cp.tin_number,
+        cp.tin_certificate_url,
         COALESCE(cp.company_registration_number, cp.trade_license_number) AS trade_license_number,
         COALESCE(cp.verification_document_url, cp.trade_license_url) AS trade_license_url,
         cp.verification_requested_at,
+        cp.verification_source,
+        cp.verification_notes,
+        cp.ocr_result,
+        cp.trade_license_official_document,
         COALESCE(cp.verification_status, 'pending') AS verification_status,
         COALESCE(cp.is_verified, 0) AS is_verified,
         COALESCE(cp.created_at, u.created_at) AS created_at
       FROM users u
       LEFT JOIN company_profiles cp ON cp.employer_id = u.id
       WHERE u.role IN ('employer', 'company', 'recruiter')
-      ORDER BY created_at DESC
+      ${filterConditions[filter] || ''}
+      ORDER BY CASE COALESCE(cp.verification_status, 'pending')
+        WHEN 'flagged' THEN 0 WHEN 'pending' THEN 1 WHEN 'tin_checked' THEN 2
+        WHEN 'auto_verified' THEN 3 WHEN 'verified' THEN 4 ELSE 5 END, created_at DESC
     `);
     return res.json({ success: true, companies });
   } catch (error) {
@@ -189,8 +205,7 @@ exports.updateVerificationStatus = async (req, res) => {
 
     if (status === 'verified') {
       const [companyRows] = await db.execute(`
-        SELECT cp.employer_type,
-               NULLIF(cp.tin_number, '') AS tin_number,
+        SELECT cp.employer_type, cp.tin_number,
                COALESCE(NULLIF(cp.company_registration_number, ''), NULLIF(cp.trade_license_number, '')) AS trade_license_number,
                NULLIF(COALESCE(cp.verification_document_url, cp.trade_license_url), '') AS trade_license_url
         FROM company_profiles cp
@@ -198,21 +213,35 @@ exports.updateVerificationStatus = async (req, res) => {
         LIMIT 1`,
       [company.id]);
       const profile = companyRows[0];
-      if (profile && (!profile.tin_number || (!profile.trade_license_number && !profile.trade_license_url))) {
+      if (profile && (!/^\d{10}$/.test(String(profile.tin_number || ''))
+        || /^(\d)\1{9}$/.test(String(profile.tin_number || ''))
+        || ['0123456789', '1234567890'].includes(String(profile.tin_number || '')))) {
         return res.status(422).json({
           success: false,
-          message: 'A TIN number and trade license number or document are required before approving this company.',
+          message: 'A valid, non-placeholder 10-digit TIN is required before approving this company.',
         });
+      }
+      if (profile?.tin_number) {
+        const [duplicateRows] = await db.execute(
+          'SELECT id FROM company_profiles WHERE tin_number = ? AND id <> ? LIMIT 1',
+          [profile.tin_number, company.id],
+        );
+        if (duplicateRows.length) {
+          return res.status(409).json({ success: false, message: 'This TIN is already registered to another company.' });
+        }
       }
     }
     await db.execute(
       `UPDATE company_profiles
        SET is_verified = ?, verification_status = ?, verified_at = ?,
            verification_reviewed_at = NOW(), verification_reviewed_by = ?,
-           verification_rejection_reason = ?
+           verification_rejection_reason = ?, verification_source = 'manual_admin',
+           verification_notes = ?
        WHERE id = ?`,
       [status === 'verified' ? 1 : 0, status, status === 'verified' ? new Date() : null,
-        req.user.id, status === 'rejected' ? rejectionReason || null : null, company.id]
+        req.user.id, status === 'rejected' ? rejectionReason || null : null,
+        status === 'rejected' ? rejectionReason || 'Rejected by an administrator.' : 'Manually verified by an administrator.',
+        company.id]
     );
     if (company.employer_id) {
       await createNotification({
@@ -234,6 +263,14 @@ exports.updateVerificationStatus = async (req, res) => {
 
 exports.getAllJobsForModeration = async (req, res) => {
   try {
+    const filter = String(req.query?.filter || 'all').trim().toLowerCase();
+    const filterConditions = {
+      review: "WHERE j.moderation_status = 'flagged' OR (j.moderation_status = 'pending' AND j.status IN ('pending', 'pending_approval'))",
+      auto_approved: "WHERE j.moderation_status = 'auto_approved'",
+    };
+    if (!['all', 'review', 'auto_approved'].includes(filter)) {
+      return res.status(422).json({ success: false, message: 'Job filter must be all, review, or auto_approved.' });
+    }
     const [jobs] = await db.execute(`
       SELECT j.*, cp.company_name AS profile_company_name, cp.logo_url, cp.location AS company_location,
               ${jobEmployerLegalFields},
@@ -241,8 +278,10 @@ exports.getAllJobsForModeration = async (req, res) => {
       FROM jobs j
       LEFT JOIN company_profiles cp ON j.employer_id = cp.employer_id
       LEFT JOIN applications a ON j.id = a.job_id
+      ${filterConditions[filter] || ''}
       GROUP BY j.id
-      ORDER BY j.created_at DESC
+      ORDER BY CASE j.moderation_status WHEN 'flagged' THEN 0 WHEN 'pending' THEN 1
+        WHEN 'auto_approved' THEN 2 ELSE 3 END, j.created_at DESC
     `);
     return res.json({ success: true, jobs });
   } catch (error) {
@@ -268,9 +307,14 @@ exports.getAdminDashboardData = async (req, res) => {
           cp.industry,
           cp.location,
           cp.tin_number,
+          cp.tin_certificate_url,
           COALESCE(cp.company_registration_number, cp.trade_license_number) AS trade_license_number,
           COALESCE(cp.verification_document_url, cp.trade_license_url) AS trade_license_url,
           cp.verification_requested_at,
+          cp.verification_source,
+          cp.verification_notes,
+          cp.ocr_result,
+          cp.trade_license_official_document,
           COALESCE(cp.description, cp.company_summary) AS profile_description,
           cp.website,
           cp.social_media_urls AS social_media,
@@ -281,7 +325,9 @@ exports.getAdminDashboardData = async (req, res) => {
         FROM users u
         LEFT JOIN company_profiles cp ON cp.employer_id = u.id
         WHERE u.role IN ('employer', 'company', 'recruiter')
-        ORDER BY created_at DESC
+        ORDER BY CASE COALESCE(cp.verification_status, 'pending')
+          WHEN 'flagged' THEN 0 WHEN 'pending' THEN 1 WHEN 'tin_checked' THEN 2
+          WHEN 'auto_verified' THEN 3 WHEN 'verified' THEN 4 ELSE 5 END, created_at DESC
       `),
       safeExecute(`
          SELECT j.*, cp.company_name AS profile_company_name, cp.logo_url, cp.location AS company_location,
@@ -291,7 +337,8 @@ exports.getAdminDashboardData = async (req, res) => {
         LEFT JOIN company_profiles cp ON j.employer_id = cp.employer_id
         LEFT JOIN applications a ON j.id = a.job_id
         GROUP BY j.id
-        ORDER BY j.created_at DESC
+        ORDER BY CASE j.moderation_status WHEN 'flagged' THEN 0 WHEN 'pending' THEN 1
+          WHEN 'auto_approved' THEN 2 ELSE 3 END, j.created_at DESC
       `),
       safeExecute(`SELECT id, full_name, email, phone, role, is_verified, is_active,
         CASE WHEN is_active = TRUE THEN 'active' ELSE 'suspended' END AS status,
@@ -574,6 +621,9 @@ exports.moderateJob = async (req, res) => {
            status = CASE WHEN ? = 'approved' THEN 'active' ELSE status END,
            is_active = ?,
            scheduled_date = CASE WHEN ? = 'approved' THEN NULL ELSE scheduled_date END,
+           moderation_status = ?,
+           moderation_reason = ?,
+           moderation_checked_at = NOW(),
            rejection_reason = ?,
            published_at = CASE WHEN ? = 'approved' THEN NOW() ELSE published_at END,
            reviewed_by = ?,
@@ -581,7 +631,9 @@ exports.moderateJob = async (req, res) => {
            updated_at = NOW()
        WHERE id = ?`,
          [nextApprovalStatus, nextApprovalStatus === 'approved', nextApprovalStatus, req.user.id,
-           nextApprovalStatus, nextApprovalStatus, nextApprovalStatus === 'approved', nextApprovalStatus, nextApprovalStatus === 'rejected' ? reason : null,
+           nextApprovalStatus, nextApprovalStatus, nextApprovalStatus === 'approved',
+           nextApprovalStatus, nextApprovalStatus === 'rejected' ? reason : null,
+           nextApprovalStatus === 'rejected' ? reason : null,
            nextApprovalStatus, req.user.id, jobId]
     );
     const employerNotification = await createJobModerationNotifications(connection, {

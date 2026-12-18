@@ -85,7 +85,7 @@ export function getCvStatus() {
   const user = readStoredObject('user', {});
   const profile = readStoredObject('activeSeekerProfile', {});
   const status = user.cv_status || user.cvStatus || profile.cv_status || profile.cvStatus;
-  if (status === 'uploaded' || status === 'skipped') return status;
+  if (status === 'uploaded') return status;
   return hasCompletedCv() ? 'uploaded' : 'none';
 }
 

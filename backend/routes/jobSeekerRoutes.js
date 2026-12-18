@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const authMiddleware = require('../middleware/authMiddleware');
+const db = require('../config/db');
 const {
   getProfile, updateProfile, saveProfile, listCollection, addCollectionItem,
   deleteCollectionItem, getApplications, getApplicationDetails, withdrawApplication,
@@ -27,12 +28,31 @@ const avatarUpload = multer({
 });
 
 router.use(authMiddleware);
+const requireUploadedCv = async (req, res, next) => {
+  try {
+    const [rows] = await db.execute(
+      'SELECT id FROM cvs WHERE user_id = ? AND is_active = TRUE LIMIT 1',
+      [req.user.id],
+    );
+    if (!rows.length) {
+      return res.status(403).json({
+        success: false,
+        code: 'CV_REQUIRED',
+        message: 'Upload a CV before completing job seeker profile setup.',
+        redirect_to: '/seeker/cv-upload',
+      });
+    }
+    return next();
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Unable to verify CV upload.' });
+  }
+};
 router.get('/profile', getProfile);
 router.get('/profile/full', getProfile);
-router.put('/profile', updateProfile);
-router.post('/profile', updateProfile);
-router.post('/profile/save', saveProfile);
-router.put('/profile/personal', updatePersonalInfo);
+router.put('/profile', requireUploadedCv, updateProfile);
+router.post('/profile', requireUploadedCv, updateProfile);
+router.post('/profile/save', requireUploadedCv, saveProfile);
+router.put('/profile/personal', requireUploadedCv, updatePersonalInfo);
 router.post('/profile/avatar', avatarUpload.single('avatar'), uploadProfileAvatar);
 router.delete('/profile/avatar', removeProfileAvatar);
 router.put('/profile/skills', updateSkills);

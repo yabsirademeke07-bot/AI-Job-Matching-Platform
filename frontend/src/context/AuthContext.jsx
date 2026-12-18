@@ -4,7 +4,7 @@ import {
   clearActiveSession,
   clearRecentAccount,
   clearUserWorkspace,
-  normalizePermanentAdmin,
+  normalizeAdminUser,
   persistSession,
   readStoredUser,
   saveAccount,
@@ -36,15 +36,20 @@ export const AuthProvider = ({ children }) => {
   const [authError, setAuthError] = useState(null);
 
   const login = async ({ email, password }) => {
-    const { data } = await API.post('/login', { email, password });
-    if (data.requires_otp || data.requires_verification) return data;
-    if (!data.token || !data.user) throw new Error('The sign-in response was incomplete.');
-    const session = { token: data.token, user: normalizePermanentAdmin(data.user) };
-    clearRecentAccount();
-    persistSession(session);
-    setToken(session.token);
-    setUser(session.user);
-    return session;
+    const { data } = await API.post('/auth/login-init', { email, password });
+    if (data.token && data.user) {
+      const session = { token: data.token, user: normalizeAdminUser(data.user) };
+      clearRecentAccount();
+      persistSession(session);
+      setToken(session.token);
+      setUser(session.user);
+      return session;
+    }
+    if (['admin', 'super_admin'].includes(String(data.user?.role || '').toLowerCase())) {
+      throw new Error('Admin sign-in did not return a session token.');
+    }
+    if (data.requires_otp || data.requiresOtp || data.requires_verification) return data;
+    throw new Error('The sign-in response was incomplete.');
   };
 
   const refreshUser = useCallback(async () => {
@@ -64,7 +69,7 @@ export const AuthProvider = ({ children }) => {
       if (!data?.user || !data?.onboardingState) {
         throw new Error('The account state response was incomplete.');
       }
-      const refreshedUser = normalizePermanentAdmin({
+      const refreshedUser = normalizeAdminUser({
         ...data.user,
         onboardingState: data.onboardingState,
       });
@@ -91,7 +96,7 @@ export const AuthProvider = ({ children }) => {
   const setSession = useCallback((session) => {
     const normalizedSession = {
       ...session,
-      user: normalizePermanentAdmin(session?.user),
+      user: normalizeAdminUser(session?.user),
     };
     clearRecentAccount();
     persistSession(normalizedSession);

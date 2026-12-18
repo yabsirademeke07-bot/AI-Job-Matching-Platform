@@ -36,10 +36,30 @@ async function getOnboardingState(dbClient, userId) {
   const user = userRows[0];
   if (!user) return null;
 
+  const rawRole = String(user.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const role = rawRole === 'superadmin' ? 'super_admin' : rawRole;
+  const isAdmin = ['admin', 'super_admin'].includes(role);
+  if (isAdmin) {
+    return {
+      isComplete: true,
+      isVerified: true,
+      emailVerified: true,
+      role,
+      roleSelected: true,
+      step: 'completed',
+      databaseStep: 'personal_info',
+      route: '/admin/dashboard',
+      dashboardRoute: '/admin/dashboard',
+      cvCompleted: false,
+      profileCompleted: true,
+      onboardingCompleted: true,
+    };
+  }
+
   const [seekerRows] = await dbClient.execute(
     `SELECT headline, job_category, experience_level, preferred_work_mode, work_setup,
             job_type, preferred_job_type, skills, location, city, cv_url, cv_status,
-            cv_skipped, onboarding_step, onboarding_step_completed,
+            onboarding_step, onboarding_step_completed,
             profile_completed, is_profile_complete, profile_completion_percentage,
             parsed_json_payload, job_preferences
      FROM job_seeker_profiles WHERE user_id = ? LIMIT 1`,
@@ -56,12 +76,6 @@ async function getOnboardingState(dbClient, userId) {
     [userId],
   );
 
-  const email = String(user.email || '').trim().toLowerCase();
-  const rawRole = String(user.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-  const role = ['tekebaaweke32@gmail.com', 'yabsirademeke07@gmail.com'].includes(email)
-    ? 'admin'
-    : rawRole === 'superadmin' ? 'super_admin' : rawRole;
-  const isAdmin = ['admin', 'super_admin'].includes(role);
   const isEmployer = ['employer', 'company', 'recruiter'].includes(role);
   const isSeeker = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(role);
   const seeker = seekerRows[0];
@@ -72,12 +86,14 @@ async function getOnboardingState(dbClient, userId) {
       seeker
       || role !== 'job_seeker'
       || (user.onboarding_step && user.onboarding_step !== 'role_selection')
-      || ['uploaded', 'skipped'].includes(user.cv_status)
+      || user.cv_status === 'uploaded'
       || cvRows.length
     ));
-  const verified = isTrue(user.is_verified);
-  const cvSkipped = isTrue(seeker?.cv_skipped) || seeker?.cv_status === 'skipped';
-  const cvCompleted = Boolean(cvRows.length) || cvSkipped;
+  const verified = isAdmin || isTrue(user.is_verified);
+  const cvCompleted = Boolean(
+    cvRows.length
+    || (hasText(seeker?.cv_url) && String(seeker?.cv_status || '').toLowerCase() === 'uploaded')
+  );
   const parsedProfile = parseJson(seeker?.parsed_json_payload);
   const jobPreferences = parseJson(seeker?.job_preferences);
   const subSectors = parsedProfile.subSectors || parsedProfile.sub_sectors
@@ -160,6 +176,7 @@ async function getOnboardingState(dbClient, userId) {
   return {
     isComplete,
     isVerified: verified,
+    emailVerified: verified,
     role,
     roleSelected,
     step,
@@ -167,7 +184,6 @@ async function getOnboardingState(dbClient, userId) {
     route,
     dashboardRoute,
     cvCompleted,
-    cvSkipped,
     profileCompleted: isAdmin || (isSeeker ? seekerProfileCompleted : employerProfileCompleted),
     onboardingCompleted: isComplete,
   };

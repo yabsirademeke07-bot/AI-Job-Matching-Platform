@@ -10,8 +10,7 @@ const CvUploader = ({
   isParsing: externalIsParsing,
   setIsParsing: externalSetIsParsing,
   parsedAnalysis: externalParsedAnalysis,
-  onNext,
-  onSkip
+  onNext
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -143,7 +142,7 @@ const CvUploader = ({
 
     saveResumeToStorage(file);
     const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
-    const updatedUser = { ...currentUser, onboardingCvUploaded: true, cv_status: 'uploaded', cvSkipped: false, onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile' };
+    const updatedUser = { ...currentUser, onboardingCvUploaded: true, cv_status: 'uploaded', onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile' };
     if (analyzedData) {
       const activeProfile = { ...analyzedData, verified: true, skills: analyzedData.skills || [], education: analyzedData.education || [], experience: analyzedData.experience || [] };
       localStorage.setItem('activeSeekerProfile', JSON.stringify(activeProfile));
@@ -312,14 +311,6 @@ const CvUploader = ({
 
             <div className="flex flex-col items-center justify-between gap-4 border-t border-slate-100 pt-6 sm:flex-row">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-500"><ShieldCheck className="h-4 w-4 text-emerald-600" /> Your CV stays private and secure</div>
-              <button
-                type="button"
-                onClick={onSkip || (() => navigate('/profile'))}
-                disabled={isParsing}
-                className="rounded-xl border border-slate-300 px-5 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Skip for Now / ለጊዜው እለፈው
-              </button>
               <button
                 type="button"
                 onClick={handleContinue}

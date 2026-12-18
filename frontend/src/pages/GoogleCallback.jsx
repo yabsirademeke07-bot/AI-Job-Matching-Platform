@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { getUserDestination, normalizePermanentAdmin } from '../utils/authSession';
+import { getUserDestination, normalizeAdminUser } from '../utils/authSession';
 
 export default function GoogleCallback() {
   const navigate = useNavigate();
@@ -22,7 +22,7 @@ export default function GoogleCallback() {
     if (encodedUser) {
       try {
         const parsedUser = JSON.parse(encodedUser);
-        normalizedUser = normalizePermanentAdmin({
+        normalizedUser = normalizeAdminUser({
           ...parsedUser,
           role: parsedUser.role,
           onboardingRoleSelected: parsedUser.onboardingRoleSelected ?? false,

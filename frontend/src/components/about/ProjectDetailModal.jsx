@@ -1,16 +1,18 @@
+import { useLanguage } from "../../context/LanguageContext";
+
 export default function ProjectDetailModal({
   project = {},
   onClose = () => {},
-  language = "en",
   accent = { shell: "from-indigo-950 via-slate-950 to-slate-950", button: "bg-indigo-500" },
 }) {
+  const { t } = useLanguage();
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
       <div className="glass w-full max-w-3xl overflow-hidden rounded-[32px]">
         <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between">
           <div>
             <p className="text-[10px]  tracking-[0.22em] text-slate-400">
-              {language === "en" ? "Featured project" : "ተለይቶ የሚታየው ፕሮጀክት"}
+              {t("Featured project")}
             </p>
             <h3 className="mt-2 text-xl font-semibold text-white">{project.title || "Project"}</h3>
           </div>
@@ -58,7 +60,7 @@ export default function ProjectDetailModal({
               onClick={onClose}
               className={`rounded-full px-4 py-2 text-sm font-medium text-white ${accent.button}`}
             >
-              {language === "en" ? "Back to overview" : "ወደ አጠቃላይ ተመለስ"}
+              {t("Back to overview")}
             </button>
           </div>
         </div>

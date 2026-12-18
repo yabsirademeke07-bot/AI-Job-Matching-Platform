@@ -1,5 +1,6 @@
 const db = require('../config/db');
-const { calculateMatchScore } = require('../services/matchScoreService');
+const { calculateUnifiedMatch, parseJson: parseMatchingJson } = require('../services/unifiedMatchingService');
+const { normalizeCandidate, inferJob } = require('../services/matchingDataService');
 const { getOnboardingState } = require('../services/onboardingStateService');
 
 const textValue = (value) => {
@@ -101,7 +102,7 @@ async function upsertProfile(userId, profile) {
       'expected_salary', 'work_setup', 'raw_cv_text', 'parsed_json_payload',
       'job_category', 'experience_level', 'education_level', 'bio', 'preferred_job_type', 'preferred_work_mode',
       'salary_expectation_min', 'salary_expectation_max', 'currency', 'profile_completed', 'is_profile_complete', 'profile_completion_percentage',
-      'cv_url', 'cv_status', 'cv_skipped', 'onboarding_step', 'onboarding_step_completed',
+      'cv_url', 'cv_status', 'onboarding_step', 'onboarding_step_completed',
       'is_available', 'is_open_to_opportunities'
     ];
     const values = [
@@ -137,7 +138,6 @@ async function upsertProfile(userId, profile) {
       persistedCompletion,
       profile.cvUrl || null,
       profile.cvStatus || 'none',
-      profile.cvStatus === 'skipped',
       'personal_info',
       profileFieldsComplete ? 'completed' : 'manual_profile',
       true,
@@ -156,7 +156,7 @@ async function upsertProfile(userId, profile) {
          bio = VALUES(bio), preferred_job_type = VALUES(preferred_job_type), preferred_work_mode = VALUES(preferred_work_mode),
          salary_expectation_min = VALUES(salary_expectation_min), salary_expectation_max = VALUES(salary_expectation_max),
          profile_completed = VALUES(profile_completed), is_profile_complete = VALUES(is_profile_complete), profile_completion_percentage = VALUES(profile_completion_percentage),
-         cv_url = COALESCE(NULLIF(VALUES(cv_url), ''), cv_url), cv_status = IF(VALUES(cv_status) = 'none', cv_status, VALUES(cv_status)), cv_skipped = IF(VALUES(cv_status) = 'none', cv_skipped, VALUES(cv_skipped)), onboarding_step = VALUES(onboarding_step), onboarding_step_completed = VALUES(onboarding_step_completed),
+         cv_url = COALESCE(NULLIF(VALUES(cv_url), ''), cv_url), cv_status = IF(VALUES(cv_status) = 'none', cv_status, VALUES(cv_status)), onboarding_step = VALUES(onboarding_step), onboarding_step_completed = VALUES(onboarding_step_completed),
          updated_at = CURRENT_TIMESTAMP`,
       values,
     );
@@ -262,6 +262,11 @@ async function getApplications(userId, { q = '', status = 'all', sort = 'date_de
             seeker.full_name AS candidate_name, seeker.email AS candidate_email, seeker.phone AS candidate_phone,
             jsp.education_level, jsp.education AS candidate_education, jsp.skills AS candidate_skills,
             jsp.experience_level AS candidate_experience_level, jsp.parsed_json_payload AS candidate_profile_payload,
+            jsp.parsed_cv_data AS candidate_parsed_cv_data, jsp.cv_embedding AS candidate_cv_embedding,
+            jsp.location AS candidate_location, jsp.city AS candidate_city,
+            jsp.preferred_job_type AS candidate_preferred_job_type,
+            jsp.preferred_work_mode AS candidate_preferred_work_mode, jsp.work_setup AS candidate_work_setup,
+            j.parsed_job_data, j.job_embedding,
             COALESCE(
               NULLIF(NULLIF(TRIM(j.company_name), ''), CONCAT(u.full_name, CHAR(39), 's Company')),
               NULLIF(NULLIF(TRIM(cp.company_name), ''), CONCAT(u.full_name, CHAR(39), 's Company')),
@@ -329,27 +334,54 @@ async function getApplications(userId, { q = '', status = 'all', sort = 'date_de
           ...storedList(profileData.experience),
           ...storedList(cvData.experience),
         ];
-    const atsEvaluation = snapshot.atsEvaluation || calculateMatchScore({
+    const parsedCvData = parseMatchingJson(application.candidate_parsed_cv_data, null) || normalizeCandidate({
+      ...cvData,
       skills: candidateSkills,
       education: candidateEducation,
       experience: candidateExperience,
-      cv: cvData,
+      headline: candidateSnapshot.headline || profileData.headline,
+    });
+    const unifiedMatch = calculateUnifiedMatch({
+      parsed_cv_data: parsedCvData,
+      cv_embedding: application.candidate_cv_embedding,
+      skills: candidateSkills,
       profile: {
+        headline: candidateSnapshot.headline || profileData.headline,
         education_level: candidateSnapshot.educationLevel || application.education_level,
         experience_level: candidateSnapshot.experienceLevel || application.candidate_experience_level,
+        location: application.candidate_city || application.candidate_location || '',
+        preferred_job_type: application.candidate_preferred_job_type || '',
+        preferred_work_mode: application.candidate_preferred_work_mode || application.candidate_work_setup || '',
         education: candidateEducation,
         experience: candidateExperience,
       },
-    }, snapshot.job || {
+    }, {
+      ...snapshot.job,
       title: application.title,
       description: application.description,
       requiredSkills: application.required_skills,
       required_education: application.required_education,
       experience_level: application.experience_level,
+      parsed_job_data: parseMatchingJson(application.parsed_job_data, null) || inferJob(application),
+      job_embedding: application.job_embedding,
     });
+    const atsEvaluation = {
+      ...unifiedMatch,
+      score: unifiedMatch.matchScore,
+      overallScore: unifiedMatch.matchScore,
+      skillsMatchScore: unifiedMatch.breakdown.skills,
+      experienceMatchScore: unifiedMatch.breakdown.experience,
+      titleMatchScore: unifiedMatch.breakdown.role,
+      educationMatchScore: unifiedMatch.breakdown.education,
+    };
     return {
       ...application,
-      resumeSnapshot: snapshot,
+      resumeSnapshot: {
+        ...snapshot,
+        matchedSkills: unifiedMatch.matchedSkills,
+        missingSkills: unifiedMatch.missingSkills,
+        atsEvaluation,
+      },
       atsEvaluation,
       candidate: snapshot.candidate || {
         name: application.candidate_name || '',
@@ -361,8 +393,8 @@ async function getApplications(userId, { q = '', status = 'all', sort = 'date_de
         experienceLevel: application.candidate_experience_level || '',
         experience: candidateExperience,
       },
-      matchingSkills: snapshot.matchedSkills || atsEvaluation.matchedSkills,
-      missingSkills: snapshot.missingSkills || atsEvaluation.missingSkills,
+      matchingSkills: unifiedMatch.matchedSkills,
+      missingSkills: unifiedMatch.missingSkills,
       jobId: application.job_id,
       jobTitle: application.title,
       company: application.company_name,
@@ -381,12 +413,7 @@ async function getApplications(userId, { q = '', status = 'all', sort = 'date_de
       educationMatch: atsEvaluation.educationMatchScore,
       educationMatchScore: atsEvaluation.educationMatchScore,
       locationMatch: application.location_match_score,
-      matchBreakdown: {
-        skills: atsEvaluation.skillsMatchScore,
-        experience: atsEvaluation.experienceMatchScore,
-        education: atsEvaluation.educationMatchScore,
-        overall: atsEvaluation.overallScore,
-      },
+      matchBreakdown: unifiedMatch.breakdown,
       submittedResume: {
         fileName: snapshot.fileName || application.resume_file_name,
         fileUrl: snapshot.fileUrl || application.resume_file_url,

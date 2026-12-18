@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { prepareJobData } = require('../services/matchingDataService');
 
 const normalizeFilterValue = (value) => String(value ?? '')
   .trim()
@@ -271,7 +272,12 @@ async function findJobById(id) {
 async function createJob(job) {
   const title = String(job.title || '').trim();
   const company = String(job.company_name || job.company || '').trim();
-  const sector = String(job.sector || job.category || 'General').trim() || 'General';
+  const sector = String(job.sector || job.category || '').trim();
+  const requiredSkills = (Array.isArray(job.requiredSkills || job.required_skills)
+    ? (job.requiredSkills || job.required_skills)
+    : String(job.requiredSkills || job.required_skills || '').split(/[,;|]/))
+    .map((skill) => typeof skill === 'string' ? skill.trim() : String(skill?.skill_name || skill?.name || '').trim())
+    .filter((skill) => skill.length >= 2 || /^c(?:\+\+|#)$/i.test(skill));
   const subSectors = job.sub_sectors || job.subSectors || null;
   const salaryPeriod = ['hourly', 'monthly', 'yearly'].includes(String(job.salary_period || job.salary_type || '').toLowerCase())
     ? String(job.salary_period || job.salary_type).toLowerCase()
@@ -281,6 +287,18 @@ async function createJob(job) {
   const vacancies = Number(job.vacancies ?? 1);
   const titleKey = title.toLowerCase();
   const companyKey = company.toLowerCase();
+
+  if (title.length < 4 || !sector || ['general', 'other'].includes(sector.toLowerCase())
+    || String(job.description || '').trim().length < 40 || requiredSkills.length === 0) {
+    const error = new Error('Provide a specific sector, a meaningful job title and description, and at least one required skill.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const matchingData = await prepareJobData({
+    ...job,
+    sector,
+    required_skills: requiredSkills,
+  });
 
   if (titleKey && companyKey) {
     const [recent] = await db.execute(
@@ -299,8 +317,9 @@ async function createJob(job) {
       employer_id, title, company_name, description, sector, sub_sectors, job_type,
       experience_level, location, work_address, work_mode, gender_preference, salary_min,
       salary_max, currency, salary_period, is_salary_negotiable, benefits,
-      education_qualification, vacancies, deadline, required_skills, status, approval_status, is_approved, is_active, published_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', FALSE, FALSE, NULL)`,
+      education_qualification, vacancies, deadline, required_skills, parsed_job_data,
+      job_embedding, job_parsed_at, status, approval_status, is_approved, is_active, published_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), 'pending', 'pending', FALSE, FALSE, NULL)`,
     [
       job.employerId,
       job.title,
@@ -323,7 +342,9 @@ async function createJob(job) {
       educationQualification,
       vacancies,
       job.deadline || job.applicationDeadline || null,
-      job.requiredSkills || null,
+      requiredSkills.join(', '),
+      JSON.stringify(matchingData.parsedJobData),
+      matchingData.jobEmbedding ? JSON.stringify(matchingData.jobEmbedding) : null,
     ]
   );
   return findJobById(result.insertId);

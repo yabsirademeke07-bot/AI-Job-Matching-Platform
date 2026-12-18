@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import LanguageSwitcher from './LanguageSwitcher';
 import LogoutFlowModals from './LogoutFlowModals';
 import { getUserDestination, getUserInitials, resolveUserRole } from '../utils/authSession';
 import logoImage from '../pages/images/logo1.png';
@@ -20,6 +22,7 @@ import logoImage from '../pages/images/logo1.png';
 export default function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const { user, token, isAuthenticated, loading: authLoading, setSession, logout, refreshUser } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -32,7 +35,7 @@ export default function Navbar() {
   const isActive = (path) => location.pathname === path;
   const isHomePage = location.pathname === '/';
   const isTransparentHome = isHomePage && !isScrolled && !isMobileMenuOpen;
-  // የ Role ዓይነቶች ማረጋገጫ
+  // Normalize role aliases for navigation and access checks.
   const role = (user?.role || user?.userType || '').toString().trim().toLowerCase().replace(/[\s-]+/g, '_');
   const isAdmin = ['admin', 'super_admin'].includes(resolveUserRole(user));
   const isEmployer = ['employer', 'company', 'recruiter'].includes(role);
@@ -46,11 +49,11 @@ export default function Navbar() {
   const showGuestActions = !authLoading && (!isAuthenticated || !isVerified);
   const dashboardReturn = showAuthenticatedUi && isOnboardingComplete
     ? isAdmin
-      ? { label: 'Admin Dashboard', path: '/admin/dashboard' }
+      ? { label: t('Admin Dashboard'), path: '/admin/dashboard' }
       : isEmployer
-        ? { label: 'Employer Dashboard', path: '/employer/dashboard' }
+        ? { label: t('Employer Dashboard'), path: '/employer/dashboard' }
         : isSeeker
-          ? { label: 'Seeker Dashboard', path: '/seeker/dashboard' }
+          ? { label: t('Seeker Dashboard'), path: '/seeker/dashboard' }
           : null
     : null;
   const isPublicNavigationPage = ['/', '/jobs', '/explore-jobs', '/how-it-works', '/about', '/contact'].includes(location.pathname)
@@ -98,10 +101,10 @@ export default function Navbar() {
 
   const getRoleLabel = (roleName) => {
     const normalized = String(roleName || '').toLowerCase().replace(/[\s-]+/g, '_');
-    if (['admin', 'super_admin'].includes(normalized)) return 'Account';
-    if (['employer', 'company', 'recruiter'].includes(normalized)) return 'Employer';
-    if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(normalized)) return 'Job Seeker';
-    return 'Job Seeker';
+    if (['admin', 'super_admin'].includes(normalized)) return t('Account');
+    if (['employer', 'company', 'recruiter'].includes(normalized)) return t('Employer');
+    if (['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(normalized)) return t('Job Seeker');
+    return t('Job Seeker');
   };
 
   const handleResumeProgress = async () => {
@@ -152,7 +155,7 @@ export default function Navbar() {
 
   return (
     <header className={`navbar fixed left-0 top-0 z-50 w-full transition-all duration-300 ${isTransparentHome ? 'border-transparent bg-transparent text-white shadow-none' : 'border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-md backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95'} ${showAuthenticatedUi ? 'role-portal-typography' : ''}`}>
-      {/* Container: px-4 sm:px-6 lg:px-8 በመጠቀም ወደ ግራ እና ቀኝ ዳር እንዲጠጋ ተደርጓል */}
+      {/* Keep the brand and navigation aligned to consistent container gutters. */}
       <div className="navbar-main-grid w-full px-3 sm:px-6 lg:px-8 h-20 sm:h-24 grid grid-cols-[minmax(0,1fr)_auto_auto] xl:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:gap-4">
 
         {/* BRAND LOGO */}
@@ -181,7 +184,7 @@ export default function Navbar() {
             className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            Home
+            {t('Home')}
             <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
@@ -191,7 +194,7 @@ export default function Navbar() {
             className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/jobs') || isActive('/explorejobs') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            Explore Jobs
+            {t('Explore Jobs')}
             <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/jobs') || isActive('/explorejobs') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
@@ -201,7 +204,7 @@ export default function Navbar() {
             className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/how-it-works') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            How It Works
+            {t('How It Works')}
             <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/how-it-works') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
@@ -211,7 +214,7 @@ export default function Navbar() {
             className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/about') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            About Us
+            {t('About Us')}
             <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/about') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
@@ -221,7 +224,7 @@ export default function Navbar() {
             className={`relative inline-flex items-center py-1 text-[17px] lg:text-lg font-bold leading-6 tracking-wide transition-colors duration-200 group ${isActive('/contact') ? (isTransparentHome ? 'font-black text-sky-300' : 'font-black text-blue-600') : (isTransparentHome ? 'text-white hover:text-sky-300' : 'text-slate-700 hover:text-blue-600')
               }`}
           >
-            Contact
+            {t('Contact')}
             <span className={`absolute bottom-0 left-0 w-full h-[2.5px] ${isTransparentHome ? 'bg-sky-400' : 'bg-blue-600'} rounded-full transition-transform duration-300 origin-left ${isActive('/contact') ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
               }`} />
           </Link>
@@ -242,6 +245,7 @@ export default function Navbar() {
             </div>
           )}
           <div className="hidden shrink-0 items-center justify-end gap-3 xl:flex">
+          <LanguageSwitcher />
           {dashboardReturn && (
             <Link
               to={dashboardReturn.path}
@@ -258,7 +262,7 @@ export default function Navbar() {
               className="inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
             >
               <Play className="h-4 w-4" />
-              Continue Setup
+              {t('Continue Setup')}
             </button>
           )}
           {showAuthenticatedUi && (
@@ -294,20 +298,20 @@ export default function Navbar() {
                   {showContinueSetup && (
                     <button type="button" onClick={() => { setProfileMenuOpen(false); handleResumeProgress(); }} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-blue-50 hover:text-blue-700" role="menuitem">
                       <Play className="h-4 w-4" />
-                      <span>Continue Setup</span>
+                      <span>{t('Continue Setup')}</span>
                     </button>
                   )}
                   {!isAdmin && (
                     <>
                       <button type="button" onClick={handleSwitchRole} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-700 transition hover:bg-slate-100" role="menuitem">
                         <Repeat className="h-4 w-4" />
-                        <span>Switch Role</span>
+                        <span>{t('Switch Role')}</span>
                       </button>
                     </>
                   )}
                   <button type="button" onClick={handleLogout} className="mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-red-600 transition hover:bg-red-50" role="menuitem">
                     <LogOut className="h-4 w-4" />
-                    <span>Logout</span>
+                    <span>{t('Logout')}</span>
                   </button>
                 </div>
               )}
@@ -315,8 +319,8 @@ export default function Navbar() {
           )}
           {showGuestActions && !isSeekerDashboardPage && (
             <>
-              <Link to="/login" className="brand-button h-12 min-w-[150px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Log In</span></Link>
-              <Link to="/register" className="brand-button h-12 min-w-[160px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Sign Up</span></Link>
+              <Link to="/login" className="brand-button h-12 min-w-[150px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Log In')}</span></Link>
+              <Link to="/register" className="brand-button h-12 min-w-[160px] text-base xl:text-lg shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Sign Up')}</span></Link>
             </>
           )}
           </div>
@@ -346,6 +350,9 @@ export default function Navbar() {
       {isMobileMenuOpen && (
         <div id="public-mobile-navigation" className="xl:hidden border-t border-slate-200/80 bg-white px-4 pt-3 pb-6 shadow-xl w-full">
           <div className="flex flex-col gap-2 w-full">
+            <div className="flex justify-end px-4 pb-1">
+              <LanguageSwitcher />
+            </div>
 
             <Link
               to="/"
@@ -353,7 +360,7 @@ export default function Navbar() {
               className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              Home
+              {t('Home')}
             </Link>
 
             <Link
@@ -362,7 +369,7 @@ export default function Navbar() {
               className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/jobs') || isActive('/explorejobs') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              Explore Jobs
+              {t('Explore Jobs')}
             </Link>
 
             <Link
@@ -371,7 +378,7 @@ export default function Navbar() {
               className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/how-it-works') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              How It Works
+              {t('How It Works')}
             </Link>
 
             <Link
@@ -380,7 +387,7 @@ export default function Navbar() {
               className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/about') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              About Us
+              {t('About Us')}
             </Link>
 
             <Link
@@ -389,7 +396,7 @@ export default function Navbar() {
               className={`px-4 py-3 rounded-xl font-bold text-[17px] lg:text-lg transition-colors ${isActive('/contact') ? 'bg-blue-50 font-black text-blue-600' : 'text-slate-700 hover:bg-slate-50 hover:text-blue-600'
                 }`}
             >
-              Contact
+              {t('Contact')}
             </Link>
             {dashboardReturn && isPublicNavigationPage && (
               <Link
@@ -408,7 +415,7 @@ export default function Navbar() {
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700"
               >
                 <Play className="h-4 w-4" />
-                Continue Setup
+                {t('Continue Setup')}
               </button>
             )}
 
@@ -421,15 +428,15 @@ export default function Navbar() {
                 </button>
                 {profileMenuOpen && <div className="mt-1 space-y-1 px-1">
                   {dashboardReturn && <button type="button" onClick={() => { setProfileMenuOpen(false); navigate(dashboardReturn.path); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50"><Globe2 className="w-5 h-5" /><span>{dashboardReturn.label}</span></button>}
-                  {showContinueSetup && <button type="button" onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700"><Play className="w-5 h-5" /><span>Continue Setup</span></button>}
-                  <button type="button" onClick={() => { handleLogout(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-red-600 hover:bg-red-50"><LogOut className="w-5 h-5" /><span>Log Out</span></button>
+                  {showContinueSetup && <button type="button" onClick={() => { handleResumeProgress(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700"><Play className="w-5 h-5" /><span>{t('Continue Setup')}</span></button>}
+                  <button type="button" onClick={() => { handleLogout(); setIsMobileMenuOpen(false); }} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold text-red-600 hover:bg-red-50"><LogOut className="w-5 h-5" /><span>{t('Logout')}</span></button>
                 </div>}
               </div>
             )}
             {showGuestActions && !isSeekerDashboardPage && (
               <div className="pt-3 mt-2 border-t border-slate-100 flex flex-col gap-2.5">
-                <Link to="/login" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Log In</span></Link>
-                <Link to="/register" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>Sign Up</span></Link>
+                <Link to="/login" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Log In')}</span></Link>
+                <Link to="/register" onClick={() => setIsMobileMenuOpen(false)} className="brand-button h-12 w-full text-base shadow-[0_10px_18px_rgba(78,150,214,0.25)]"><span>{t('Sign Up')}</span></Link>
               </div>
             )}
 

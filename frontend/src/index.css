@@ -9,6 +9,10 @@
 
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Noto Sans Ethiopic", Inter, "Segoe UI", sans-serif;
+}
+
 @keyframes continuousShimmer {
   from { background-position: 100% 50%; }
   to { background-position: -150% 50%; }
@@ -274,7 +278,7 @@ html {
 }
 
 body {
-  font-family: Inter, "Segoe UI", sans-serif;
+  font-family: "Noto Sans Ethiopic", Inter, "Segoe UI", sans-serif;
   font-size: 16px;
   line-height: 1.5;
   color: var(--body);
@@ -1027,7 +1031,36 @@ main>section:nth-of-type(3) aside>div:last-child {
 
 .profile-readable,
 .profile-readable * {
-  font-family: "Times New Roman", Times, serif !important;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+}
+
+.profile-readable .profile-phone-input {
+  display: grid !important;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.profile-readable .profile-phone-input > div {
+  width: auto !important;
+  min-width: 0;
+}
+
+.profile-readable .profile-phone-input > div > button {
+  width: 100% !important;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.profile-readable .profile-phone-input > input {
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
 }
 
 .profile-readable [role="option"] button,
@@ -1039,6 +1072,70 @@ main>section:nth-of-type(3) aside>div:last-child {
 .role-portal-typography * {
   font-family: "Times New Roman", Times, serif !important;
   font-style: normal !important;
+}
+
+.role-portal-typography .employer-profile-readable,
+.role-portal-typography .employer-profile-readable * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+}
+
+.role-portal-typography .job-vacancy-wizard,
+.role-portal-typography .job-vacancy-wizard * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+}
+
+.role-portal-typography .employer-dashboard-shell,
+.role-portal-typography .employer-dashboard-shell *,
+.role-portal-typography .employer-dashboard-topbar,
+.role-portal-typography .employer-dashboard-topbar *,
+.role-portal-typography .seeker-dashboard-topbar,
+.role-portal-typography .seeker-dashboard-topbar * {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-style: normal !important;
+}
+
+.employer-profile-readable .employer-profile-phone {
+  display: grid !important;
+  grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.employer-profile-readable .employer-profile-phone > div {
+  width: auto !important;
+  min-width: 0;
+}
+
+.employer-profile-readable .employer-profile-phone > div > button {
+  width: 100% !important;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  border: 1px solid #e2e8f0 !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.employer-profile-readable .employer-profile-phone > div > button:focus-visible {
+  border-color: #0ea5e9 !important;
+  box-shadow: 0 0 0 2px rgb(14 165 233 / 20%) !important;
+}
+
+.employer-profile-readable .employer-profile-phone > input {
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem !important;
+  border-radius: 0.5rem !important;
+  padding: 0 0.875rem !important;
+  font-size: 0.875rem !important;
+}
+
+.employer-profile-readable .employer-profile-phone > input[aria-invalid="false"] {
+  border-color: #e2e8f0 !important;
+}
+
+.employer-profile-readable .employer-profile-phone > input[aria-invalid="false"]:focus {
+  border-color: #0ea5e9 !important;
+  box-shadow: 0 0 0 2px rgb(14 165 233 / 20%) !important;
 }
 
 .auth-page-typography,

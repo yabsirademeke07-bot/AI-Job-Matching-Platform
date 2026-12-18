@@ -212,13 +212,6 @@ const AiCvAnalysis = () => {
   const skillLabel = (skill) => typeof skill === 'string' ? skill : skill?.skill_name || skill?.name || '';
   const visibleSkills = (Array.isArray(skills) ? skills : flattenSkillNames(skills)).filter((skill) => skillLabel(skill));
   const matchedSkills = new Set((analysis?.jobMatches?.[0]?.matched_skills || analysis?.matched_skills || []).map(normalizeSkill));
-  const matchScoreValue = analysis?.matchScore ?? analysis?.atsScore ?? analysis?.ats_score ?? analysis?.jobMatches?.[0]?.match_score ?? (() => {
-    try { return sessionStorage.getItem('ats_score'); } catch { return null; }
-  })();
-  const matchScore = matchScoreValue !== null && matchScoreValue !== undefined && matchScoreValue !== ''
-    && Number.isFinite(Number(matchScoreValue))
-    ? Number(matchScoreValue)
-    : null;
   const experienceLevel = analysis?.experience_level || analysis?.experienceLevel || '';
 
   const profileData = {
@@ -245,16 +238,13 @@ const AiCvAnalysis = () => {
     skills: visibleSkills.length
       ? visibleSkills.map(skillLabel)
       : ['HTML', 'CSS', 'JavaScript', 'C++', 'Computer Networking', 'Database Systems', 'MERN Stack'],
-    atsScore: matchScore ?? analysis?.atsScore ?? 86,
   };
   const displayLocation = cleanLocation(analysis?.location);
-  const matchedJobTitle = analysis?.bestMatchJob?.title || analysis?.jobMatches?.[0]?.title;
   const headline = analysis?.headline || analysis?.professional_title;
 
   return (
     <div className="min-h-screen w-full bg-slate-100/70 flex items-center justify-center p-4 sm:p-6 lg:p-10">
       <div className="w-full max-w-4xl lg:max-w-5xl my-auto overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-6 shadow-2xl transition-all sm:p-8 lg:p-10">
-        {/* 1. Analyzing State */}
         {analyzing && (
           <div className="flex flex-col items-center py-8 space-y-4">
             <Loader2 className="w-12 h-12 text-blue-600 animate-spin" />
@@ -271,7 +261,6 @@ const AiCvAnalysis = () => {
           </div>
         )}
 
-        {/* 3. Success State */}
         {!analyzing && isSuccess && analysis && (
           <div className="text-left">
             <div className="flex items-center gap-4 border-b border-slate-100 pb-5">
@@ -279,26 +268,17 @@ const AiCvAnalysis = () => {
             </div>
             <div className="grid grid-cols-1 gap-8 pt-8">
               <div className="mx-auto w-full max-w-4xl space-y-6">
-                <section className="rounded-2xl border border-blue-200 bg-linear-to-r from-blue-50 to-indigo-50 p-6" aria-label="ATS match score">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <p className="text-xs font-bold  tracking-wider text-blue-700">ATS Match Score</p>
-                      <p className="mt-1 text-sm text-slate-600">{matchScore !== null ? (matchedJobTitle ? `Match for ${matchedJobTitle}` : 'Calculated from your CV analysis.') : 'No target job was provided; this score reflects CV quality, not a job match.'}</p>
-                    </div>
-                    <p className="text-4xl font-black text-blue-700">{profileData.atsScore}%</p>
-                  </div>
-                </section>
                 <section className="space-y-4 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-6">
-                  <div className="flex items-center justify-between"><span className="text-xs font-bold  tracking-wider text-slate-400">{profileData.fullName}</span><button type="button" onClick={() => setEditing((value) => !value)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800">{editing ? <Save className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}{editing ? 'Done' : 'Edit fields'}</button></div>
+                  <div className="flex items-center justify-between"><span className="text-xs font-bold tracking-wider text-slate-400">{profileData.fullName}</span><button type="button" onClick={() => setEditing((value) => !value)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800">{editing ? <Save className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}{editing ? 'Done' : 'Edit fields'}</button></div>
                   {editing ? <div className="space-y-3">{[['firstName', 'First name'], ['lastName', 'Last name'], ['email', 'Email'], ['phone', 'Phone'], ['location', 'Location'], ['headline', 'Headline']].map(([field, label]) => <label key={field} className="block text-xs font-bold text-slate-600">{label}<input value={analysis[field] || ''} onChange={(event) => updateField(field, event.target.value)} className="mt-1 w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-200" /></label>)}<label className="block text-xs font-bold text-slate-600">Add skill<input onKeyDown={addSkill} placeholder="Type a skill and press Enter" className="mt-1 w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-200" /></label><div className="flex flex-wrap gap-2">{visibleSkills.map((skill, index) => <button type="button" key={`${skillLabel(skill)}-${index}`} onClick={() => setSkills((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="rounded-lg border border-blue-200 bg-white px-3 py-1 text-xs font-bold text-blue-700">{skillLabel(skill)} x</button>)}</div></div> : <><h2 className="text-2xl font-extrabold text-slate-900">{profileData.fullName}</h2><div className="grid gap-3 pt-2 text-sm text-slate-600 sm:grid-cols-2"><div className="flex min-w-0 items-center gap-2"><Mail className="h-4 w-4 shrink-0 text-slate-400" /><span className="truncate">{profileData.email}</span></div><div className="flex items-center gap-2"><Phone className="h-4 w-4 shrink-0 text-slate-400" /><span>{profileData.phone}</span></div>{analysis.location && <div className="flex items-center gap-2"><MapPin className="h-4 w-4 shrink-0 text-slate-400" /><span>{displayLocation}</span></div>}</div>{headline && <p className="border-t border-slate-200 pt-3 text-sm font-semibold text-slate-700">{headline}</p>}</>}
                 </section>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <section className="rounded-xl border border-slate-200/80 bg-white p-5"><div className="flex items-center gap-2 text-xs font-bold  tracking-wider text-slate-400"><GraduationCap className="h-4 w-4 text-blue-600" />Education</div><p className="mt-2 text-sm font-bold text-slate-800">{profileData.education}</p></section>
-                  <section className="rounded-xl border border-slate-200/80 bg-white p-5"><div className="flex items-center gap-2 text-xs font-bold  tracking-wider text-slate-400"><Briefcase className="h-4 w-4 text-emerald-600" />Experience</div><p className="mt-2 text-sm font-bold text-slate-800">{profileData.experience}</p>{firstExperience && typeof firstExperience !== 'string' && (firstExperience.responsibilities?.length || firstExperience.description) && <ul className="mt-3 space-y-1 text-xs leading-5 text-slate-600">{(firstExperience.responsibilities?.length ? firstExperience.responsibilities : [firstExperience.description]).slice(0, 3).map((item, index) => <li key={index}>• {item}</li>)}</ul>}</section>
+                  <section className="rounded-xl border border-slate-200/80 bg-white p-5"><div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-400"><GraduationCap className="h-4 w-4 text-blue-600" />Education</div><p className="mt-2 text-sm font-bold text-slate-800">{profileData.education}</p></section>
+                  <section className="rounded-xl border border-slate-200/80 bg-white p-5"><div className="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-400"><Briefcase className="h-4 w-4 text-emerald-600" />Experience</div><p className="mt-2 text-sm font-bold text-slate-800">{profileData.experience}</p>{firstExperience && typeof firstExperience !== 'string' && (firstExperience.responsibilities?.length || firstExperience.description) && <ul className="mt-3 space-y-1 text-xs leading-5 text-slate-600">{(firstExperience.responsibilities?.length ? firstExperience.responsibilities : [firstExperience.description]).slice(0, 3).map((item, index) => <li key={index}>• {item}</li>)}</ul>}</section>
                 </div>
 
-                <section><span className="mb-2 block text-xs font-bold  tracking-wider text-slate-400">Extracted skills</span><div className="flex flex-wrap gap-2">{profileData.skills.map((skill, index) => { const isMatched = matchedSkills.has(normalizeSkill(skill)); return <span key={`${skill}-${index}`} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize ${isMatched ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-800'}`}>{skill}{isMatched ? ' · Matched' : ''}</span>; })}</div></section>
+                <section><span className="mb-2 block text-xs font-bold tracking-wider text-slate-400">Extracted skills</span><div className="flex flex-wrap gap-2">{profileData.skills.map((skill, index) => { const isMatched = matchedSkills.has(normalizeSkill(skill)); return <span key={`${skill}-${index}`} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize ${isMatched ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-800'}`}>{skill}{isMatched ? ' · Matched' : ''}</span>; })}</div></section>
               </div>
 
             </div>

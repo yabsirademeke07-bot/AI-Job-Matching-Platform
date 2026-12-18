@@ -5,14 +5,15 @@ import { useAuth } from "../context/AuthContext";
 import UniversalReportModal from "../components/UniversalReportModal";
 import { beginApplication, getApplyButtonState } from "../utils/applicationFlow";
 import api from "../services/api";
+import { useLanguage } from "../context/LanguageContext";
 
 const getReadableDescription = (description) => {
-  if (!description) return "ምንም መግለጫ አልተካተተም።";
+  if (!description) return "No description provided.";
   if (typeof description !== "string") return String(description);
 
   const container = document.createElement("div");
   container.innerHTML = description;
-  return container.textContent?.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim() || "ምንም መግለጫ አልተካተም።";
+  return container.textContent?.replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim() || "No description provided.";
 };
 
 const asList = (value) => {
@@ -30,6 +31,7 @@ const JobDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { t } = useLanguage();
   const { user, isAuthenticated } = useAuth();
   const storedUser = (() => {
     try {
@@ -148,11 +150,21 @@ const JobDetails = () => {
     ? `${salaryBase} (${salaryTypeLabel})`
     : salaryBase;
   const deadlineLabel = job?.deadline || job?.application_deadline || job?.deadlineDate;
-  const formattedDeadline = deadlineLabel
-    ? new Date(deadlineLabel).toString() !== "Invalid Date"
-      ? new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(new Date(deadlineLabel))
-      : deadlineLabel
-    : "Not specified";
+  const deadlineText = String(deadlineLabel || "");
+  const deadlineDateParts = deadlineText.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const deadlineDate = deadlineDateParts
+    ? new Date(Number(deadlineDateParts[1]), Number(deadlineDateParts[2]) - 1, Number(deadlineDateParts[3]))
+    : new Date(deadlineLabel);
+  const isValidDeadlineDate = !Number.isNaN(deadlineDate.getTime()) &&
+    (!deadlineDateParts ||
+      (deadlineDate.getFullYear() === Number(deadlineDateParts[1]) &&
+        deadlineDate.getMonth() === Number(deadlineDateParts[2]) - 1 &&
+        deadlineDate.getDate() === Number(deadlineDateParts[3])));
+  const formattedDeadline = !deadlineLabel
+    ? "Not specified"
+    : isValidDeadlineDate
+      ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(deadlineDate)
+      : deadlineText;
   const postedDate = job?.postedAt || job?.postedDate;
 
   if (loading) {
@@ -166,12 +178,12 @@ const JobDetails = () => {
   if (error || !job) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-12 text-center">
-        <p className="mb-4 text-[#B42318]">{error || "ስራው አልተገኘም።"}</p>
+        <p className="mb-4 text-[#B42318]">{error || t("Job not found.")}</p>
         <button
           onClick={() => navigate("/jobs")}
           className="inline-flex items-center gap-2 text-[#0871D1] hover:underline"
         >
-          <ArrowLeft size={16} /> ወደ Find Jobs ተመለስ
+          <ArrowLeft size={16} /> {t("Back to Find Jobs")}
         </button>
       </div>
     );

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '../hooks/useToast.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import { getPendingApplication } from '../utils/applicationFlow.js';
 
 const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.doc', '.txt', '.rtf', '.odt', '.png', '.jpg', '.jpeg', '.webp'];
@@ -70,8 +71,9 @@ const validateFile = (file) => {
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || import.meta.env.VITE_BACKEND_URL || '/api').replace(/\/$/, '');
 
-const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
+const CvUploadScreen = ({ user, onUploadSuccess }) => {
   const navigate = useNavigate();
+  const { refreshUser } = useAuth();
   const { showSuccess } = useToast();
   const pendingApplication = getPendingApplication();
   const hasPendingApplication = Boolean(pendingApplication?.jobId);
@@ -92,6 +94,10 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [validationNotice, setValidationNotice] = useState('');
   const [isInvalidFile, setIsInvalidFile] = useState(false);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   useEffect(() => {
     if (!validationNotice) return undefined;
@@ -197,6 +203,10 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
         console.warn('Unable to persist CV analysis for extraction review:', storageError);
       }
       if (onUploadSuccess) onUploadSuccess(analysisData);
+      const refreshedUser = await refreshUser();
+      if (!refreshedUser?.onboardingState?.cvCompleted) {
+        throw new Error('Your CV uploaded, but account status has not updated yet. Please refresh and try again.');
+      }
       const jobQuery = targetJobId ? `?jobId=${encodeURIComponent(targetJobId)}` : '';
       navigate(`/cv-extraction${jobQuery}`, { state: { analysis: analysisData }, replace: true });
       showSuccess('✓ CV uploaded and analyzed successfully! Review your details below.');
@@ -216,6 +226,8 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
 
     const validation = validateFile(selectedFile);
     if (!validation.isValid) {
+      setFile(null);
+      setIsInvalidFile(true);
       setValidationNotice(validation.error);
       scrollCvFeedback('error');
       return;
@@ -248,68 +260,13 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
           ? 'Please replace this invalid document before continuing.'
           : hasPendingApplication
             ? 'Upload your CV to continue with this application.'
-            : 'Please upload your CV first, or skip this step for now using the button below.'
+            : 'Please upload a supported CV file before continuing.'
       );
       scrollCvFeedback('error');
       return;
     }
 
     await runCVAnalysis(file);
-  };
-
-  const handleSkipAction = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) throw new Error('Please sign in again before continuing.');
-      const response = await fetch(`${API_BASE_URL}/seeker/onboarding-step`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ cv_skipped: true, cv_status: 'skipped', onboarding_step: 'personal_info', onboarding_step_completed: 'manual_profile' }),
-      });
-      const persisted = await response.json().catch(() => ({}));
-      if (!response.ok || !persisted.success || !persisted.onboardingState) {
-        throw new Error(persisted.message || 'Unable to save your onboarding progress. Please try again.');
-      }
-
-      const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
-      const updatedUser = {
-        ...currentUser,
-        onboardingCvUploaded: persisted.onboardingState.cvCompleted,
-        cvSkipped: persisted.onboardingState.cvSkipped,
-        cv_status: persisted.cv_status,
-        onboarding_step: persisted.onboardingState.step,
-        onboarding_step_completed: persisted.onboardingState.profileCompleted ? 'completed' : 'manual_profile',
-        onboardingState: persisted.onboardingState,
-      };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-      localStorage.setItem('activeSeekerProfile', JSON.stringify({
-        ...(JSON.parse(localStorage.getItem('activeSeekerProfile') || '{}')),
-        verified: false,
-        cvStatus: 'skipped',
-        cv_status: 'skipped',
-      }));
-      localStorage.setItem('cv_skipped', 'true');
-      localStorage.setItem('onboarding_step', persisted.onboardingState.step);
-      localStorage.removeItem('pending_cv_data');
-      localStorage.removeItem('candidateProfile');
-      localStorage.removeItem('cvUploaded');
-    } catch (err) {
-      setValidationNotice(err.message || 'Unable to save your onboarding progress. Please try again.');
-      scrollCvFeedback('error');
-      return;
-    }
-
-    if (onSkip) {
-      onSkip();
-    } else {
-      navigate('/seeker/personal-info', {
-        replace: true,
-        state: { onboarding: true, skippedCv: true, fromCvUpload: true },
-      });
-    }
   };
 
   return (
@@ -326,7 +283,7 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
         <p className="mx-auto mt-4 max-w-xl text-sm leading-7 text-slate-600 sm:text-base">
           {hasPendingApplication
             ? 'Upload your CV to continue. Our AI will analyze it and show how your experience matches this role.'
-            : 'Our AI analyzes your CV in seconds and helps match you with the most relevant job opportunities. If you do not have a CV ready yet, you can skip this step for now and continue to the next stage.'}
+            : 'Our AI analyzes your CV in seconds and helps match you with the most relevant job opportunities. Upload a supported CV to continue.'}
         </p>
 
         <input
@@ -334,6 +291,7 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
           type="file"
           accept=".pdf,.docx,.doc,.txt,.rtf,.odt,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,text/plain,text/rtf,application/rtf,application/vnd.oasis.opendocument.text,image/png,image/jpeg,image/webp"
           className="hidden"
+          style={{ display: 'none' }}
           onChange={(event) => handleFileSelect(event.target.files?.[0])}
         />
 
@@ -419,7 +377,7 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
         <div className="mt-8 space-y-4 border-t border-slate-100 pt-6">
           <button
             type="button"
-            disabled={isUploading || isInvalidFile}
+            disabled={isUploading || isInvalidFile || !file}
             onClick={handleContinue}
             className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 text-sm font-black text-white shadow-xl shadow-blue-500/25 transition-all hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
           >
@@ -436,18 +394,6 @@ const CvUploadScreen = ({ user, onUploadSuccess, onSkip }) => {
             )}
           </button>
 
-          {!hasPendingApplication && (
-            <div>
-              <button
-                type="button"
-                disabled={isUploading}
-                onClick={handleSkipAction}
-                className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-slate-50 px-6 py-2.5 text-xs font-bold text-slate-600 transition-all hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50 sm:text-sm"
-              >
-                Skip for now
-              </button>
-            </div>
-          )}
         </div>
         </section>
       </div>

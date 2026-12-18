@@ -4,7 +4,10 @@ import './login.css';
 import GoogleAuthButton from '../components/GoogleAuthButton';
 import API from '../services/api';
 import { useToast } from '../hooks/useToast.js';
+import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
 import { scrollToFeedback } from '../utils/scrollHelper.js';
+import { getUserDestination } from '../utils/authSession';
 import {
   Lock,
   ArrowRight, Eye, EyeOff
@@ -16,19 +19,25 @@ import loginImage from './images/images (1).jpg';
 const Login = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { t } = useLanguage();
   const { showSuccess, showError, showInfo } = useToast();
+  const { setSession } = useAuth();
   const [isSmartRedirect] = useState(() => location.state?.smartRedirect === true);
   const [highlightedPrefill, setHighlightedPrefill] = useState(() => ({
     email: Boolean(location.state?.smartRedirect && location.state?.prefillEmail),
     password: Boolean(location.state?.smartRedirect && location.state?.prefillPassword),
   }));
   const authError = new URLSearchParams(location.search).get('error');
-  const authErrorMessage = {
+  const authErrorMessages = {
     google_not_configured: 'Google sign-in is unavailable because the server OAuth setup is incomplete. The site administrator must configure the Google OAuth credentials and restart the backend. You can sign in with email in the meantime.',
     auth_failed: 'Google sign-in could not be completed. Please try again.',
     no_user_found: 'Google did not return an account. Please try another account.',
     server_error: 'We could not finish signing you in. Please try again.',
-  }[authError];
+    database_unavailable: 'The database is unavailable. Start MySQL or Docker Desktop and restart the backend, then try again.',
+  };
+  const authErrorMessage = authErrorMessages[authError]
+    ? t(authErrorMessages[authError])
+    : undefined;
   const [dismissedAuthError, setDismissedAuthError] = useState(null);
 
   useEffect(() => {
@@ -90,11 +99,11 @@ const Login = () => {
   const validateForm = () => {
     const nextErrors = {};
     const email = formData.emailOrPhone.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) nextErrors.emailOrPhone = 'Please provide a valid email address.';
-    if (typeof formData.password !== 'string' || formData.password.length < 6) nextErrors.password = 'Password is required and must be at least 6 characters.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) nextErrors.emailOrPhone = t('Please provide a valid email address.');
+    if (typeof formData.password !== 'string' || formData.password.length < 6) nextErrors.password = t('Password is required and must be at least 6 characters.');
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
-      showError('Please correct the highlighted fields.');
+      showError(t('Please correct the highlighted fields.'));
       scrollToFeedback('error');
     }
     return Object.keys(nextErrors).length === 0;
@@ -122,9 +131,25 @@ const Login = () => {
         validateStatus: () => true,
       });
       const { data } = res;
+      const isAdminLogin = ['admin', 'super_admin'].includes(String(data.user?.role || '').toLowerCase());
+
+      if (data.token && data.user) {
+        const authenticatedUser = {
+          ...data.user,
+          auth_provider: data.user.auth_provider || 'password',
+        };
+        setSession({ token: data.token, user: authenticatedUser });
+        navigate(isAdminLogin ? '/admin/dashboard' : getUserDestination(authenticatedUser), { replace: true });
+        return;
+      }
+
+      if (isAdminLogin) {
+        showError(t('Admin sign-in did not return a session token. Please check the backend service and try again.'));
+        return;
+      }
 
       if (data.code === 'ACCOUNT_NOT_FOUND') {
-        showInfo(data.message || 'No account is registered with this email yet. Please sign up first.');
+        showInfo(t(data.message || 'No account is registered with this email yet. Please sign up first.'));
         navigate('/register', {
           state: {
             prefillEmail: formData.emailOrPhone.trim().toLowerCase(),
@@ -145,16 +170,16 @@ const Login = () => {
           }
         });
         if (data.emailDelivered === false) {
-          showError(data.message || 'The verification email could not be sent. Please try again later.');
+          showError(t(data.message || 'The verification email could not be sent. Please try again later.'));
         }
         return;
       }
 
-      if (data.requires_otp || data.active_code || data.message?.toLowerCase().includes('login code was already sent')) {
+      if (data.requires_otp || data.requiresOtp || data.active_code || data.message?.toLowerCase().includes('login code was already sent')) {
         navigate('/verify-otp', {
           state: {
             email: data.email || formData.emailOrPhone.trim().toLowerCase(),
-            message: data.message || 'A login code was already sent to your email. Please enter it below to continue.',
+            message: t(data.message || 'A login code was already sent to your email. Please enter it below to continue.'),
             purpose: 'login',
             intent: location.state?.intent,
           }
@@ -163,30 +188,17 @@ const Login = () => {
       }
 
       if (res.status < 200 || res.status >= 300) {
-        showError(data.message || data.error || 'Unable to send login OTP.');
+        const fallbackMessage = res.status >= 500
+          ? 'Authentication server is unavailable. Please start the backend and try again.'
+          : 'Unable to sign in. Please try again.';
+        showError(t(data.message || data.error || fallbackMessage));
         return;
       }
-      if (data.requires_otp || data.success) {
-        navigate('/verify-otp', {
-          state: {
-            email: data.email || formData.emailOrPhone.trim().toLowerCase(),
-            message: `We sent a verification code to ${(data.email || formData.emailOrPhone).trim().toLowerCase()}.`,
-            purpose: 'login',
-            intent: location.state?.intent,
-          }
-        });
-        if (data.emailDelivered === false) {
-          showError(data.message || 'The verification email could not be sent. Please try again later.');
-        } else {
-          showSuccess('Verification code sent successfully.');
-        }
-        return;
-      }
-      showError(data.message || data.error || 'Unable to send login OTP.');
+      showError(t(data.message || data.error || 'Unable to sign in. Please try again.'));
     } catch (error) {
-      showError(error.response
+      showError(t(error.response
         ? error.response.data?.message || 'Unable to sign in. Please try again.'
-        : 'Unable to reach the authentication server. Check the backend service and VITE_API_URL configuration.');
+        : 'Unable to reach the authentication server. Check the backend service and VITE_API_URL configuration.'));
     } finally {
       setIsLoading(false);
     }
@@ -214,13 +226,13 @@ const Login = () => {
 
           <div className="mt-8 mb-6 sm:mt-10 sm:mb-8 z-10">
             <h1 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-extrabold text-white tracking-tight leading-snug mb-3">
-              Welcome Back <br />
+              {t('Welcome Back')} <br />
               <span className="text-white/80">
-                Log In to SmartRecruit
+                {t('Log In to SmartRecruit')}
               </span>
             </h1>
             <p className="text-slate-300 text-xs sm:text-sm lg:text-base leading-relaxed mb-6">
-              Access your personalized AI career dashboard, match scores, and hiring insights.
+              {t('Access your personalized AI career dashboard, match scores, and hiring insights.')}
             </p>
           </div>
           <img src={loginImage} alt="Colleagues meeting around a table" className="z-10 mt-6 min-h-[420px] w-full flex-1 rounded-xl object-cover object-center" />
@@ -231,7 +243,7 @@ const Login = () => {
 
           {/* Header Title */}
           <div className="mb-6 sm:mb-8">
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-tight">Log In to continue</h2>
+            <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-tight">{t('Log In to continue')}</h2>
           </div>
 
           {authErrorMessage && authError !== dismissedAuthError && (
@@ -246,7 +258,7 @@ const Login = () => {
               {/* EMAIL INPUT */}
               <div>
                 <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
-                  Email address
+                  {t('Email')}
                 </label>
                 <EmailInputWithDomains
                   name="emailOrPhone"
@@ -261,7 +273,7 @@ const Login = () => {
               <div>
                 <div className="mb-1.5">
                   <label className="block text-sm sm:text-base font-extrabold text-slate-700 mb-1.5">
-                    Password
+                    {t('Password')}
                   </label>
                 </div>
                 <div className="relative group flex items-center">
@@ -290,7 +302,7 @@ const Login = () => {
                     to="/forgot-password"
                     className="text-sm font-bold text-blue-600 hover:text-blue-800 hover:underline transition"
                   >
-                    Forgot password?
+                    {t('Forgot Password?')}
                   </Link>
                 </div>
               </div>
@@ -305,7 +317,7 @@ const Login = () => {
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                 ) : (
                   <>
-                    <span>Log In</span>
+                    <span>{t('Log In')}</span>
                     <ArrowRight className="w-5 h-5" />
                   </>
                 )}
@@ -320,14 +332,14 @@ const Login = () => {
               <div className="w-full border-t border-slate-200" />
             </div>
             <div className="flex flex-col gap-3">
-              <GoogleAuthButton label="Continue with Google" />
+              <GoogleAuthButton label={t('Continue with Google')} />
             </div>
           </div>
 
           <p className="mt-6 sm:mt-8 text-center text-sm sm:text-base font-semibold text-slate-600">
-            Don't have an account?{' '}
+            {t("Don't have an account?")}{' '}
             <Link to="/register" className="font-extrabold text-blue-600 hover:text-blue-800 hover:underline transition">
-              Create account
+              {t('Create account')}
             </Link>
           </p>
 

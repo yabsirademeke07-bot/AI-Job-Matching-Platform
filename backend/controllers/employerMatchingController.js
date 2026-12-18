@@ -1,6 +1,6 @@
 const db = require('../connection');
 const { createNotification } = require('../services/databaseNotificationService');
-const { DEFAULT_WEIGHTS, getCandidateData, calculateCandidateMatch, validateWeights, parseJson } = require('../services/employerMatchingService');
+const { DEFAULT_WEIGHTS, getCandidateData, calculateCandidateMatch, parseJson } = require('../services/employerMatchingService');
 const { notifyCandidateStatusUpdate } = require('../services/telegramNotifier');
 
 const employerId = (req) => Number(req.user?.id || req.user?.userId || req.user?.user_id || req.user?.sub);
@@ -20,7 +20,8 @@ async function getApplicationCandidates(jobId) {
             u.full_name, u.email, u.avatar_url,
             jsp.headline, jsp.experience_level, jsp.education_level, jsp.location AS profile_location,
             jsp.city, jsp.skills AS profile_skills, jsp.education AS profile_education,
-            jsp.preferred_work_mode, jsp.work_setup, jsp.parsed_json_payload,
+            jsp.preferred_work_mode, jsp.preferred_job_type, jsp.work_setup, jsp.job_type,
+            jsp.job_category, jsp.parsed_json_payload, jsp.parsed_cv_data, jsp.cv_embedding,
             c.file_url, c.file_name, c.ai_extracted_data,
             ca.extracted_skills, ca.extracted_experience, ca.extracted_education, ca.extracted_certifications
      FROM applications a
@@ -29,7 +30,7 @@ async function getApplicationCandidates(jobId) {
      LEFT JOIN cvs c ON c.id = a.cv_id
      LEFT JOIN cv_analysis ca ON ca.cv_id = c.id
      WHERE a.job_id = ?
-    ORDER BY a.ai_match_score DESC, a.applied_at DESC LIMIT 200`,
+    ORDER BY a.applied_at DESC`,
     [jobId]
   );
   return rows.map(getCandidateData);
@@ -44,49 +45,23 @@ async function getRecommendedCandidates(jobId) {
             u.full_name, u.email, u.avatar_url,
             jsp.headline, jsp.experience_level, jsp.education_level, jsp.location AS profile_location,
             jsp.city, jsp.skills AS profile_skills, jsp.education AS profile_education,
-            jsp.preferred_work_mode, jsp.work_setup, jsp.parsed_json_payload,
+            jsp.preferred_work_mode, jsp.preferred_job_type, jsp.work_setup, jsp.job_type,
+            jsp.job_category, jsp.parsed_json_payload, jsp.parsed_cv_data, jsp.cv_embedding,
             c.file_url, c.file_name, c.ai_extracted_data,
             ca.extracted_skills, ca.extracted_experience, ca.extracted_education, ca.extracted_certifications
      FROM users u
      JOIN job_seeker_profiles jsp ON jsp.user_id = u.id
      LEFT JOIN cvs c ON c.user_id = u.id AND c.is_primary = TRUE
      LEFT JOIN cv_analysis ca ON ca.cv_id = c.id
-     WHERE u.role = 'job_seeker' AND jsp.is_open_to_opportunities = TRUE
+     WHERE u.role IN ('job_seeker', 'seeker', 'jobseeker', 'user', 'employee')
+       AND jsp.is_open_to_opportunities = TRUE
+       AND jsp.cv_status = 'uploaded'
+       AND c.id IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = ? AND a.job_seeker_id = u.id)
-     ORDER BY jsp.profile_completion_percentage DESC, u.created_at DESC LIMIT 20`,
+     ORDER BY jsp.profile_completion_percentage DESC, u.created_at DESC`,
     [jobId]
   );
   return rows.map(getCandidateData);
-}
-
-function fallbackEvaluation(candidate) {
-  return {
-    compatibility_score: candidate.matchScore,
-    match_summary: candidate.matchSummary,
-    strengths: candidate.strengths,
-    missing_skills: candidate.missingSkills,
-  };
-}
-
-async function evaluateWithGemini(candidate, job) {
-  const { GoogleGenAI } = require('@google/genai');
-  const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const prompt = `Evaluate candidate fit for this job using only the supplied evidence. Do not infer missing facts. Return JSON with compatibility_score (integer 0-100), match_summary (1-2 concise sentences), strengths (exactly 3 short strings), and missing_skills (array of unmet requirements).\nJob: ${JSON.stringify({ title: job.title, description: String(job.description || '').slice(0, 4000), requiredSkills: parseJson(job.required_skills, job.required_skills), requiredEducation: job.education_qualification, experienceLevel: job.experience_level, location: job.location, workMode: job.work_mode })}\nCandidate evidence: ${JSON.stringify({ title: candidate.currentTitle, skills: candidate.profile.skills, experience: candidate.profile.experience, education: candidate.profile.education, educationLevel: candidate.profile.educationLevel, certifications: candidate.profile.certifications, experienceYears: candidate.experienceYears, deterministicBreakdown: { skills: candidate.skillsScore, experience: candidate.experienceScore, education: candidate.educationScore, location: candidate.locationScore } })}`;
-  const response = await client.models.generateContent({
-    model: process.env.GEMINI_MATCHING_MODEL || 'gemini-2.5-flash',
-    contents: prompt,
-    config: { temperature: 0, responseMimeType: 'application/json' },
-  });
-  const content = typeof response.text === 'function' ? response.text() : response.text;
-  const parsed = JSON.parse(String(content || '{}').replace(/^```(?:json)?\s*|\s*```$/g, ''));
-  const score = Number(parsed.compatibility_score);
-  if (!Number.isFinite(score)) throw new Error('Gemini response did not include a numeric compatibility score.');
-  return {
-    compatibility_score: Math.max(0, Math.min(100, Math.round(score))),
-    match_summary: String(parsed.match_summary || candidate.matchSummary).slice(0, 1000),
-    strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String).slice(0, 3) : candidate.strengths,
-    missing_skills: Array.isArray(parsed.missing_skills) ? parsed.missing_skills.map(String).slice(0, 20) : candidate.missingSkills,
-  };
 }
 
 exports.getJobs = async (req, res) => {
@@ -118,9 +93,16 @@ exports.getCandidates = async (req, res) => {
     if (!validId(jobId)) return res.status(400).json({ success: false, message: 'A valid job id is required.' });
     const job = await getOwnedJob(jobId, employerId(req));
     if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
-    const candidates = await getApplicationCandidates(jobId);
+    const allApplicants = (await getApplicationCandidates(jobId))
+      .map((candidate) => calculateCandidateMatch(candidate, job))
+      .sort((first, second) => second.matchScore - first.matchScore || Number(first.applicationId) - Number(second.applicationId));
+    const candidates = allApplicants.filter((candidate) => candidate.isRelevantDomain && candidate.matchScore >= 55);
     const recommendedCandidates = candidates.length < 3
-      ? (await getRecommendedCandidates(jobId)).map((candidate) => calculateCandidateMatch(candidate, job, DEFAULT_WEIGHTS))
+      ? (await getRecommendedCandidates(jobId))
+        .map((candidate) => calculateCandidateMatch(candidate, job))
+        .filter((candidate) => candidate.isRelevantDomain && candidate.matchScore >= 55)
+        .sort((first, second) => second.matchScore - first.matchScore || Number(first.id) - Number(second.id))
+        .slice(0, 20)
       : [];
     return res.json({ success: true, job: { id: job.id, title: job.title }, candidates, recommendedCandidates });
   } catch (error) {
@@ -131,48 +113,21 @@ exports.getCandidates = async (req, res) => {
 
 exports.runMatching = async (req, res) => {
   const jobId = Number(req.params.jobId);
-  let weights;
-  try { weights = validateWeights(req.body?.weights || DEFAULT_WEIGHTS); }
-  catch (error) { return res.status(400).json({ success: false, message: error.message }); }
   try {
     if (!validId(jobId)) return res.status(400).json({ success: false, message: 'A valid job id is required.' });
     const job = await getOwnedJob(jobId, employerId(req));
     if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
-    const candidates = (await getApplicationCandidates(jobId)).map((candidate) => calculateCandidateMatch(candidate, job, weights));
-    const topCandidates = [...candidates].sort((first, second) => second.matchScore - first.matchScore).slice(0, 5);
-    const evaluations = await Promise.all(topCandidates.map(async (candidate) => {
-      if (!process.env.GEMINI_API_KEY) return [candidate, fallbackEvaluation(candidate)];
-      try { return [candidate, await evaluateWithGemini(candidate, job)]; }
-      catch (error) {
-        console.warn(`Gemini matching evaluation failed for application ${candidate.applicationId}:`, error.message);
-        return [candidate, fallbackEvaluation(candidate)];
-      }
-    }));
-    const evaluationByApplication = new Map(evaluations.map(([candidate, evaluation]) => [candidate.applicationId, evaluation]));
-    for (const candidate of candidates) {
-      const evaluation = evaluationByApplication.get(candidate.applicationId) || fallbackEvaluation(candidate);
-      const finalScore = candidate.matchScore;
-      await db.execute(
-        `UPDATE applications SET ai_match_score = ?, skills_match_score = ?, experience_match_score = ?,
-           title_match_score = ?, education_match_score = ?, location_match_score = ?, work_mode_match_score = ?,
-           ai_match_summary = ?, ai_strengths = ?, ai_missing_skills = ?, evaluated_at = NOW()
-         WHERE id = ? AND job_id = ?`,
-        [finalScore, candidate.skillsScore, candidate.experienceScore, candidate.titleScore, candidate.educationScore,
-          candidate.locationScore, candidate.locationScore, evaluation.match_summary,
-          JSON.stringify(evaluation.strengths), JSON.stringify(evaluation.missing_skills), candidate.applicationId, jobId]
-      );
-      candidate.matchScore = finalScore;
-      candidate.ai_score = finalScore;
-      candidate.compatibility_score = finalScore;
-      candidate.matchSummary = evaluation.match_summary;
-      candidate.match_summary = evaluation.match_summary;
-      candidate.strengths = evaluation.strengths;
-      candidate.missingSkills = evaluation.missing_skills;
-      candidate.missing_skills = evaluation.missing_skills;
-      candidate.evaluatedAt = new Date().toISOString();
-    }
-    candidates.sort((first, second) => second.matchScore - first.matchScore);
-    return res.json({ success: true, count: candidates.length, weights, geminiEnabled: Boolean(process.env.GEMINI_API_KEY), candidates });
+    const allApplicants = (await getApplicationCandidates(jobId)).map((candidate) => calculateCandidateMatch(candidate, job));
+    const candidates = allApplicants
+      .filter((candidate) => candidate.isRelevantDomain && candidate.matchScore >= 55)
+      .sort((first, second) => second.matchScore - first.matchScore || Number(first.applicationId) - Number(second.applicationId));
+    return res.json({
+      success: true,
+      count: candidates.length,
+      totalApplicants: allApplicants.length,
+      weights: DEFAULT_WEIGHTS,
+      candidates,
+    });
   } catch (error) {
     console.error('Employer matching run error:', error);
     return res.status(500).json({ success: false, message: 'Failed to score candidates.' });
@@ -182,87 +137,24 @@ exports.runMatching = async (req, res) => {
 exports.rankCandidates = async (req, res) => {
   const jobId = Number(req.params.jobId);
   const topCount = Number(req.body?.topCount);
-  const minScore = Number(req.body?.minScore ?? 60);
+  const requestedMinScore = Number(req.body?.minScore ?? 55);
   if (!validId(jobId)) return res.status(400).json({ success: false, message: 'A valid job id is required.' });
   if (!Number.isInteger(topCount) || topCount < 1 || topCount > 200) {
     return res.status(400).json({ success: false, message: 'topCount must be a whole number from 1 to 200.' });
   }
-  if (!Number.isFinite(minScore) || minScore < 0 || minScore > 100) {
+  if (!Number.isFinite(requestedMinScore) || requestedMinScore < 0 || requestedMinScore > 100) {
     return res.status(400).json({ success: false, message: 'minScore must be a number from 0 to 100.' });
   }
+  const minScore = Math.max(55, requestedMinScore);
 
   try {
     const job = await getOwnedJob(jobId, employerId(req));
     if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
-    const weights = { ...DEFAULT_WEIGHTS };
     const scoredCandidates = (await getApplicationCandidates(jobId))
-      .map((candidate) => {
-        const match = calculateCandidateMatch(candidate, job, weights);
-        const score = Number((
-          match.skillsScore * 0.45
-          + match.experienceScore * 0.35
-          + match.educationScore * 0.20
-        ).toFixed(2));
-        return {
-          ...match,
-          matchScore: score,
-          ai_score: score,
-          compatibility_score: score,
-          matchSummary: [
-            `${match.matchedSkills.length} of ${match.matchedSkills.length + match.missingSkills.length} required skills align with the role.`,
-            `${match.experienceYears} years of experience and the candidate's education were compared with the job requirements.`,
-          ].join(' '),
-        };
-      })
+      .map((candidate) => calculateCandidateMatch(candidate, job))
       .sort((first, second) => second.matchScore - first.matchScore || Number(second.applicationId) - Number(first.applicationId));
-    const eligibleCandidates = scoredCandidates.filter((candidate) => candidate.matchScore >= minScore);
+    const eligibleCandidates = scoredCandidates.filter((candidate) => candidate.isRelevantDomain && candidate.matchScore >= minScore);
     const selectedCandidates = eligibleCandidates.slice(0, topCount);
-    const evaluations = await Promise.all(selectedCandidates.slice(0, 5).map(async (candidate) => {
-      if (!process.env.GEMINI_API_KEY) return [candidate, fallbackEvaluation(candidate), false];
-      try {
-        return [candidate, await evaluateWithGemini(candidate, job), true];
-      } catch (error) {
-        console.warn(`Gemini matching evaluation failed for application ${candidate.applicationId}:`, error.message);
-        return [candidate, fallbackEvaluation(candidate), false];
-      }
-    }));
-    const evaluationByApplication = new Map(
-      evaluations.map(([candidate, evaluation]) => [candidate.applicationId, evaluation]),
-    );
-
-    const connection = await db.getConnection();
-    try {
-      await connection.beginTransaction();
-      for (const candidate of scoredCandidates) {
-        const evaluation = evaluationByApplication.get(candidate.applicationId) || fallbackEvaluation(candidate);
-        const summary = String(evaluation.match_summary || candidate.matchSummary).slice(0, 1000);
-        const strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths : candidate.strengths;
-        const missingSkills = Array.isArray(evaluation.missing_skills) ? evaluation.missing_skills : candidate.missingSkills;
-        await connection.execute(
-          `UPDATE applications SET ai_match_score = ?, skills_match_score = ?, experience_match_score = ?,
-             title_match_score = ?, education_match_score = ?, location_match_score = ?, work_mode_match_score = ?,
-             ai_match_summary = ?, ai_strengths = ?, ai_missing_skills = ?, evaluated_at = NOW()
-           WHERE id = ? AND job_id = ?`,
-          [candidate.matchScore, candidate.skillsScore, candidate.experienceScore, candidate.titleScore,
-            candidate.educationScore, candidate.locationScore, candidate.locationScore, summary, JSON.stringify(strengths),
-            JSON.stringify(missingSkills), candidate.applicationId, jobId],
-        );
-        candidate.matchSummary = summary;
-        candidate.strengths = strengths;
-        candidate.missingSkills = missingSkills;
-        candidate.evaluatedAt = new Date().toISOString();
-      }
-      await connection.commit();
-    } catch (error) {
-      try {
-        await connection.rollback();
-      } catch (rollbackError) {
-        console.error('Employer AI candidate ranking rollback error:', rollbackError);
-      }
-      throw error;
-    } finally {
-      connection.release();
-    }
 
     return res.json({
       success: true,
@@ -271,8 +163,6 @@ exports.rankCandidates = async (req, res) => {
       minScore,
       totalApplicants: scoredCandidates.length,
       eligibleCount: eligibleCandidates.length,
-      geminiEnabled: Boolean(process.env.GEMINI_API_KEY),
-      aiEvaluatedCount: evaluations.filter(([, , aiGenerated]) => aiGenerated).length,
       candidates: selectedCandidates,
     });
   } catch (error) {

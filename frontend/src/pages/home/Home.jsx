@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -8,6 +8,7 @@ import bestImg from '../images/best.jpg';
 import liyuImg from '../images/liyu.jpg';
 import HowItWorksCards from '../../components/HowItWorksCards';
 import { searchJobs } from '../../services/jobService';
+import { useLanguage } from '../../context/LanguageContext';
 
 const HERO_SLIDES = [
   { id: 1, image: betterHeroImg, alt: 'Ethiopian tech professionals with heritage architecture and mountain landscape' },
@@ -39,6 +40,8 @@ const trustPoints = [
 
 export default function Home() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
+  const headlineLines = useMemo(() => HERO_HEADLINE_LINES.map((line) => t(line)), [t]);
   const [searchTitle, setSearchTitle] = useState('');
   const [searchError, setSearchError] = useState('');
   const [jobs, setJobs] = useState([]);
@@ -47,7 +50,7 @@ export default function Home() {
   const [jobsError, setJobsError] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
-  const [typedHeadline, setTypedHeadline] = useState(() => HERO_HEADLINE_LINES.map(() => ''));
+  const [typedHeadline, setTypedHeadline] = useState(() => headlineLines.map(() => ''));
   const [headlineCursorLine, setHeadlineCursorLine] = useState(0);
 
   useEffect(() => {
@@ -78,15 +81,16 @@ export default function Home() {
     let timeoutId;
     let cancelled = false;
 
+    setTypedHeadline(headlineLines.map(() => ''));
     const typeLine = (lineIndex, characterIndex = 0) => {
       if (cancelled) return;
       setHeadlineCursorLine(lineIndex);
 
-      if (characterIndex === HERO_HEADLINE_LINES[lineIndex].length) {
-        if (lineIndex < HERO_HEADLINE_LINES.length - 1) {
+      if (characterIndex === headlineLines[lineIndex].length) {
+        if (lineIndex < headlineLines.length - 1) {
           typeLine(lineIndex + 1);
         } else {
-          timeoutId = window.setTimeout(() => deleteLine(HERO_HEADLINE_LINES.length - 1, characterIndex), 5000);
+          timeoutId = window.setTimeout(() => deleteLine(headlineLines.length - 1, characterIndex), 5000);
         }
         return;
       }
@@ -94,7 +98,7 @@ export default function Home() {
       timeoutId = window.setTimeout(() => {
         if (cancelled) return;
         setTypedHeadline((current) => current.map((line, index) => (
-          index === lineIndex ? HERO_HEADLINE_LINES[lineIndex].slice(0, characterIndex + 1) : line
+          index === lineIndex ? headlineLines[lineIndex].slice(0, characterIndex + 1) : line
         )));
         setHeadlineCursorLine(lineIndex);
         typeLine(lineIndex, characterIndex + 1);
@@ -107,7 +111,7 @@ export default function Home() {
 
       if (characterIndex === 0) {
         if (lineIndex > 0) {
-          deleteLine(lineIndex - 1, HERO_HEADLINE_LINES[lineIndex - 1].length);
+          deleteLine(lineIndex - 1, headlineLines[lineIndex - 1].length);
         } else {
           setHeadlineCursorLine(0);
           timeoutId = window.setTimeout(() => typeLine(0), 600);
@@ -118,7 +122,7 @@ export default function Home() {
       timeoutId = window.setTimeout(() => {
         if (cancelled) return;
         setTypedHeadline((current) => current.map((line, index) => (
-          index === lineIndex ? HERO_HEADLINE_LINES[lineIndex].slice(0, characterIndex - 1) : line
+          index === lineIndex ? headlineLines[lineIndex].slice(0, characterIndex - 1) : line
         )));
         setHeadlineCursorLine(lineIndex);
         deleteLine(lineIndex, characterIndex - 1);
@@ -130,18 +134,18 @@ export default function Home() {
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, []);
+  }, [headlineLines]);
 
   const handleExploreSearch = (e) => {
     e.preventDefault();
     const query = searchTitle.trim();
 
     if (!query) {
-      setSearchError('Please enter a job title or skill to search.');
+      setSearchError(t('Please enter a job title or skill to search.'));
       return;
     }
     if (jobsLoading || jobsError) {
-      setSearchError(jobsError || 'Jobs are still loading. Please try again.');
+      setSearchError(t(jobsError || 'Jobs are still loading. Please try again.'));
       return;
     }
 
@@ -177,7 +181,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-white text-slate-800 font-sans">
-      <section className="group relative flex min-h-[95vh] w-full flex-col justify-center overflow-hidden bg-gradient-to-br from-[#071d30] via-slate-950 to-[#0c2940] pb-24 sm:pb-32" aria-label="AI job matching hero">
+      <section className="group relative flex min-h-[580px] max-h-[780px] w-full flex-col justify-center overflow-hidden bg-slate-950 lg:h-[88vh] lg:min-h-[580px]" aria-label="AI job matching hero">
         {HERO_SLIDES.map(({ image, alt }, index) => (
           <img
             key={image}
@@ -186,26 +190,28 @@ export default function Home() {
             loading={index === 0 ? 'eager' : 'lazy'}
             fetchPriority={index === 0 ? 'high' : 'low'}
             aria-hidden={index !== currentImageIndex}
-            className={`hero-background-breathe absolute inset-0 h-full w-full object-cover object-center saturate-[1.15] contrast-[1.08] brightness-[1.02] transition-opacity duration-1000 ease-in-out ${index === currentImageIndex ? 'opacity-100' : 'opacity-0'}`}
+            className={`absolute inset-0 h-full w-full object-cover object-center saturate-[1.05] contrast-[1.03] transition-opacity duration-1000 ease-in-out ${index === currentImageIndex ? 'opacity-100' : 'opacity-0'}`}
           />
         ))}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-full bg-gradient-to-r from-slate-950/60 via-slate-900/25 to-transparent md:w-[65%]" />
-        <div className="relative z-10 mx-auto flex min-h-[95vh] w-full max-w-[1600px] items-center justify-start px-5 pl-20 text-left sm:px-8 sm:pl-32 md:pl-40 lg:px-16 lg:pl-48">
-          <div className="animate-continuous-float relative w-full max-w-sm lg:max-w-[390px]">
-            <h1 aria-label={HERO_HEADLINE_LINES.join(' ')} className="overflow-visible whitespace-normal text-left text-2xl font-bold not-italic leading-[1.15] tracking-tight sm:text-3xl lg:text-[2.35rem] xl:text-[2.6rem]">
-              {HERO_HEADLINE_LINES.map((line, index) => (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-[70%] bg-gradient-to-r from-slate-950/75 via-slate-950/35 to-transparent sm:w-[60%] lg:w-1/2" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[110px] bg-gradient-to-b from-slate-950/65 via-slate-950/20 to-transparent" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950/25 via-transparent to-transparent" />
+        <div className="relative z-10 mx-auto flex min-h-[580px] w-full max-w-[1600px] items-center justify-start px-5 text-left sm:px-8 lg:h-full lg:min-h-0 lg:px-16">
+          <div className="relative w-full max-w-md lg:max-w-[440px]">
+            <h1 aria-label={headlineLines.join(' ')} className="overflow-visible whitespace-normal text-left text-2xl font-bold not-italic leading-[1.15] tracking-tight drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)] sm:text-3xl lg:text-[2.35rem] xl:text-[2.6rem]">
+              {headlineLines.map((line, index) => (
                 <span
                   key={line}
                   aria-hidden="true"
-                  className={`block min-h-[1.15em] overflow-visible whitespace-normal sm:whitespace-nowrap ${index === 0 ? 'text-white drop-shadow-sm' : 'bg-gradient-to-r from-sky-300 via-cyan-200 to-teal-200 bg-clip-text text-transparent'}`}
+                  className={`block min-h-[1.15em] overflow-visible whitespace-normal sm:whitespace-nowrap ${index === 0 ? 'text-white' : 'bg-gradient-to-r from-sky-300 via-cyan-200 to-sky-100 bg-clip-text text-transparent'}`}
                 >
                   {typedHeadline[index]}
                   {headlineCursorLine === index && <span className="hero-typewriter-cursor text-cyan-200" aria-hidden="true">|</span>}
                 </span>
               ))}
             </h1>
-            <p className="mt-3 max-w-sm text-base font-normal leading-relaxed text-slate-100/95 drop-shadow-md sm:text-lg lg:max-w-[390px]">
-              {HERO_SUBTITLE}
+            <p className="mt-3 max-w-md text-base font-normal leading-relaxed text-white/95 drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)] sm:text-lg lg:max-w-[440px]">
+              {t(HERO_SUBTITLE)}
             </p>
           </div>
         </div>
@@ -213,7 +219,7 @@ export default function Home() {
           type="button"
           onClick={() => setCurrentImageIndex((currentImageIndex - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}
           aria-label="Previous hero image"
-          className="absolute left-3 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/75 text-slate-800 opacity-100 shadow-lg backdrop-blur-sm transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:left-6 sm:opacity-0 sm:group-hover:opacity-100"
+          className="absolute left-3 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white opacity-100 shadow-lg backdrop-blur-md transition hover:bg-white/25 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:left-6 sm:opacity-0 sm:group-hover:opacity-100"
         >
           <ChevronLeft className="h-6 w-6" />
         </button>
@@ -221,7 +227,7 @@ export default function Home() {
           type="button"
           onClick={() => setCurrentImageIndex((currentImageIndex + 1) % HERO_SLIDES.length)}
           aria-label="Next hero image"
-          className="absolute right-3 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/75 text-slate-800 opacity-100 shadow-lg backdrop-blur-sm transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:right-6 sm:opacity-0 sm:group-hover:opacity-100"
+          className="absolute right-3 top-1/2 z-20 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white opacity-100 shadow-lg backdrop-blur-md transition hover:bg-white/25 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-6 sm:opacity-0 sm:group-hover:opacity-100"
         >
           <ChevronRight className="h-6 w-6" />
         </button>
@@ -233,7 +239,7 @@ export default function Home() {
               onClick={() => setCurrentImageIndex(index)}
               aria-label={`Show hero image ${index + 1}`}
               aria-current={index === currentImageIndex ? 'true' : undefined}
-              className={`h-2.5 rounded-full transition-all duration-300 ${index === currentImageIndex ? 'w-7 bg-white' : 'w-2.5 bg-white/60 hover:bg-white/90'}`}
+              className={`h-2.5 rounded-full border border-white/25 backdrop-blur-md transition-all duration-300 ${index === currentImageIndex ? 'w-7 bg-white/70' : 'w-2.5 bg-white/15 hover:bg-white/25'}`}
             />
           ))}
         </div>
@@ -242,13 +248,13 @@ export default function Home() {
         <div className="mx-auto w-full max-w-[1550px] px-4 sm:px-6 lg:px-12 xl:px-16">
           <div className="mx-auto max-w-3xl text-center">
             <div className="mb-2 inline-flex items-center justify-center rounded-full border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-bold  tracking-widest text-blue-600 shadow-sm">
-              How It Works
+              {t('How It Works')}
             </div>
             <h2 className="mb-3 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">
-              A clearer path from profile to opportunity
+              {t('A clearer path from profile to opportunity')}
             </h2>
             <p className="mx-auto mb-10 max-w-2xl text-sm leading-relaxed text-slate-600 sm:mb-12 sm:text-base">
-              One focused workflow for people looking for their next role and teams ready to hire.
+              {t('One focused workflow for people looking for their next role and teams ready to hire.')}
             </p>
           </div>
 
@@ -259,18 +265,18 @@ export default function Home() {
       <section id="ai-matching" className="scroll-mt-20 w-full bg-white py-24 sm:py-32">
         <div className="mx-auto w-full max-w-[1550px] px-6 sm:px-10 lg:px-14">
           <div className="mx-auto max-w-3xl text-center">
-            <p className="mb-2 text-xs font-extrabold tracking-wider text-emerald-600">AI Job Matching</p>
-            <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">The right signal, at the right moment</h2>
+            <p className="mb-2 text-xs font-extrabold tracking-wider text-emerald-600">{t('AI Job Matching')}</p>
+            <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">{t('The right signal, at the right moment')}</h2>
             <p className="mx-auto mb-16 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              Go beyond keyword searches. Our platform brings candidate strengths and job requirements into one useful view.
+              {t('Go beyond keyword searches. Our platform brings candidate strengths and job requirements into one useful view.')}
             </p>
           </div>
 
           <div className="mx-auto grid max-w-[1550px] grid-cols-1 gap-8 px-0 md:grid-cols-2 lg:grid-cols-3">
             {aiFeatures.map(([title, text]) => (
               <article key={title} className="group rounded-[24px] border border-slate-200/80 bg-slate-50/80 p-8 transition-all duration-300 hover:bg-slate-50">
-                <h3 className="mb-2 text-xl font-bold text-slate-900">{title}</h3>
-                <p className="text-sm leading-relaxed text-slate-600 sm:text-base">{text}</p>
+                <h3 className="mb-2 text-xl font-bold text-slate-900">{t(title)}</h3>
+                <p className="text-sm leading-relaxed text-slate-600 sm:text-base">{t(text)}</p>
               </article>
             ))}
           </div>
@@ -280,39 +286,39 @@ export default function Home() {
       <section id="explore-jobs" className="scroll-mt-20 w-full border-b border-slate-200/80 bg-slate-50 py-16 sm:py-24">
         <div className="mx-auto w-full max-w-[1550px] px-6 sm:px-10 lg:px-14">
           <div className="mx-auto max-w-3xl text-center">
-            <p className="mb-2 text-xs font-bold tracking-widest text-blue-600">Explore Jobs</p>
-            <h2 className="mb-3 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">Opportunities worth opening</h2>
-            <p className="mx-auto mb-10 max-w-2xl text-sm leading-relaxed text-slate-600 sm:mb-12 sm:text-base">Search the details that shape your next move, then open the roles that feel like a real fit.</p>
+            <p className="mb-2 text-xs font-bold tracking-widest text-blue-600">{t('Explore Jobs')}</p>
+            <h2 className="mb-3 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">{t('Opportunities worth opening')}</h2>
+            <p className="mx-auto mb-10 max-w-2xl text-sm leading-relaxed text-slate-600 sm:mb-12 sm:text-base">{t('Search the details that shape your next move, then open the roles that feel like a real fit.')}</p>
           </div>
 
           <form onSubmit={handleExploreSearch} className="mx-auto mb-16 mt-10 flex max-w-5xl flex-col items-stretch gap-3 rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-xl sm:rounded-full sm:p-3 md:flex-row md:items-center">
             <div className="flex min-w-0 w-full flex-1 flex-col">
               <label className="block w-full rounded-xl px-3 py-2.5 sm:rounded-full">
-              <span className="sr-only">Search jobs</span>
-              <input value={searchTitle} onChange={(e) => { setSearchTitle(e.target.value); if (searchError) setSearchError(''); }} placeholder="Search job title, skill, or keyword..." className={`min-w-0 w-full bg-transparent text-sm font-semibold text-slate-900 outline-none placeholder:text-slate-400 ${searchError ? 'rounded-md ring-1 ring-red-400' : ''}`} />
+              <span className="sr-only">{t('Search jobs')}</span>
+              <input value={searchTitle} onChange={(e) => { setSearchTitle(e.target.value); if (searchError) setSearchError(''); }} placeholder={t('Search job title, skill, or keyword...')} className={`min-w-0 w-full bg-transparent text-sm font-semibold text-slate-900 outline-none placeholder:text-slate-400 ${searchError ? 'rounded-md ring-1 ring-red-400' : ''}`} />
               </label>
               {searchError && <p className="px-3 text-sm font-medium text-red-500">{searchError}</p>}
             </div>
             <button type="submit" className="flex w-full shrink-0 items-center justify-center rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-blue-900/15 transition hover:bg-indigo-700 sm:w-auto sm:rounded-full">
-              Search Jobs
+              {t('Search Jobs')}
             </button>
           </form>
 
-          {activeQuery && <div id="explore-job-results" className="mb-8 flex flex-col items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 text-sm shadow-sm sm:flex-row sm:items-center"><p className="font-bold text-slate-700">Showing results for: <span className="text-slate-900">'{activeQuery}'</span> ({visibleJobs.length} {visibleJobs.length === 1 ? 'job' : 'jobs'} found)</p><button type="button" onClick={clearExploreSearch} className="font-extrabold text-[var(--brand-deep)] underline-offset-4 hover:underline">Clear Search</button></div>}
+          {activeQuery && <div id="explore-job-results" className="mb-8 flex flex-col items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 text-sm shadow-sm sm:flex-row sm:items-center"><p className="font-bold text-slate-700">{t("Showing results for: '{query}' ({count} {label} found)", { query: activeQuery, count: visibleJobs.length, label: t(visibleJobs.length === 1 ? 'job' : 'jobs') })}</p><button type="button" onClick={clearExploreSearch} className="font-extrabold text-[var(--brand-deep)] underline-offset-4 hover:underline">{t('Clear Search')}</button></div>}
 
           {jobsLoading ? (
-            <p role="status" className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">Loading current job opportunities...</p>
+            <p role="status" className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">{t('Loading current job opportunities...')}</p>
           ) : jobsError ? (
             <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-10 text-center text-sm font-semibold text-rose-700">{jobsError}</p>
           ) : activeQuery && visibleJobs.length === 0 ? (
             <div id="explore-job-results" className="rounded-[26px] border border-slate-200/90 bg-white p-10 text-center shadow-[0_16px_36px_-10px_rgba(0,0,0,0.12),0_6px_16px_-4px_rgba(0,0,0,0.06)] sm:p-14">
-              <h3 className="text-2xl font-black text-slate-900">No jobs found matching '{activeQuery}'.</h3>
-              <button type="button" onClick={() => navigate('/jobs')} className="mt-6 rounded-full bg-blue-600 px-6 py-3 text-sm font-extrabold text-white transition hover:bg-indigo-700">View All Jobs</button>
+              <h3 className="text-2xl font-black text-slate-900">{t("No jobs found matching '{query}'.", { query: activeQuery })}</h3>
+              <button type="button" onClick={() => navigate('/jobs')} className="mt-6 rounded-full bg-blue-600 px-6 py-3 text-sm font-extrabold text-white transition hover:bg-indigo-700">{t('View All Jobs')}</button>
             </div>
           ) : visibleJobs.length === 0 ? (
             <div className="rounded-[26px] border border-dashed border-slate-300 bg-white p-10 text-center">
-              <h3 className="text-xl font-black text-slate-900">No job opportunities are available right now.</h3>
-              <p className="mt-2 text-sm text-slate-500">Check back later for newly posted jobs.</p>
+              <h3 className="text-xl font-black text-slate-900">{t('No job opportunities are available right now.')}</h3>
+              <p className="mt-2 text-sm text-slate-500">{t('Check back later for newly posted jobs.')}</p>
             </div>
           ) : <div id="explore-job-results" className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
             {visibleJobs.map((job, index) => (
@@ -328,7 +334,7 @@ export default function Home() {
                     {job.salary && <span className="font-bold text-slate-700">{job.salary}</span>}
                   </div>
                 </div>
-                <Link to={`/jobs/${job.id}`} state={{ job }} className="mt-8 inline-flex w-full items-center justify-center border-t border-slate-100 pt-5 text-sm font-extrabold text-[var(--brand-deep)] transition hover:text-slate-900">View Details</Link>
+                <Link to={`/jobs/${job.id}`} state={{ job }} className="mt-8 inline-flex w-full items-center justify-center border-t border-slate-100 pt-5 text-sm font-extrabold text-[var(--brand-deep)] transition hover:text-slate-900">{t('View Details')}</Link>
               </article>
             ))}
           </div>}
@@ -338,17 +344,17 @@ export default function Home() {
       <section id="for-job-seekers" className="scroll-mt-20 w-full border-b border-slate-200/80 bg-slate-50 py-24 sm:py-32">
         <div className="mx-auto grid w-full max-w-[1550px] grid-cols-1 items-center gap-12 px-6 sm:px-10 lg:grid-cols-12 lg:gap-16 lg:px-14">
           <div className="lg:col-span-5">
-            <p className="mb-2 text-xs font-extrabold tracking-wider text-blue-600">For Job Seekers</p>
-            <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">Make your next application count</h2>
-            <p className="mb-8 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">Build a stronger profile, understand your fit, and keep every application moving forward from one unified workspace.</p>
-            <Link to="/find-jobs" className="inline-flex w-full items-center justify-center rounded-2xl bg-blue-600 px-8 py-3.5 font-bold text-white shadow-md transition-all duration-300 hover:bg-blue-700 hover:shadow-blue-500/25 sm:w-auto">Find Jobs</Link>
+            <p className="mb-2 text-xs font-extrabold tracking-wider text-blue-600">{t('For Job Seekers')}</p>
+            <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">{t('Make your next application count')}</h2>
+            <p className="mb-8 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">{t('Build a stronger profile, understand your fit, and keep every application moving forward from one unified workspace.')}</p>
+            <Link to="/find-jobs" className="inline-flex w-full items-center justify-center rounded-2xl bg-blue-600 px-8 py-3.5 font-bold text-white shadow-md transition-all duration-300 hover:bg-blue-700 hover:shadow-blue-500/25 sm:w-auto">{t('Find Jobs')}</Link>
           </div>
           <div className="relative lg:col-span-7">
             <div className="space-y-4">
               {seekerBenefits.map(([title, description]) => (
                 <div key={title} className="relative rounded-2xl border border-slate-200/80 bg-white/90 p-6 transition-all duration-300 hover:border-blue-500/40 hover:bg-white hover:shadow-md sm:p-7">
-                  <h3 className="mb-1 text-lg font-bold text-slate-900">{title}</h3>
-                  <p className="text-sm leading-6 text-slate-600">{description}</p>
+                  <h3 className="mb-1 text-lg font-bold text-slate-900">{t(title)}</h3>
+                  <p className="text-sm leading-6 text-slate-600">{t(description)}</p>
                 </div>
               ))}
             </div>
@@ -359,17 +365,17 @@ export default function Home() {
       <section id="why-choose-us" className="scroll-mt-20 w-full bg-slate-50 py-24 sm:py-32">
         <div className="mx-auto grid w-full max-w-[1550px] grid-cols-1 items-center gap-12 px-6 sm:px-10 lg:grid-cols-12 lg:gap-16 lg:px-14">
           <div className="lg:col-span-5">
-            <p className="mb-2 text-xs font-extrabold tracking-wider text-blue-600">Why Choose Our Platform</p>
-            <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">Less noise. Better next steps.</h2>
-            <p className="mb-8 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">A professional hiring experience built around clarity, relevance, and trust for both sides of the market.</p>
-            <Link to="/register" className="inline-flex w-full items-center justify-center rounded-2xl bg-blue-600 px-8 py-3.5 font-bold text-white shadow-md transition-all duration-300 hover:bg-blue-700 sm:w-auto">Experience the Difference</Link>
+            <p className="mb-2 text-xs font-extrabold tracking-wider text-blue-600">{t('Why Choose Our Platform')}</p>
+            <h2 className="mb-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl md:text-3xl lg:text-4xl xl:text-[40px]">{t('Less noise. Better next steps.')}</h2>
+            <p className="mb-8 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">{t('A professional hiring experience built around clarity, relevance, and trust for both sides of the market.')}</p>
+            <Link to="/register" className="inline-flex w-full items-center justify-center rounded-2xl bg-blue-600 px-8 py-3.5 font-bold text-white shadow-md transition-all duration-300 hover:bg-blue-700 sm:w-auto">{t('Experience the Difference')}</Link>
           </div>
           <div className="relative lg:col-span-7">
             <div className="space-y-4">
               {trustPoints.map(([title, text]) => (
                 <div key={title} className="relative rounded-2xl border border-slate-200/80 bg-white/90 p-6 transition-all duration-300 hover:border-blue-500/40 hover:bg-white hover:shadow-md sm:p-7">
-                  <h3 className="mb-1 text-lg font-bold text-slate-900">{title}</h3>
-                  <p className="text-sm leading-6 text-slate-600">{text}</p>
+                  <h3 className="mb-1 text-lg font-bold text-slate-900">{t(title)}</h3>
+                  <p className="text-sm leading-6 text-slate-600">{t(text)}</p>
                 </div>
               ))}
             </div>

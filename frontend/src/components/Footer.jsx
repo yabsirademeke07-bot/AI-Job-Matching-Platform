@@ -1,8 +1,11 @@
 import { Link } from 'react-router-dom';
 import { Mail, Phone, MapPin, Send } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import logoImage from '../pages/images/logo1.png';
 
 function Footer() {
+  const { t } = useLanguage();
+
   return (
     <footer className="mt-auto w-full border-t border-blue-900/60 bg-gradient-to-br from-[#071b2b] via-[#0b3554] to-[#02070c] text-sm text-slate-300">
       <div className="max-w-7xl mx-auto px-6 py-12 md:py-16">
@@ -47,35 +50,35 @@ function Footer() {
 
           {/* Quick Links */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold  tracking-wider text-blue-300">Quick Links</h4>
+            <h4 className="text-xs font-bold  tracking-wider text-blue-300">{t('Quick Links')}</h4>
             <ul className="space-y-2.5 text-xs md:text-sm">
               <li>
-                <Link to="/" className="transition hover:text-blue-200">Home</Link>
+                <Link to="/" className="transition hover:text-blue-200">{t('Home')}</Link>
               </li>
               <li>
-                <Link to="/explore-jobs" className="transition hover:text-blue-200">Explore Jobs</Link>
+                <Link to="/explore-jobs" className="transition hover:text-blue-200">{t('Explore Jobs')}</Link>
               </li>
               <li>
-                <Link to="/how-it-works" className="transition hover:text-blue-200">How It Works</Link>
+                <Link to="/how-it-works" className="transition hover:text-blue-200">{t('How It Works')}</Link>
               </li>
               <li>
-                <Link to="/about" className="transition hover:text-blue-200">About Us</Link>
+                <Link to="/about" className="transition hover:text-blue-200">{t('About Us')}</Link>
               </li>
               <li>
-                <Link to="/contact" className="transition hover:text-blue-200">Contact</Link>
+                <Link to="/contact" className="transition hover:text-blue-200">{t('Contact')}</Link>
               </li>
               <li>
-                <Link to="/login" state={{ allowLogin: true }} className="transition hover:text-blue-200">Log In</Link>
+                <Link to="/login" state={{ allowLogin: true }} className="transition hover:text-blue-200">{t('Log In')}</Link>
               </li>
               <li>
-                <Link to="/register" className="transition hover:text-blue-200">Sign Up</Link>
+                <Link to="/register" className="transition hover:text-blue-200">{t('Sign Up')}</Link>
               </li>
             </ul>
           </div>
 
           {/* Contact Info */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold  tracking-wider text-blue-300">Get in Touch</h4>
+            <h4 className="text-xs font-bold  tracking-wider text-blue-300">{t('Get in Touch')}</h4>
             <ul className="space-y-2.5 text-xs">
               <li className="flex items-center gap-2.5">
                 <MapPin className="h-4 w-4 shrink-0 text-blue-300" />
@@ -100,10 +103,10 @@ function Footer() {
 
         {/* Bottom Bar */}
         <div className="flex flex-col items-center justify-between gap-4 pt-8 text-xs text-slate-400 sm:flex-row">
-          <p>© {new Date().getFullYear()} EthioSolve AI. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} EthioSolve AI. {t('All rights reserved.')}</p>
           <div className="flex items-center gap-6">
-            <Link to="#" className="transition hover:text-blue-200">Privacy Policy</Link>
-            <Link to="#" className="transition hover:text-blue-200">Terms of Service</Link>
+            <Link to="#" className="transition hover:text-blue-200">{t('Privacy Policy')}</Link>
+            <Link to="#" className="transition hover:text-blue-200">{t('Terms of Service')}</Link>
           </div>
         </div>
 

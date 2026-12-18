@@ -6,6 +6,7 @@ const JSZip = require('jszip');
 const { DOMParser } = require('@xmldom/xmldom');
 const WordExtractor = require('word-extractor');
 const parseRTF = require('rtf-parser');
+const { calculateUnifiedMatch } = require('./unifiedMatchingService');
 
 const CV_FIELDS = ['fullName', 'email', 'phone', 'headline', 'skills', 'experience', 'education', 'certifications', 'languages'];
 const INVALID_MARKERS = ['invoice', 'electric bill', 'utility bill', 'receipt', 'bank statement', 'purchase order', 'table of contents'];
@@ -355,6 +356,57 @@ function cleanAnalysis(value) {
     yearsOfExperience,
     analysis.professional_title || analysis.headline,
   );
+  const technicalSkills = [...new Set([
+    ...(skillGroups.technical || []),
+    ...(skillGroups.tools || []),
+    ...(Array.isArray(analysis.technical_skills) ? analysis.technical_skills : []),
+    ...skills.filter((item) => item.skill_category !== 'soft').map((item) => item.skill_name),
+  ].map((item) => String(item || '').trim()).filter(Boolean))];
+  const softSkills = [...new Set([
+    ...(skillGroups.soft || []),
+    ...(Array.isArray(analysis.soft_skills) ? analysis.soft_skills : []),
+    ...skills.filter((item) => item.skill_category === 'soft').map((item) => item.skill_name),
+  ].map((item) => String(item || '').trim()).filter(Boolean))];
+  const jobTitles = [...new Set([
+    ...(Array.isArray(analysis.job_titles) ? analysis.job_titles : []),
+    analysis.professional_title || analysis.headline,
+    ...experience.map((item) => item.job_title),
+  ].map((item) => String(item || '').trim()).filter(Boolean))];
+  const educationField = String(
+    analysis.education_field
+      || education.find((item) => item.field_of_study)?.field_of_study
+      || '',
+  ).trim();
+  const sectorText = [
+    analysis.sector,
+    ...jobTitles,
+    educationField,
+    ...technicalSkills,
+  ].join(' ').toLowerCase();
+  const inferredSector = /\b(agriculture|horticulture|agronomy|agronomist|farming|crop production)\b/.test(sectorText)
+    ? 'Agriculture & Horticulture'
+    : /\b(accounting|accountant|finance|banking|auditing|bookkeeping)\b/.test(sectorText)
+      ? 'Accounting & Finance'
+      : /\b(marketing|advertising|public relations|brand management)\b/.test(sectorText)
+        ? 'Marketing'
+        : /\b(healthcare|nursing|nurse|medical|pharmacy|public health)\b/.test(sectorText)
+          ? 'Healthcare'
+          : /\b(education|teacher|teaching|lecturer|professor)\b/.test(sectorText)
+            ? 'Education'
+            : /\b(engineering|engineer|construction|architecture)\b/.test(sectorText)
+              ? 'Engineering'
+              : /\b(human resources|recruitment|talent acquisition)\b/.test(sectorText)
+                ? 'Human Resources'
+                : /\b(software|developer|programming|computer science|technology|information technology|data science|cybersecurity)\b/.test(sectorText)
+                  ? 'Technology & Software'
+                  : String(analysis.sector || '').trim();
+  const summary = String(analysis.extractedSummary || analysis.summary || [
+    inferredSector && `Field: ${inferredSector}`,
+    jobTitles.length && `Roles: ${jobTitles.join(', ')}`,
+    technicalSkills.length && `Technical skills: ${technicalSkills.join(', ')}`,
+    `Experience: ${yearsOfExperience} years`,
+    educationField && `Education: ${educationField}`,
+  ].filter(Boolean).join('. ')).trim();
   return {
     is_cv: analysis.is_cv === true,
     full_name: name.fullName,
@@ -368,14 +420,22 @@ function cleanAnalysis(value) {
     location: String(analysis.location || '').trim(),
     skills,
     skillGroups: { technical: skills.filter((item) => item.skill_category === 'technical').map((item) => item.skill_name), tools: skills.filter((item) => item.skill_category === 'tools').map((item) => item.skill_name), soft: skills.filter((item) => item.skill_category === 'soft').map((item) => item.skill_name) },
+    sector: inferredSector,
+    job_titles: jobTitles,
+    technical_skills: technicalSkills,
+    soft_skills: softSkills,
     experience,
     yearsOfExperience,
+    experience_years: yearsOfExperience,
     experience_level: experienceLevel,
     education,
+    education_level: analysis.education_level || analysis.educationLevel || '',
+    education_field: educationField,
     certifications: Array.isArray(analysis.certifications) ? analysis.certifications : [],
     languages: Array.isArray(analysis.languages) ? analysis.languages : [],
     recommendations: Array.isArray(analysis.recommendations) ? analysis.recommendations : [],
-    extractedSummary: String(analysis.extractedSummary || analysis.summary || '').trim(),
+    summary,
+    extractedSummary: summary,
     rawText: String(analysis.rawText || '').trim(),
   };
 }
@@ -456,238 +516,51 @@ function flattenSkills(value) {
   return Object.values(value).flatMap(flattenSkills);
 }
 
-function toSkillNames(skills) {
-  return new Set(flattenSkills(skills).map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill.skill_name || skill.name)).filter(Boolean));
-}
-
 function parseJobSkills(value) {
   if (Array.isArray(value) || (value && typeof value === 'object')) return flattenSkills(value);
   if (!value) return [];
   try { return flattenSkills(JSON.parse(value)); } catch { return String(value).split(','); }
 }
 
-function scoreEducationMatcher(candidateEducation, requiredEducation) {
-  if (!requiredEducation || String(requiredEducation).toLowerCase() === 'any') return 1;
-  const required = String(requiredEducation).toLowerCase();
-  const candidateText = normalizeMatchText(candidateEducation || '');
-  const rank = { 'high-school': 1, secondary: 1, 'associate': 2, 'diploma': 2, 'certificate': 2, 'bachelor': 3, 'degree': 3, 'master': 4, 'postgraduate': 4, 'phd': 5 };
-  const requiredRank = rank[required] || Object.keys(rank).find((level) => required.includes(level)) ? rank[Object.keys(rank).find((level) => required.includes(level))] : 0;
-  if (!requiredRank) return candidateText.includes(required) ? 1 : 0.2;
-  const bestCandidateRank = Object.keys(rank).reduce((best, level) => candidateText.includes(level) && rank[level] > best ? rank[level] : best, 0);
-  return requiredRank <= bestCandidateRank ? 1 : Math.max(0.2, 1 - (requiredRank - bestCandidateRank) * 0.25);
-}
-
-function scoreExperienceMatcher(candidateYears, jobExperience, minimumExperience) {
-  const candidateText = normalizeMatchText(candidateYears || '');
-  const jobText = normalizeMatchText(jobExperience || '');
-  if (minimumExperience !== null && minimumExperience !== undefined) {
-    const candidateValue = Number((candidateText.match(/(\d+(?:\.\d+)?)/) || [])[0] || 0);
-    const requiredValue = Number(minimumExperience);
-    if (requiredValue <= 0) return 1;
-    if (candidateValue) return candidateValue >= requiredValue ? 1 : Math.max(0.2, candidateValue / requiredValue);
-    return candidateText.includes('senior') || candidateText.includes('expert') ? 0.9 : 0.7;
-  }
-  if (!jobText || jobText === 'all' || jobText.includes('any')) return 1;
-  const candidateValue = Number((candidateText.match(/(\d+(?:\.\d+)?)/) || [])[0] || 0);
-  const requiredValue = Number((jobText.match(/(\d+(?:\.\d+)?)/) || [])[0] || 0);
-  if (!requiredValue) return 1;
-  if (candidateValue) return candidateValue >= requiredValue ? 1 : Math.max(0.2, candidateValue / Math.max(requiredValue, 1));
-  return candidateText.includes('senior') || candidateText.includes('expert') ? 0.9 : 0.7;
-}
-
-function scoreLocationCompatibility(candidateLocation, jobLocation) {
-  if (!candidateLocation && !jobLocation) return 1;
-  const candidateText = normalizeMatchText(candidateLocation || '');
-  const jobText = normalizeMatchText(jobLocation || '');
-  if (!candidateText || !jobText) return 0.7;
-  if (jobText.includes('remote') || jobText.includes('international')) return candidateText.includes('remote') || candidateText.includes('ethiopia') || candidateText.includes('addis') ? 1 : 0.75;
-  if (candidateText.includes(jobText) || jobText.includes(candidateText)) return 1;
-  const cityMatch = ['addis ababa', 'addis', 'hawassa', 'bahir dar', 'dire dawa', 'adama', 'mekelle', 'bishoftu'].some((city) => candidateText.includes(city) && jobText.includes(city));
-  return cityMatch ? 1 : 0.5;
-}
-
-function scoreWorkModeCompatibility(candidateSetup, jobWorkMode) {
-  if (!candidateSetup || !jobWorkMode) return 1;
-  const candidate = normalizeMatchText(candidateSetup);
-  const job = normalizeMatchText(jobWorkMode);
-  if (job.includes('remote') && (candidate.includes('remote') || candidate.includes('hybrid'))) return 1;
-  if (job.includes('hybrid') && (candidate.includes('hybrid') || candidate.includes('remote') || candidate.includes('any'))) return 0.95;
-  if (job.includes('on-site') && candidate.includes('on-site')) return 1;
-  if (candidate.includes('any') || candidate.includes('flexible')) return 0.85;
-  return 0.7;
-}
-
-function buildJobMatchBreakdown(profile, job) {
-  const candidateSkillNames = toSkillNames(profile?.skills || []);
-  const requiredSkills = parseJobSkills(job.required_skills || job.requiredSkills || job.tags || []).map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)).filter(Boolean);
-  const uniqueRequiredSkills = [...new Set(requiredSkills)];
-  const matchedSkills = uniqueRequiredSkills.filter((skill) => candidateSkillNames.has(skill));
-  const skillScore = uniqueRequiredSkills.length ? matchedSkills.length / uniqueRequiredSkills.length : 0.5;
-
-  const jobTitle = normalizeMatchText(job.title || '');
-  const profileTitle = normalizeMatchText(profile?.headline || profile?.preferredJob || profile?.professional_title || '');
-  const titleTokens = new Set(jobTitle.split(' ').filter((token) => token.length > 2));
-  const candidateTokens = new Set(profileTitle.split(' ').filter((token) => token.length > 2));
-  const titleScore = titleTokens.size ? [...titleTokens].filter((token) => candidateTokens.has(token)).length / titleTokens.size : 0.5;
-
-  const educationScore = scoreEducationMatcher(profile?.educationLevel || profile?.education || '', job.education_qualification || job.required_education || job.education || 'any');
-  const experienceScore = scoreExperienceMatcher(
-    profile?.experienceLevel || profile?.experience || '',
-    job.experienceLevel || job.experience_level || '',
-  );
-  const locationScore = scoreLocationCompatibility(profile?.location || profile?.city || '', job.location || job.locationValue || '');
-  const workModeScore = scoreWorkModeCompatibility(profile?.preferredWorkSetup || profile?.workSetup || '', job.workplace || job.work_mode || '');
-
-  const weightedScore = skillScore * 0.46 + titleScore * 0.18 + educationScore * 0.14 + experienceScore * 0.12 + locationScore * 0.06 + workModeScore * 0.04;
-  const score = Math.max(20, Math.min(98, Math.round(weightedScore * 100)));
-
-  return {
-    score,
-    reason: matchedSkills.length ? `${matchedSkills.slice(0, 3).join(', ')} align with this opening.` : 'Strong role fit based on your profile and experience.',
-    breakdown: {
-      skills: Math.round(skillScore * 100),
-      title: Math.round(titleScore * 100),
-      education: Math.round(educationScore * 100),
-      experience: Math.round(experienceScore * 100),
-      location: Math.round(locationScore * 100),
-      workplace: Math.round(workModeScore * 100),
-    },
-    matchedSkills,
-  };
-}
-
 function calculateJobMatches(candidate, activeJobs = []) {
   return activeJobs.map((job) => {
-    const requiredSkills = [...new Set([
-      ...parseJobSkills(job.required_skills),
-      ...parseJobSkills(job.additional_required_skills),
-    ].map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill.skill_name || skill.name)).filter(Boolean))];
-    const atsMatch = calculateAtsMatch(candidate, { ...job, required_skills: requiredSkills });
-
+    const match = calculateUnifiedMatch(candidate, job);
     return {
       ...job,
-      required_skills: requiredSkills,
-      matched_skills: atsMatch.matchedSkills,
-      missing_skills: atsMatch.missingSkills,
-      match_breakdown: atsMatch.breakdown,
-      match_score: atsMatch.score,
+      required_skills: [...new Set([
+        ...parseJobSkills(job.required_skills),
+        ...parseJobSkills(job.additional_required_skills),
+      ])],
+      matched_skills: match.matchedSkills,
+      missing_skills: match.missingSkills,
+      match_breakdown: match.breakdown,
+      match_score: match.matchScore,
+      matchScore: match.matchScore,
+      matchTier: match.matchTier,
+      isRelevantDomain: match.isRelevantDomain,
+      matchSummary: match.matchSummary,
     };
-  }).sort((left, right) => {
-    const scoreDifference = (right.match_score ?? -1) - (left.match_score ?? -1);
-    return scoreDifference || Number(left.id || 0) - Number(right.id || 0);
-  });
+  }).sort((left, right) => (
+    (right.match_score ?? -1) - (left.match_score ?? -1)
+      || Number(left.id || 0) - Number(right.id || 0)
+  ));
 }
 
 function calculateAtsMatch(candidateProfile = {}, targetJob = {}) {
-  const jobSkills = [...new Set([
-    ...parseJobSkills(targetJob.required_skills || ''),
-    ...parseJobSkills(targetJob.additional_required_skills || []),
-  ].map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)).filter(Boolean))];
-  const candidateSkills = [...toSkillNames(candidateProfile.skills)];
-  const isSkillMatch = (jobSkill) => candidateSkills.some((candidateSkill) => (
-    candidateSkill.includes(jobSkill) || jobSkill.includes(candidateSkill)
-  ));
-  const matchedSkills = jobSkills.filter(isSkillMatch);
-  const missingSkills = jobSkills.filter((skill) => !isSkillMatch(skill));
-  const skillScore = jobSkills.length ? (matchedSkills.length / jobSkills.length) * 50 : 35;
-
-  const candidateLevel = normalizeExperienceLevel(
-    candidateProfile.experience_level || candidateProfile.experienceLevel,
-    Number(candidateProfile.yearsOfExperience ?? candidateProfile.years_of_experience) || 0,
-  );
-  const jobLevel = normalizeExperienceLevel(targetJob.experience_level || targetJob.experienceLevel, 0);
-  const yearsOfExperience = Number(candidateProfile.yearsOfExperience ?? candidateProfile.years_of_experience);
-  const minimumExperience = Number(targetJob.min_experience) || 1;
-  let experienceScore = 20;
-  if (candidateLevel === jobLevel) experienceScore = 30;
-  else if (Number.isFinite(yearsOfExperience) && yearsOfExperience >= minimumExperience) experienceScore = 25;
-
-  const educationText = flattenSkills(candidateProfile.education)
-    .map((item) => typeof item === 'string' ? item : [item?.degree, item?.school_name, item?.institution, item?.field_of_study].filter(Boolean).join(' '))
-    .join(' ')
-    .toLowerCase();
-  const educationScore = /\bdegree\b|\bbachelor/.test(educationText) ? 20 : 15;
-  const score = Math.min(Math.round(skillScore + experienceScore + educationScore), 98);
-
+  const match = calculateUnifiedMatch(candidateProfile, targetJob);
   return {
-    score,
-    matchedSkills,
-    missingSkills,
-    breakdown: {
-      skills: jobSkills.length ? Math.round((matchedSkills.length / jobSkills.length) * 100) : 70,
-      experience: Math.round((experienceScore / 30) * 100),
-      education: Math.round((educationScore / 20) * 100),
-    },
+    score: match.matchScore,
+    matchTier: match.matchTier,
+    isRelevantDomain: match.isRelevantDomain,
+    matchedSkills: match.matchedSkills,
+    missingSkills: match.missingSkills,
+    breakdown: match.breakdown,
+    matchSummary: match.matchSummary,
   };
 }
 
-async function calculateAtsMatchWithGemini(candidateProfile, targetJob, resumeText) {
-  const fallback = calculateAtsMatch(candidateProfile, targetJob);
-  if (!process.env.GEMINI_API_KEY || !String(resumeText || '').trim()) return fallback;
-
-  const requiredSkills = [...new Set([
-    ...parseJobSkills(targetJob.required_skills || ''),
-    ...parseJobSkills(targetJob.additional_required_skills || []),
-  ].map((skill) => normalizeSkill(typeof skill === 'string' ? skill : skill?.skill_name || skill?.name)).filter(Boolean))];
-  if (!requiredSkills.length) return fallback;
-
-  try {
-    const { GoogleGenAI } = require('@google/genai');
-    const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const prompt = `Compare this resume to the job requirements using only evidence in the resume. Match synonymous skills only when the resume provides clear evidence. Return JSON only: {"matchedSkills":["exact requirement names from the supplied list"],"missingSkills":["exact requirement names from the supplied list"]}. Every supplied requirement must appear exactly once, in either matchedSkills or missingSkills; do not add requirements.\nRequirements: ${JSON.stringify(requiredSkills)}\nResume text: ${String(resumeText).slice(0, 24000)}`;
-    const response = await client.models.generateContent({
-      model: process.env.GEMINI_MATCHING_MODEL || 'gemini-2.5-flash',
-      contents: prompt,
-      config: { temperature: 0, responseMimeType: 'application/json' },
-    });
-    const responseText = typeof response.text === 'function' ? response.text() : response.text;
-    const parsed = JSON.parse(String(responseText || '{}').replace(/^```(?:json)?\s*|\s*```$/g, ''));
-    if (!Array.isArray(parsed.matchedSkills) || !Array.isArray(parsed.missingSkills)) {
-      throw new Error('Gemini ATS response must include matchedSkills and missingSkills arrays.');
-    }
-
-    const normalizedRequirements = new Map(requiredSkills.map((skill) => [normalizeSkill(skill), skill]));
-    const matchedSkills = [...new Set(parsed.matchedSkills
-      .map((skill) => normalizedRequirements.get(normalizeSkill(skill)))
-      .filter(Boolean))];
-    const matchedKeys = new Set(matchedSkills.map(normalizeSkill));
-    const missingSkills = requiredSkills.filter((skill) => !matchedKeys.has(normalizeSkill(skill)));
-    const skillCoverage = requiredSkills.length
-      ? matchedSkills.length / requiredSkills.length
-      : fallback.breakdown.skills / 100;
-    const score = Math.min(
-      98,
-      Math.round(skillCoverage * 50
-        + (fallback.breakdown.experience / 100) * 30
-        + (fallback.breakdown.education / 100) * 20),
-    );
-
-    return {
-      ...fallback,
-      score,
-      matchedSkills,
-      missingSkills,
-      breakdown: {
-        ...fallback.breakdown,
-        skills: Math.round(skillCoverage * 100),
-      },
-      provider: 'gemini',
-    };
-  } catch (error) {
-    console.error('Gemini ATS comparison failed; using evidence-based score:', error.message);
-    return { ...fallback, provider: 'evidence-based-fallback' };
-  }
-}
-
 function buildPrompt(text) {
-  return `You are a conservative CV extraction engine. Return ONLY valid JSON matching this schema. Never invent data. Never use "Not specified" or "Unknown"; use null or []. A city/country is never a person's name. Choose fullName from an explicit name heading or corroborate it with the email prefix; reject headings such as Addis Ababa, Ethiopia, Resume, or Curriculum Vitae. Normalize every skill to lowercase and put it in technical, tools, or soft. Keep real company and institution names only; for missing values use null. Estimate yearsOfExperience only when supported by dates or explicit duration; use null when unknown. Set experienceLevel to entry-level, mid-level, senior-level, or executive only when supported by the CV.\nSchema: {"is_cv":true,"fullName":"string","email":"string","phone":"string","location":"string","headline":"string","yearsOfExperience":"number|null","experienceLevel":"entry-level|mid-level|senior-level|executive|null","education":[{"degree":"string|null","institution":"string|null","graduationYear":"string|null","gpa":"string|null"}],"experience":[{"role":"string|null","company":"string|null","duration":"string|null","responsibilities":["string"]}],"skills":{"technical":["string"],"tools":["string"],"soft":["string"]},"extractedSummary":"string"}.\nDOCUMENT:\n${text.slice(0, 50000)}`;
-}
-
-async function analyzeWithOpenAI(text) {
-  const response = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: process.env.OPENAI_CV_MODEL || 'gpt-4o-mini', temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: 'Return conservative resume JSON only.' }, { role: 'user', content: buildPrompt(text) }] }) });
-  if (!response.ok) throw new Error(`OpenAI returned HTTP ${response.status}`);
-  const payload = await response.json();
-  return cleanAnalysis(JSON.parse(payload.choices?.[0]?.message?.content || '{}'));
+  return `You are a conservative CV extraction engine. Return ONLY valid JSON matching this schema. Never invent data. Never use "Not specified" or "Unknown"; use null or []. A city/country is never a person's name. Choose fullName from an explicit name heading or corroborate it with the email prefix; reject headings such as Addis Ababa, Ethiopia, Resume, or Curriculum Vitae. Normalize every skill to lowercase and put it in technical, tools, or soft. Keep real company and institution names only; for missing values use null. Estimate yearsOfExperience only when supported by dates or explicit duration; use null when unknown. Set experienceLevel to entry-level, mid-level, senior-level, or executive only when supported by the CV. Set sector to the best-supported primary industry. Include job_titles evidenced by work history/headline, separate technical_skills from soft_skills, and give education_level as high_school, certificate, diploma, bachelor, master, phd, or null plus education_field when explicit.\nSchema: {"is_cv":true,"fullName":"string","email":"string","phone":"string","location":"string","headline":"string","sector":"string|null","job_titles":["string"],"technical_skills":["string"],"soft_skills":["string"],"yearsOfExperience":"number|null","experienceLevel":"entry-level|mid-level|senior-level|executive|null","education_level":"high_school|certificate|diploma|bachelor|master|phd|null","education_field":"string|null","education":[{"degree":"string|null","institution":"string|null","graduationYear":"string|null","gpa":"string|null","field_of_study":"string|null"}],"experience":[{"role":"string|null","company":"string|null","duration":"string|null","responsibilities":["string"]}],"skills":{"technical":["string"],"tools":["string"],"soft":["string"]},"extractedSummary":"string"}.\nDOCUMENT:\n${text.slice(0, 50000)}`;
 }
 
 async function analyzeWithGemini(text) {
@@ -751,6 +624,17 @@ function mergeGroundedAnalysis(local, aiAnalysis, source) {
 
   return cleanAnalysis({
     ...aiAnalysis,
+    sector: isGroundedInText(aiAnalysis.sector, source) ? aiAnalysis.sector : local.sector || '',
+    job_titles: Array.isArray(aiAnalysis.job_titles)
+      ? aiAnalysis.job_titles.filter((title) => isGroundedInText(title, source))
+      : [],
+    technical_skills: Array.isArray(aiAnalysis.technical_skills)
+      ? aiAnalysis.technical_skills.filter((skill) => isGroundedInText(skill, source))
+      : [],
+    soft_skills: Array.isArray(aiAnalysis.soft_skills)
+      ? aiAnalysis.soft_skills.filter((skill) => isGroundedInText(skill, source))
+      : [],
+    education_field: isGroundedInText(aiAnalysis.education_field, source) ? aiAnalysis.education_field : '',
     fullName: local.fullName || groundedName,
     full_name: local.fullName || groundedName,
     email: local.email || '',
@@ -758,6 +642,10 @@ function mergeGroundedAnalysis(local, aiAnalysis, source) {
     location: local.location || groundedLocation,
     headline: groundedHeadline,
     professional_title: groundedHeadline,
+    education_level: isGroundedInText(aiAnalysis.education_level, source)
+      ? aiAnalysis.education_level : local.education_level || '',
+    experience_level: isGroundedInText(aiAnalysis.experienceLevel || aiAnalysis.experience_level, source)
+      ? aiAnalysis.experienceLevel || aiAnalysis.experience_level : local.experience_level || '',
     skills,
     education,
     experience,
@@ -772,28 +660,25 @@ function mergeGroundedAnalysis(local, aiAnalysis, source) {
 
 async function classifyAndExtract(text) {
   const local = localParse(text);
-  const providers = [];
-  if (process.env.OPENAI_API_KEY) providers.push(['openai', analyzeWithOpenAI]);
-  if (process.env.GEMINI_API_KEY) providers.push(['gemini', analyzeWithGemini]);
-  for (const [provider, analyzer] of providers) {
+  if (process.env.GEMINI_API_KEY) {
     try {
       let timeout;
       const analysis = await Promise.race([
-        analyzer(text),
+        analyzeWithGemini(text),
         new Promise((_, reject) => {
-          timeout = setTimeout(() => reject(new Error(`${provider} CV analysis timed out`)), AI_ANALYSIS_TIMEOUT_MS);
+          timeout = setTimeout(() => reject(new Error('Gemini CV analysis timed out')), AI_ANALYSIS_TIMEOUT_MS);
         }),
       ]).finally(() => clearTimeout(timeout));
       return {
         ...mergeGroundedAnalysis(local, analysis, text),
-        ai_provider: provider,
+        ai_provider: 'gemini',
         is_fallback: false,
       };
     } catch (error) {
-      console.error(`${provider} CV analysis failed; trying fallback:`, error.message);
+      console.warn('Gemini CV extraction failed; using deterministic local extraction:', error.message);
     }
   }
   return { ...local, ai_provider: 'fallback_parser', is_fallback: true };
 }
 
-module.exports = { extractText, classifyAndExtract, calculateScores, calculateJobMatches, calculateAtsMatch, calculateAtsMatchWithGemini, validateCvContent, CV_CONTENT_ERROR, localParse };
+module.exports = { extractText, classifyAndExtract, calculateScores, calculateJobMatches, calculateAtsMatch, validateCvContent, CV_CONTENT_ERROR, localParse };

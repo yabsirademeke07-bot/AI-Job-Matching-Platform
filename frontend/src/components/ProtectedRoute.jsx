@@ -13,6 +13,14 @@ const isDashboardPath = (pathname) => [
   '/employer/dashboard/overview',
 ].includes(pathname);
 
+const employerOnboardingPaths = [
+  '/employer-info',
+  '/employee-info',
+  '/employee-profile-completion',
+  '/employer/onboarding',
+  '/onboarding/employer',
+];
+
 const CheckingAccount = () => (
   <div className="flex min-h-[50vh] items-center justify-center text-sm font-medium text-slate-600">
     Checking your account…
@@ -33,6 +41,8 @@ const ProtectedRoute = ({
   const userRole = resolveUserRole(user);
   const onboardingState = user?.onboardingState;
   const hasOnboardingState = Boolean(onboardingState);
+  const isRoleSelectionRoute = allowUnassigned
+    && ['/role-selection', '/select-role'].includes(location.pathname);
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname === '/admin-dashboard';
   const dashboardPath = isDashboardPath(location.pathname);
 
@@ -72,7 +82,13 @@ const ProtectedRoute = ({
 
   if (userRole === 'admin' || userRole === 'super_admin') {
     if (!isAdminRoute) return <Navigate to="/admin/dashboard" replace />;
-  } else if (isAdminRoute) {
+    if (allowedRoles.length > 0 && !allowedRoles.some((role) => normalizeRole(role) === userRole)) {
+      return <Navigate to={unauthorizedPath} replace />;
+    }
+    return children;
+  }
+
+  if (isAdminRoute) {
     return <Navigate to="/" replace />;
   }
 
@@ -84,8 +100,14 @@ const ProtectedRoute = ({
     return <Navigate to="/select-role" state={{ from: location }} replace />;
   }
 
-  if (location.pathname === '/select-role' && onboardingState.roleSelected) {
+  if (location.pathname === '/select-role' && onboardingState.roleSelected && !isRoleSelectionRoute) {
     return <Navigate to={onboardingState.route || onboardingState.dashboardRoute} replace />;
+  }
+
+  const isSeekerRole = ['job_seeker', 'seeker', 'jobseeker', 'user', 'employee'].includes(userRole);
+  const isCvUploadPath = ['/seeker/cv-upload', '/cv-upload', '/upload-cv', '/onboarding/seeker'].includes(location.pathname);
+  if (isSeekerRole && !onboardingState.cvCompleted && !isCvUploadPath && !isRoleSelectionRoute) {
+    return <Navigate to="/seeker/cv-upload" state={{ from: location }} replace />;
   }
 
   if (dashboardPath && !onboardingState.isComplete) {
@@ -98,6 +120,14 @@ const ProtectedRoute = ({
       console.warn(`Access denied for role "${userRole}" on ${location.pathname}.`);
       return <Navigate to={unauthorizedPath} replace />;
     }
+  }
+
+  if (
+    ['employer', 'company', 'recruiter'].includes(userRole)
+    && employerOnboardingPaths.includes(location.pathname)
+    && onboardingState.isComplete
+  ) {
+    return <Navigate to="/employer/dashboard" replace />;
   }
 
   return children;

@@ -1,7 +1,7 @@
 CREATE DATABASE IF NOT EXISTS job_matching;
 USE job_matching;
 
--- MySQL Strict Mode ገደቦችን ለማስወገድ
+-- Remove MySQL strict mode restrictions.
 SET SQL_MODE = '';
 
 -- ============================================================================
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS users (
     last_active_role ENUM('seeker', 'employer', 'admin') DEFAULT 'seeker',
     onboarding_completed BOOLEAN DEFAULT FALSE,
     cv_url VARCHAR(255) DEFAULT NULL,
-    cv_status ENUM('uploaded', 'skipped', 'none') NOT NULL DEFAULT 'none',
+    cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none',
     is_profile_complete BOOLEAN DEFAULT FALSE,
     onboarding_step_completed ENUM('cv_upload', 'manual_profile', 'completed') NOT NULL DEFAULT 'cv_upload',
     profile_picture_url VARCHAR(255),
@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS job_seeker_profiles (
     work_setup VARCHAR(30),
     raw_cv_text LONGTEXT,
     parsed_json_payload JSON,
+    parsed_cv_data JSON NULL,
+    cv_embedding LONGTEXT NULL,
+    cv_parsed_at DATETIME NULL,
     preferred_job_type ENUM('full-time', 'part-time', 'freelance', 'contractual', 'contract', 'volunteer', 'intern (paid)', 'intern (unpaid)', 'internship', 'others') DEFAULT 'full-time',
     preferred_work_mode ENUM('on-site', 'remote', 'hybrid', 'any', 'others') DEFAULT 'hybrid',
     salary_expectation_min INT,
@@ -88,10 +91,9 @@ CREATE TABLE IF NOT EXISTS job_seeker_profiles (
     profile_completion_percentage INT DEFAULT 0,
     profile_completed BOOLEAN DEFAULT FALSE,
     cv_url VARCHAR(255) DEFAULT NULL,
-    cv_status ENUM('uploaded', 'skipped', 'none') NOT NULL DEFAULT 'none',
+    cv_status ENUM('uploaded', 'none') NOT NULL DEFAULT 'none',
     is_profile_complete BOOLEAN DEFAULT FALSE,
     onboarding_step_completed ENUM('cv_upload', 'manual_profile', 'completed') NOT NULL DEFAULT 'cv_upload',
-    cv_skipped BOOLEAN DEFAULT FALSE,
     onboarding_step VARCHAR(40) DEFAULT 'cv_upload',
     is_open_to_opportunities BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -197,7 +199,10 @@ CREATE TABLE IF NOT EXISTS company_profiles (
     employee_count INT,
     founded_year YEAR,
     is_verified BOOLEAN DEFAULT FALSE,
-    verification_status ENUM('pending', 'verified', 'rejected') DEFAULT 'pending',
+    verification_status ENUM('pending', 'verified', 'rejected', 'auto_verified', 'tin_checked', 'flagged') DEFAULT 'pending',
+    verification_source VARCHAR(40) DEFAULT NULL,
+    verification_notes TEXT DEFAULT NULL,
+    ocr_result JSON DEFAULT NULL,
     verified_at TIMESTAMP NULL DEFAULT NULL,
     verification_document_url VARCHAR(255) DEFAULT NULL,
     verification_requested_at TIMESTAMP NULL DEFAULT NULL,
@@ -311,6 +316,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     is_salary_negotiable BOOLEAN DEFAULT TRUE,
     vacancies INT NOT NULL DEFAULT 1,
     required_skills TEXT,
+    parsed_job_data JSON NULL,
+    job_embedding LONGTEXT NULL,
+    job_parsed_at DATETIME NULL,
     education_qualification VARCHAR(100) NOT NULL DEFAULT 'Bachelor''s Degree',
     benefits TEXT NULL,
     deadline DATE NULL,
@@ -320,6 +328,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     featured_until DATETIME NULL,
     status ENUM('draft', 'pending', 'published', 'active', 'paused', 'closed', 'expired') NOT NULL DEFAULT 'draft',
     approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    moderation_status ENUM('pending', 'auto_approved', 'flagged', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    moderation_reason TEXT NULL,
+    moderation_checked_at DATETIME NULL,
     is_approved BOOLEAN NOT NULL DEFAULT FALSE,
     approved_by INT NULL,
     approved_at TIMESTAMP NULL DEFAULT NULL,

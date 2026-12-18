@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { setPendingApplication } from "../utils/applicationFlow";
 import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../context/LanguageContext";
 import api from "../services/api";
 
 const INITIAL_JOB_LIMIT = 2;
@@ -65,7 +66,7 @@ const getDeadlineTimestamp = (value) => {
 };
 
 // =========================================================================
-// 1. ALL AFRIWORK CONSTANTS & FULL DATASETS (53ቱ ሙሉ ዘርፎች)
+// 1. All platform constants and datasets.
 // =========================================================================
 export const SECTORS = [
   "Select sector",
@@ -254,11 +255,12 @@ export const formatDeadlineDate = (dateValue) => {
 };
 
 function SearchableFilterDropdown({ name, title, options, value, emptyValue, onChange, isOpen, onToggle }) {
+  const { t } = useLanguage();
   const [query, setQuery] = useState("");
   const selectedOption = options.find((option) => option.value === value);
   const activeOption = value !== emptyValue ? selectedOption : null;
   const filteredOptions = options.filter((option) => (
-    option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+    `${option.label} ${t(option.label)}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
   ));
 
   return (
@@ -275,7 +277,7 @@ function SearchableFilterDropdown({ name, title, options, value, emptyValue, onC
       >
         <span className="min-w-0">
           <span className="block text-sm font-semibold text-slate-800">{title}</span>
-          {activeOption && <span className="mt-0.5 block truncate text-xs font-medium text-sky-700">{activeOption.label}</span>}
+          {activeOption && <span className="mt-0.5 block truncate text-xs font-medium text-sky-700">{t(activeOption.label)}</span>}
         </span>
         <ChevronDown className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${isOpen ? "rotate-180" : ""}`} />
       </button>
@@ -287,8 +289,8 @@ function SearchableFilterDropdown({ name, title, options, value, emptyValue, onC
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Type to search..."
-              aria-label={`Search ${title}`}
+              placeholder={t("Type to search...")}
+              aria-label={t("Search {label}", { label: title })}
               className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15"
             />
           </label>
@@ -306,12 +308,12 @@ function SearchableFilterDropdown({ name, title, options, value, emptyValue, onC
                     isSelected ? "bg-sky-50 font-medium text-sky-700" : "text-slate-700"
                   }`}
                 >
-                  <span>{label}</span>
+                  <span>{t(label)}</span>
                   {isSelected && <Check className="h-4 w-4 shrink-0 text-sky-600" aria-hidden="true" />}
                 </button>
               );
             }) : (
-              <p className="px-3 py-3 text-sm text-slate-500">No matching options.</p>
+              <p className="px-3 py-3 text-sm text-slate-500">{t("No matching options.")}</p>
             )}
           </div>
         </div>
@@ -330,6 +332,7 @@ function AuthModal({
   onClose,
   onSuccess,
 }) {
+  const { t } = useLanguage();
   const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -372,12 +375,12 @@ function AuthModal({
             )}
           </div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            {mode === "login" ? "Login to Apply" : "Create Candidate Account"}
+            {t(mode === "login" ? "Login to Apply" : "Create Candidate Account")}
           </h2>
           <p className="mt-1 text-sm font-semibold text-slate-700 dark:text-slate-200">
             {targetJob
-              ? `Sign in to submit your application for "${targetJob.title}"`
-              : "Sign in to access verified career vacancies & personalized AI matches"}
+              ? t("Sign in to submit your application for {title}", { title: targetJob.title })
+              : t("Sign in to access verified career vacancies & personalized AI matches")}
           </p>
         </div>
 
@@ -392,7 +395,7 @@ function AuthModal({
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Log In
+            {t("Log In")}
           </button>
           <button
             type="button"
@@ -403,7 +406,7 @@ function AuthModal({
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            Sign Up
+            {t("Sign Up")}
           </button>
         </div>
 
@@ -412,14 +415,14 @@ function AuthModal({
           {mode === "signup" && (
             <div>
               <label className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-900">
-                Full Name
+                {t("Full Name")}
               </label>
               <div className="relative">
                 <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Abebe Kebede"
+                  placeholder={t("e.g. Abebe Kebede")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full border border-slate-300 bg-white pl-11 pr-4 py-3 text-sm font-medium text-slate-900 placeholder:text-slate-500 outline-none focus:border-[#2B73A4]"
@@ -430,7 +433,7 @@ function AuthModal({
 
           <div>
             <label className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-900">
-              Email Address
+              {t("Email Address")}
             </label>
             <div className="relative">
               <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
@@ -447,7 +450,7 @@ function AuthModal({
 
           <div>
             <label className="mb-1.5 block text-xs font-bold  tracking-wide text-slate-900">
-              Password
+              {t("Password")}
             </label>
             <div className="relative">
               <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
@@ -467,7 +470,7 @@ function AuthModal({
             className="w-full py-3.5 rounded-xl bg-[#56A2D8] hover:bg-[#2B73A4] text-white font-black text-base shadow-md hover:shadow-lg transition cursor-pointer flex items-center justify-center gap-2 mt-2"
           >
             <span>
-              {mode === "login" ? "Sign In & Apply" : "Create Account & Apply"}
+              {t(mode === "login" ? "Sign In & Apply" : "Create Account & Apply")}
             </span>
             <ArrowRight className="h-4.5 w-4.5" />
           </button>
@@ -481,6 +484,7 @@ function AuthModal({
 // 4. CLEAN JOB CARD
 // =========================================================================
 function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
+  const { t } = useLanguage();
   const [showFullShort, setShowFullShort] = useState(false);
   const isExpired = job.isExpired === true;
 
@@ -494,7 +498,7 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
           <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 group-hover:text-[#56A2D8] transition-colors duration-300 leading-snug tracking-tight">
             {job.title}
           </h3>
-          {isExpired && <span className="mt-2 inline-flex rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">Applications closed</span>}
+          {isExpired && <span className="mt-2 inline-flex rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700">{t("Applications closed")}</span>}
 
           <div className="mt-2.5 flex items-center gap-3 flex-wrap text-base sm:text-lg font-bold text-slate-700">
             <span className="font-black text-slate-900">{job.company}</span>
@@ -515,7 +519,7 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
             type="button"
             onClick={() => onShare(job)}
             className="p-2.5 rounded-xl text-slate-400 hover:text-[#56A2D8] hover:bg-[#F0F7FC] transition-all duration-200 cursor-pointer group/share"
-            title="Share Job"
+            title={t("Share Job")}
           >
             <Share2 className="h-5 w-5 group-hover/share:scale-110 transition-transform" />
           </button>
@@ -528,7 +532,7 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
                 ? "text-[#56A2D8] bg-[#F0F7FC] border border-[#D0E5F5] hover:bg-[#E8F1F8]"
                 : "text-slate-400 hover:text-[#56A2D8] hover:bg-[#F0F7FC] border border-transparent"
             }`}
-            title={saved ? "Remove bookmark" : "Bookmark Job"}
+            title={t(saved ? "Remove bookmark" : "Bookmark Job")}
           >
             <Bookmark className={`h-5 w-5 group-hover/bookmark:scale-110 transition-transform ${saved ? "fill-current" : ""}`} />
           </button>
@@ -549,7 +553,7 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
           }}
           className="mt-2.5 text-base font-bold text-[#56A2D8] hover:text-[#2B73A4] hover:underline transition-colors duration-200 cursor-pointer inline-block"
         >
-          {showFullShort ? "Show Less" : "Show More"}
+          {t(showFullShort ? "Show Less" : "Show More")}
         </button>
       </div>
 
@@ -557,19 +561,19 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
         <div className="flex items-center gap-6 sm:gap-10 lg:gap-14 text-sm flex-wrap">
           <div>
             <p className="font-bold text-slate-900 text-base sm:text-lg">
-              {job.experienceLevel}
+              {t(job.experienceLevel)}
             </p>
             <p className="text-xs sm:text-sm text-slate-500 font-semibold mt-0.5">
-              Experience Level
+              {t("Experience Level")}
             </p>
           </div>
 
           <div>
             <p className="text-base font-extrabold text-slate-900 sm:text-lg">
-              {job.workplace} – {job.type}
+              {t(job.workplace)} – {t(job.type)}
             </p>
             <p className="text-xs sm:text-sm text-slate-500 font-semibold mt-0.5">
-              Job Type
+              {t("Job Type")}
             </p>
           </div>
 
@@ -578,7 +582,7 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
               {job.deadline}
             </p>
             <p className="mt-0.5 text-xs font-normal text-slate-400 sm:text-sm">
-              Deadline
+              {t("Deadline")}
             </p>
           </div>
         </div>
@@ -592,7 +596,7 @@ function CleanJobCard({ job, saved, onToggleSave, onShare, onViewDetails }) {
             }}
             className="w-full sm:w-auto px-8 py-3 rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] text-[#2B73A4] hover:bg-white hover:text-[#2B73A4] hover:border-[#56A2D8] text-base font-bold transition-all duration-200 shadow-2xs hover:shadow-md cursor-pointer tracking-wide"
           >
-            View Details
+            {t("View Details")}
           </button>
         </div>
       </div>
@@ -611,6 +615,7 @@ function JobDetailModal({
   onToggleSave,
   isSaved,
 }) {
+  const { t } = useLanguage();
   if (!job) return null;
   const isExpired = job.isExpired === true;
 
@@ -624,7 +629,7 @@ function JobDetailModal({
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] px-4 py-2 text-sm font-bold text-[#2B73A4] shadow-2xs">
               <ShieldCheck className="h-4.5 w-4.5 text-[#56A2D8]" />
-              <span>Verified Employer Posting</span>
+              <span>{t("Verified Employer Posting")}</span>
             </span>
             <span className="hidden text-sm font-bold text-slate-700 sm:inline">
               {job.postedAt}
@@ -636,7 +641,7 @@ function JobDetailModal({
               type="button"
               onClick={() => onShare(job)}
               className="p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-[#2B73A4] transition cursor-pointer shadow-2xs"
-              title="Share Job"
+              title={t("Share Job")}
             >
               <Share2 className="h-5 w-5" />
             </button>
@@ -649,7 +654,7 @@ function JobDetailModal({
                   ? "border-[#56A2D8] bg-[#56A2D8] text-white"
                   : "border-slate-200 bg-white text-slate-600 hover:text-[#2B73A4]"
               }`}
-              title={isSaved ? "Saved" : "Save Job"}
+              title={t(isSaved ? "Saved" : "Save Job")}
             >
               <Bookmark
                 className={`h-5 w-5 ${isSaved ? "fill-current" : ""}`}
@@ -662,7 +667,7 @@ function JobDetailModal({
               className="px-4.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 text-sm font-extrabold flex items-center gap-2 transition cursor-pointer shadow-2xs ml-1"
             >
               <X className="h-4.5 w-4.5" />
-              <span>Close</span>
+              <span>{t("Close")}</span>
             </button>
           </div>
         </div>
@@ -673,7 +678,7 @@ function JobDetailModal({
               <div className="space-y-2.5">
                 <div className="flex items-center gap-2.5 text-sm font-bold text-[#2B73A4] flex-wrap">
                   <span className="bg-[#F0F7FC] px-3.5 py-1.5 rounded-xl border border-[#D0E5F5]">
-                    {job.sector}
+                    {t(job.sector)}
                   </span>
                 </div>
 
@@ -686,7 +691,7 @@ function JobDetailModal({
                     {job.deadline}
                   </span>
                   <span className="text-xs font-normal text-slate-400 sm:text-sm">
-                    Deadline
+                    {t("Deadline")}
                   </span>
                 </div>
 
@@ -703,7 +708,7 @@ function JobDetailModal({
                   <span className="text-slate-500">•</span>
                   <span className="flex items-center gap-2 text-slate-700 font-semibold">
                     <Briefcase className="w-5.5 h-5.5 text-[#56A2D8]" />
-                    {job.workplace} ({job.type})
+                    {t(job.workplace)} ({t(job.type)})
                   </span>
                 </div>
               </div>
@@ -716,7 +721,7 @@ function JobDetailModal({
               <div className="flex items-center justify-between">
                 <span className="text-sm font-black text-[#2B73A4]  tracking-wider flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-[#56A2D8]" />
-                  CV Skill Match
+                  {t("CV Skill Match")}
                 </span>
                 {job.aiMatchScore !== null && (
                   <span className="px-3.5 py-1.5 rounded-full bg-white text-[#2B73A4] text-xs sm:text-sm font-black border border-[#D0E5F5] shadow-2xs">
@@ -729,7 +734,10 @@ function JobDetailModal({
               </p>
               {job.aiMatchScore !== null && job.requiredSkills.length > 0 && (
                 <p className="text-sm text-slate-600">
-                  Matched: {job.matchedSkills.join(", ") || "none"}. Missing: {job.missingSkills.join(", ") || "none"}.
+                  {t("Matched: {matched}. Missing: {missing}.", {
+                    matched: job.matchedSkills.join(", ") || t("none"),
+                    missing: job.missingSkills.join(", ") || t("none"),
+                  })}
                 </p>
               )}
             </div>
@@ -737,7 +745,7 @@ function JobDetailModal({
             <div className="space-y-4">
               <h3 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3 border-b border-slate-100 pb-3.5">
                 <span className="w-3 h-3 rounded-full bg-[#56A2D8]"></span>
-                <span>Job Overview & Scope</span>
+                <span>{t("Job Overview & Scope")}</span>
               </h3>
               <p className="text-lg font-normal leading-relaxed text-slate-800 sm:text-xl sm:leading-9">
                 {job.fullDescription}
@@ -748,7 +756,7 @@ function JobDetailModal({
               <div className="space-y-4 pt-4 border-t border-slate-100">
                 <h3 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3 border-b border-slate-100 pb-3.5">
                   <span className="w-3 h-3 rounded-full bg-[#56A2D8]"></span>
-                  <span>Key Responsibilities & Duties</span>
+                  <span>{t("Key Responsibilities & Duties")}</span>
                 </h3>
                 <ul className="space-y-4 pt-1">
                   {job.responsibilities.map((resp, idx) => (
@@ -768,7 +776,7 @@ function JobDetailModal({
               <div className="space-y-4 pt-4 border-t border-slate-100">
                 <h3 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3 border-b border-slate-100 pb-3.5">
                   <span className="w-3 h-3 rounded-full bg-[#56A2D8]"></span>
-                  <span>Qualifications & Requirements</span>
+                  <span>{t("Qualifications & Requirements")}</span>
                 </h3>
                 <ul className="space-y-4 pt-1">
                   {job.requirements.map((req, idx) => (
@@ -787,7 +795,7 @@ function JobDetailModal({
             <div className="space-y-4 pt-4 border-t border-slate-100">
               <h3 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3 border-b border-slate-100 pb-3.5">
                 <span className="w-3 h-3 rounded-full bg-[#56A2D8]"></span>
-                <span>Required Skills & Technologies</span>
+                <span>{t("Required Skills & Technologies")}</span>
               </h3>
               <div className="flex flex-wrap gap-3 pt-1">
                 {job.tags.map((tag) => (
@@ -805,19 +813,19 @@ function JobDetailModal({
             <div className="pt-8 border-t-2 border-slate-100 space-y-6">
               <h3 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3">
                 <span className="w-3 h-3 rounded-full bg-[#56A2D8]"></span>
-                <span>Employer Specifications & Overview</span>
+                <span>{t("Employer Specifications & Overview")}</span>
               </h3>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div className="bg-[#F0F7FC] rounded-2xl p-6 border border-[#D0E5F5] space-y-2 text-left">
                   <span className="block text-xs font-bold  tracking-wider text-slate-700 sm:text-sm">
-                    Offered Compensation
+                    {t("Offered Compensation")}
                   </span>
                   <span className="text-2xl sm:text-3xl font-black text-slate-900 flex items-center gap-1">
                     {job.salary}
                   </span>
                   <span className="block text-xs font-semibold text-slate-700 sm:text-sm">
-                    {job.is_negotiable ? "Negotiable Package" : "Published salary range"}
+                    {t(job.is_negotiable ? "Negotiable Package" : "Published salary range")}
                   </span>
                 </div>
 
@@ -828,40 +836,40 @@ function JobDetailModal({
                   <div className="space-y-2.5 text-sm sm:text-base">
                     <div className="flex items-center justify-between">
                       <span className="text-slate-600 font-medium">
-                        Sector:
+                        {t("Sector")}:
                       </span>
                       <span className="font-bold text-slate-900">
-                        {job.sector}
+                        {t(job.sector)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-600 font-medium">
-                        Vacancies:
+                        {t("Vacancies")}:
                       </span>
                       <span className="font-bold text-slate-900">
-                        {job.vacancies || 1} Position
+                        {job.vacancies || 1} {t("Position")}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-600 font-medium">
-                        Education:
+                        {t("Education")}:
                       </span>
                       <span className="font-bold text-slate-900">
-                        {job.education}
+                        {t(job.education)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-slate-600 font-medium">
-                        Minimum Experience:
+                        {t("Minimum Experience")}:
                       </span>
                       <span className="font-bold text-slate-900">
-                        {job.minimumExperienceLabel}
+                        {t(job.minimumExperienceLabel)}
                       </span>
                     </div>
                     {job.benefits && (
                       <div className="flex items-start justify-between gap-4">
                         <span className="shrink-0 text-slate-600 font-medium">
-                          Benefits:
+                          {t("Benefits")}:
                         </span>
                         <span className="text-right font-bold text-slate-900">
                           {job.benefits}
@@ -871,7 +879,7 @@ function JobDetailModal({
                     <div className="flex items-center justify-between">
                       <span className="flex flex-col">
                         <span className="text-base font-semibold tracking-tight text-slate-900">{job.deadline}</span>
-                        <span className="text-sm font-normal text-slate-500">Deadline</span>
+                        <span className="text-sm font-normal text-slate-500">{t("Deadline")}</span>
                       </span>
                     </div>
                   </div>
@@ -880,7 +888,7 @@ function JobDetailModal({
                 <div className="bg-slate-50 rounded-2xl p-6 border border-slate-200 space-y-3.5 text-left">
                   <div className="flex items-center gap-2 text-slate-900 font-black text-base border-b border-slate-200 pb-2">
                     <Building2 className="w-5 h-5 text-[#56A2D8]" />
-                    <span>About {job.company}</span>
+                    <span>{t("About {company}", { company: job.company })}</span>
                   </div>
                   <p className="text-sm font-normal leading-relaxed text-slate-700 sm:text-base">
                     {job.companyAbout ||
@@ -894,7 +902,7 @@ function JobDetailModal({
 
         {/* BOTTOM ACTION BAR - TRIGGERS AUTH MODAL */}
         <div className="sticky bottom-0 z-30 flex items-center justify-end border-t border-slate-200 bg-white px-6 md:px-10 py-4.5 shadow-xl">
-          {isExpired ? <p className="rounded-lg bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">Applications are closed for this job.</p> : <button
+          {isExpired ? <p className="rounded-lg bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{t("Applications are closed for this job.")}</p> : <button
             type="button"
             onClick={() => {
               onApply(job);
@@ -902,7 +910,7 @@ function JobDetailModal({
             className="w-full sm:w-auto px-10 py-4 rounded-xl bg-[#56A2D8] hover:bg-[#2B73A4] text-white text-base font-black transition-all duration-200 shadow-md hover:shadow-lg cursor-pointer flex items-center justify-center gap-3 tracking-wide group"
           >
             <Lock className="h-5 w-5 text-white/90" />
-            <span>Login to Apply</span>
+            <span>{t("Login to Apply")}</span>
             <Send className="h-5 w-5 text-white group-hover:translate-x-1 transition-transform" />
           </button>}
         </div>
@@ -915,6 +923,7 @@ function JobDetailModal({
 // 6. JOB POST MODAL
 // =========================================================================
 function JobPostModal({ isOpen, onClose, onJobCreated }) {
+  const { t } = useLanguage();
   const [title, setTitle] = useState("");
   const [company, setCompany] = useState("");
   const [sector, setSector] = useState(
@@ -1005,7 +1014,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
       onJobCreated(data.job);
       onClose();
     } catch (error) {
-      setSubmitError(error.response?.data?.message || "Unable to submit the job for admin approval.");
+      setSubmitError(t(error.response?.data?.message || "Unable to submit the job for admin approval."));
     } finally {
       setIsSubmitting(false);
     }
@@ -1024,11 +1033,10 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
             </div>
             <div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                Post a New Job
+                {t("Post a New Job")}
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 font-semibold">
-                Publish a vacancy to connect with thousands of qualified
-                professionals
+                {t("Publish a vacancy to connect with thousands of qualified professionals")}
               </p>
             </div>
           </div>
@@ -1047,17 +1055,17 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
         >
           <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
             <h3 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2.5">
-              Core Job Information
+              {t("Core Job Information")}
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700  mb-1">
-                  Job Title
+                  {t("Job Title")}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Senior Software Engineer"
+                  placeholder={t("e.g. Senior Software Engineer")}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:border-[#56A2D8] outline-none"
@@ -1065,12 +1073,12 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700  mb-1">
-                  Company
+                  {t("Company")}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. EthioTech Labs"
+                  placeholder={t("e.g. EthioTech Labs")}
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
                   className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:border-[#56A2D8] outline-none"
@@ -1078,7 +1086,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700  mb-1">
-                  Sector
+                  {t("Sector")}
                 </label>
                 <select
                   value={sector}
@@ -1087,14 +1095,14 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                 >
                   {SECTORS.filter((s) => s !== "Select sector").map((sec) => (
                     <option key={sec} value={sec}>
-                      {sec}
+                      {t(sec)}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700  mb-1">
-                  Location
+                  {t("Location")}
                 </label>
                 <select
                   value={locationValue}
@@ -1104,7 +1112,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                   {LOCATIONS.filter((l) => l !== "Select location").map(
                     (loc) => (
                       <option key={loc} value={loc}>
-                        {loc}
+                        {t(loc)}
                       </option>
                     ),
                   )}
@@ -1112,7 +1120,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               </div>
               <div>
                 <label htmlFor="job-deadline" className="block text-xs font-bold text-slate-700  mb-1">
-                  Application Deadline
+                  {t("Application Deadline")}
                 </label>
                 <input
                   id="job-deadline"
@@ -1133,7 +1141,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               </div>
               <div>
                 <label htmlFor="job-salary-type" className="block text-xs font-bold text-slate-700  mb-1">
-                  Salary Type
+                  {t("Salary Type")}
                 </label>
                 <select
                   id="job-salary-type"
@@ -1143,12 +1151,12 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
                   onChange={(event) => setSalaryType(event.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 outline-none focus:border-[#56A2D8]"
                 >
-                  <option value="" disabled>Select salary type</option>
-                  <option value="Monthly">Monthly (Per Month)</option>
-                  <option value="Yearly">Yearly / Annual (Per Year)</option>
-                  <option value="Hourly">Hourly (Per Hour)</option>
-                  <option value="Fixed">Fixed / Project-based</option>
-                  <option value="Negotiable">Negotiable</option>
+                  <option value="" disabled>{t("Select salary type")}</option>
+                  <option value="Monthly">{t("Monthly (Per Month)")}</option>
+                  <option value="Yearly">{t("Yearly / Annual (Per Year)")}</option>
+                  <option value="Hourly">{t("Hourly (Per Hour)")}</option>
+                  <option value="Fixed">{t("Fixed / Project-based")}</option>
+                  <option value="Negotiable">{t("Negotiable")}</option>
                 </select>
               </div>
             </div>
@@ -1156,29 +1164,29 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
 
           <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
             <h3 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2.5">
-              Job Description
+              {t("Job Description")}
             </h3>
             <div>
               <label className="block text-xs font-bold text-slate-700  mb-1">
-                Summary
+                {t("Summary")}
               </label>
               <textarea
                 rows={3}
                 value={shortDescription}
                 onChange={(e) => setShortDescription(e.target.value)}
-                placeholder="Overview of the vacancy and key deliverables..."
+                placeholder={t("Overview of the vacancy and key deliverables...")}
                 className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-900 outline-none focus:border-[#56A2D8]"
               />
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700  mb-1">
-                Skills (Comma-separated)
+                {t("Skills (Comma-separated)")}
               </label>
               <input
                 type="text"
                 value={tags}
                 onChange={(e) => setTags(e.target.value)}
-                placeholder="e.g. React, Node.js, SQL, Agile"
+                placeholder={t("e.g. React, Node.js, SQL, Agile")}
                 className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 outline-none"
               />
             </div>
@@ -1192,7 +1200,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               disabled={isSubmitting}
               className="px-6 py-3 rounded-xl border border-slate-300 text-slate-700 font-bold text-sm hover:bg-slate-100 cursor-pointer"
             >
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="submit"
@@ -1200,7 +1208,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
               className="px-8 py-3 rounded-xl bg-[#56A2D8] hover:bg-[#2B73A4] text-white font-black text-sm shadow-md hover:shadow-lg transition cursor-pointer flex items-center gap-2"
             >
               <Send className="h-4 w-4" />
-              <span>{isSubmitting ? "Submitting..." : "Submit for Approval"}</span>
+              <span>{isSubmitting ? t("Submitting...") : t("Submit for Approval")}</span>
             </button>
           </div>
         </form>
@@ -1213,6 +1221,7 @@ function JobPostModal({ isOpen, onClose, onJobCreated }) {
 // 7. GOOGLE AI ASSISTANT MODAL
 // =========================================================================
 function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
+  const { t } = useLanguage();
   const [messages, setMessages] = useState([
     {
       id: "welcome-1",
@@ -1288,14 +1297,14 @@ function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-black text-white">
-                  Google AI Assistant
+                  {t("Google AI Assistant")}
                 </h2>
                 <span className="px-2 py-0.5 rounded-md bg-blue-500/30 text-[10px] font-extrabold  text-sky-200">
                   Gemini 3.7
                 </span>
               </div>
               <p className="text-xs text-slate-300 font-medium">
-                Intelligent Job Matchmaking & Career Advisor
+                {t("Intelligent Job Matchmaking & Career Advisor")}
               </p>
             </div>
           </div>
@@ -1365,7 +1374,7 @@ function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
               </div>
               <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex items-center gap-2.5 text-sm font-bold text-slate-600">
                 <Loader2 className="h-4 w-4 animate-spin brand-text" />
-                <span>Google AI is finding career matches...</span>
+                <span>{t("Google AI is finding career matches...")}</span>
               </div>
             </div>
           )}
@@ -1385,7 +1394,7 @@ function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask Google AI assistant about vacancies, salaries, tips..."
+              placeholder={t("Ask Google AI assistant about vacancies, salaries, tips...")}
               className="flex-1 px-4.5 py-3.5 rounded-2xl border border-slate-300 text-sm sm:text-base font-semibold text-slate-900 outline-none focus:border-[var(--brand-primary)]"
             />
             <button
@@ -1394,7 +1403,7 @@ function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
               className="px-5 py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-sm cursor-pointer disabled:opacity-40 flex items-center gap-2"
             >
               <Send className="h-4.5 w-4.5" />
-              <span>Ask AI</span>
+              <span>{t("Ask AI")}</span>
             </button>
           </form>
         </div>
@@ -1408,6 +1417,7 @@ function GoogleAiAssistantModal({ isOpen, onClose, contextJobs }) {
 // =========================================================================
 export default function ExploreJobsPage() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const location = useLocation();
   const { logout } = useAuth();
   const [searchParams] = useSearchParams();
@@ -2024,12 +2034,12 @@ export default function ExploreJobsPage() {
           {isLoadingMore ? (
             <>
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#56A2D8] border-t-transparent" />
-              <span>Loading more jobs...</span>
+              <span>{t("Loading more jobs...")}</span>
             </>
           ) : (
             <>
               <ArrowDown className="h-4 w-4" />
-              <span>Load More</span>
+              <span>{t("Load More")}</span>
             </>
           )}
         </button>
@@ -2042,10 +2052,10 @@ export default function ExploreJobsPage() {
           className="inline-flex items-center space-x-2 rounded-xl border border-blue-200 bg-blue-50 px-6 py-2.5 text-sm font-medium text-blue-600 shadow-2xs transition-all duration-200 hover:border-blue-300 hover:bg-blue-100/80 hover:text-blue-700 active:bg-blue-200 focus:outline-none focus:ring-2 focus:ring-blue-400/20 disabled:cursor-wait disabled:opacity-50"
         >
           <ArrowUp className="h-4 w-4" />
-          <span>Show Less</span>
+          <span>{t("Show Less")}</span>
         </button>
       )}
-      {loadMoreError && <p role="alert" className="text-sm text-rose-600">{loadMoreError}</p>}
+      {loadMoreError && <p role="alert" className="text-sm text-rose-600">{t(loadMoreError)}</p>}
     </div>
   ) : null;
 
@@ -2068,11 +2078,11 @@ export default function ExploreJobsPage() {
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
-                Find Jobs
+                {t("Find Jobs")}
               </h1>
             </div>
             <p className="text-sm sm:text-base text-slate-600 font-medium mt-1.5">
-              Find opportunities that match your skills and experience.
+              {t("Find opportunities that match your skills and experience.")}
             </p>
           </div>
 
@@ -2085,7 +2095,7 @@ export default function ExploreJobsPage() {
                 className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-deep)]"
               >
                 <ArrowLeft className="h-4 w-4" />
-                Back to Dashboard
+                {t("Back to Dashboard")}
               </button>
             )}
             {activeFiltersCount > 0 && (
@@ -2095,7 +2105,7 @@ export default function ExploreJobsPage() {
                 className="px-4 py-2.5 rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] text-[#2B73A4] hover:bg-white hover:border-[#56A2D8] text-sm font-bold flex items-center gap-2 transition cursor-pointer shadow-2xs"
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Reset ({activeFiltersCount})</span>
+                <span>{t("Reset ({count})", { count: activeFiltersCount })}</span>
               </button>
             )}
 
@@ -2105,7 +2115,7 @@ export default function ExploreJobsPage() {
               className="lg:hidden px-4 py-2.5 rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] text-[#2B73A4] hover:bg-white text-sm font-bold flex items-center gap-2 shadow-2xs"
             >
               <SlidersHorizontal className="h-4 w-4" />
-              <span>Filters</span>
+              <span>{t("Filters")}</span>
             </button>
 
             {/* 1. TOP RIGHT 'JOB POST' BUTTON */}
@@ -2121,7 +2131,7 @@ export default function ExploreJobsPage() {
               className="px-5 py-2.5 rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] hover:bg-white text-[#2B73A4] hover:border-[#56A2D8] text-sm sm:text-base font-extrabold shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex items-center gap-2.5 tracking-tight group"
             >
               <PlusCircle className="h-5 w-5 text-[#56A2D8] group-hover:scale-110 transition-transform" />
-              <span>Job Post</span>
+              <span>{t("Job Post")}</span>
             </button>
 
             {/* 2. TOP RIGHT 'AI GOOGLE ASSISTANT' BUTTON */}
@@ -2131,7 +2141,7 @@ export default function ExploreJobsPage() {
               className="px-5 py-2.5 rounded-xl brand-gradient text-white text-sm sm:text-base font-extrabold shadow-lg shadow-indigo-500/30 hover:shadow-xl transition-all duration-200 cursor-pointer flex items-center gap-2.5 tracking-tight group hover:scale-105"
             >
               <Sparkles className="h-5 w-5 text-white/80 group-hover:rotate-12 transition-transform" />
-              <span>AI Google Assistant</span>
+              <span>{t("AI Google Assistant")}</span>
             </button>
           </div>
         </div>
@@ -2146,7 +2156,7 @@ export default function ExploreJobsPage() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search for job by title, company name, or skills..."
+              placeholder={t("Search for job by title, company name, or skills...")}
               className="w-full rounded-xl border-none bg-transparent py-3.5 pl-14 pr-12 text-base sm:text-lg font-bold text-slate-900 outline-hidden placeholder:text-slate-400"
             />
             {search && (
@@ -2172,7 +2182,7 @@ export default function ExploreJobsPage() {
             }`}
           >
             <div className="mb-4 flex items-center justify-between pb-2.5 border-b border-slate-100 text-left">
-              <h2 className="text-xl font-bold text-slate-900">Filter Jobs</h2>
+              <h2 className="text-xl font-bold text-slate-900">{t("Filter Jobs")}</h2>
 
               <div className="flex items-center gap-2">
                 {activeFiltersCount > 0 && (
@@ -2181,7 +2191,7 @@ export default function ExploreJobsPage() {
                     onClick={resetFilters}
                     className="text-xs font-bold text-[#2B73A4] hover:underline cursor-pointer"
                   >
-                    Clear All
+                    {t("Clear All")}
                   </button>
                 )}
                 <button
@@ -2199,7 +2209,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="sector-filter"
-                  title="Sector"
+                  title={t("Sector")}
                   options={SECTOR_FILTER_OPTIONS}
                   value={selectedSector}
                   emptyValue="Select sector"
@@ -2213,7 +2223,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="job-type-filter"
-                  title="Job Types"
+                  title={t("Job Types")}
                   options={[{ label: "All job types", value: "" }, ...JOB_TYPE_FILTER_OPTIONS]}
                   value={selectedJobTypes[0] || ""}
                   emptyValue=""
@@ -2227,7 +2237,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="location-filter"
-                  title="Location"
+                  title={t("Location")}
                   options={LOCATION_FILTER_OPTIONS}
                   value={selectedLocation}
                   emptyValue="Select location"
@@ -2241,7 +2251,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="work-mode-filter"
-                  title="Workplace Mode"
+                  title={t("Workplace Mode")}
                   options={WORK_MODE_FILTER_OPTIONS}
                   value={selectedWorkMode}
                   emptyValue="All"
@@ -2255,7 +2265,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="experience-filter"
-                  title="Experience Level"
+                  title={t("Experience Level")}
                   options={EXPERIENCE_FILTER_OPTIONS}
                   value={selectedExperience}
                   emptyValue="all"
@@ -2269,7 +2279,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="education-filter"
-                  title="Education Level"
+                  title={t("Education Level")}
                   options={EDUCATION_FILTER_OPTIONS}
                   value={selectedEducation}
                   emptyValue="Select education level"
@@ -2286,7 +2296,7 @@ export default function ExploreJobsPage() {
                   className="flex items-center justify-between font-bold text-slate-900 hover:text-[#2B73A4] cursor-pointer py-1 select-none transition-colors"
                 >
                   <span className="text-lg font-bold tracking-tight">
-                    Compensation
+                    {t("Compensation")}
                   </span>
                   {isCompensationOpen ? (
                     <ChevronUp className="h-5 w-5 text-[#56A2D8]" />
@@ -2299,7 +2309,7 @@ export default function ExploreJobsPage() {
                   <div className="mt-3 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-base font-bold text-slate-700">
-                        Currency
+                        {t("Currency")}
                       </span>
                       <div className="flex items-center gap-1 bg-[#F0F7FC] border border-[#D0E5F5] p-1 rounded-xl">
                         <button
@@ -2334,15 +2344,15 @@ export default function ExploreJobsPage() {
                     </div>
 
                     <div className="flex items-center justify-between text-base font-bold text-slate-900">
-                      <span className="text-slate-700">Minimum:</span>
+                      <span className="text-slate-700">{t("Minimum")}:</span>
                       <span className="text-[#2B73A4] font-black">
                         {currency === "ETB"
                           ? minSalary > 0
                             ? `ETB ${minSalary.toLocaleString()}`
-                            : "Any Salary"
+                            : t("Any Salary")
                           : minSalary > 0
                             ? `$${minSalary.toLocaleString()}`
-                            : "Any Salary"}
+                            : t("Any Salary")}
                       </span>
                     </div>
 
@@ -2363,7 +2373,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="gender-filter"
-                  title="Gender Preference"
+                  title={t("Gender Preference")}
                   options={GENDER_FILTER_OPTIONS}
                   value={selectedGender}
                   emptyValue="Any"
@@ -2377,7 +2387,7 @@ export default function ExploreJobsPage() {
               <div>
                 <SearchableFilterDropdown
                   name="date-posted-filter"
-                  title="Date Posted"
+                  title={t("Date Posted")}
                   options={DATE_POSTED_FILTER_OPTIONS}
                   value={datePosted}
                   emptyValue="all"
@@ -2395,7 +2405,7 @@ export default function ExploreJobsPage() {
                 onClick={() => setMobileFiltersOpen(false)}
                 className="w-full py-3.5 rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] text-[#2B73A4] hover:bg-white text-sm font-bold shadow-2xs cursor-pointer"
               >
-                Apply Filters ({filteredJobs.length} Jobs Found)
+                {t("Apply Filters ({count} Jobs Found)", { count: filteredJobs.length })}
               </button>
             </div>
           </aside>
@@ -2404,22 +2414,22 @@ export default function ExploreJobsPage() {
           <main id="explore-jobs-container" className="scroll-mt-28 flex-1 min-w-0 w-full space-y-6">
             <div id="jobs-section" className="jobs-results-header sticky top-20 sm:top-24 z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-3.5 text-left">
               <span className="text-lg sm:text-xl font-black text-[#2B73A4] border-b-2 border-[#56A2D8] pb-3.5 px-1 self-start">
-                All Jobs
+                {t("All Jobs")}
               </span>
 
               <div className="flex items-center gap-2.5 text-base self-end sm:self-auto">
-                <span className="font-bold text-slate-700">Sort:</span>
+                <span className="font-bold text-slate-700">{t("Sort")}:</span>
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
                   className="jobs-sort-select rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-base font-bold text-slate-800 outline-hidden transition cursor-pointer shadow-2xs hover:border-[#56A2D8]"
                 >
-                  <option value="newest">Most Recent (Newest)</option>
-                  <option value="priority">Top Priority & Urgent</option>
-                  <option value="match">Highest CV Skills Match</option>
-                  <option value="salary">Highest Compensation</option>
+                  <option value="newest">{t("Most Recent (Newest)")}</option>
+                  <option value="priority">{t("Top Priority & Urgent")}</option>
+                  <option value="match">{t("Highest CV Skills Match")}</option>
+                  <option value="salary">{t("Highest Compensation")}</option>
                   <option value="deadline">
-                    Closing Soon (Nearest Deadline)
+                    {t("Closing Soon (Nearest Deadline)")}
                   </option>
                 </select>
               </div>
@@ -2427,37 +2437,36 @@ export default function ExploreJobsPage() {
 
             {jobsLoading ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center text-sm font-semibold text-slate-600">
-                Loading published jobs...
+                {t("Loading published jobs...")}
               </div>
             ) : jobsLoadError ? (
               <div className="rounded-2xl border border-rose-200 bg-rose-50 p-10 text-center">
                 <p className="font-bold text-rose-800">{jobsLoadError}</p>
                 <button type="button" onClick={() => window.location.reload()} className="mt-4 rounded-xl bg-white px-4 py-2 text-sm font-bold text-rose-700 shadow-sm">
-                  Retry
+                  {t("Retry")}
                 </button>
               </div>
             ) : jobs.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center">
                 <Search className="mx-auto h-10 w-10 text-slate-300" />
-                <h3 className="mt-4 text-lg font-bold text-slate-900">ምንም ክፍት ስራዎች አልተገኙም (No active jobs posted yet)</h3>
-                <p className="mt-2 text-sm font-medium text-slate-500">Employer-posted jobs will appear here when they are published.</p>
+                <h3 className="mt-4 text-lg font-bold text-slate-900">{t("No active jobs posted yet")}</h3>
+                <p className="mt-2 text-sm font-medium text-slate-500">{t("Employer-posted jobs will appear here when they are published.")}</p>
               </div>
             ) : filteredJobs.length === 0 ? (
               <div className="jobs-empty-state rounded-2xl border border-slate-200/90 bg-white p-14 text-center shadow-2xs space-y-4">
                 <Search className="mx-auto h-10 w-10 text-slate-300" />
                 <h3 className="text-lg font-bold text-slate-900">
-                  No jobs match your selected criteria
+                  {t("No jobs match your selected criteria")}
                 </h3>
                 <p className="text-sm text-slate-500 font-medium max-w-sm mx-auto">
-                  Try clearing some of your filters in the sidebar to view more
-                  opportunities.
+                  {t("Try clearing some of your filters in the sidebar to view more opportunities.")}
                 </p>
                 <button
                   type="button"
                   onClick={resetFilters}
                   className="rounded-xl border border-[#D0E5F5] bg-[#F0F7FC] hover:bg-white hover:border-[#56A2D8] text-[#2B73A4] px-6 py-2.5 text-sm font-bold cursor-pointer shadow-2xs"
                 >
-                  Reset All Filters
+                  {t("Reset All Filters")}
                 </button>
                 {paginationControl}
               </div>

@@ -3,7 +3,7 @@ const db = require('../config/db');
 let contactTableReady;
 let rateLimitTableReady;
 
-const RATE_LIMIT_MESSAGE = 'የመልእክት ገደብዎ ላይ ደርሰዋል። Adminን ላለመጫን እና አላስፈላጊ መልእክቶችን ለመቀነስ ሲባል በ6 ሰዓት ውስጥ መላክ የሚችሉት 2 መልእክት ብቻ ነው። እባክዎ ከ6 ሰዓት በኋላ እንደገና ይሞክሩ።';
+const RATE_LIMIT_MESSAGE = 'You have reached the message limit. To reduce unnecessary messages, you can send up to 2 messages within 6 hours. Please try again later.';
 
 function ensureContactTable() {
   if (!contactTableReady) {
